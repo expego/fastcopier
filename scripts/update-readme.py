@@ -217,6 +217,34 @@ def build_deep_table(results: dict[tuple[str, str], BenchResult]) -> str:
     return header + "\n" + "\n".join(rows)
 
 
+SHALLOW_NOTE = (
+    "> `jinzhu/copier`, `ulule/deepcopier` and `go-viper/mapstructure` return a `dst` whose slices and map "
+    "share memory with `src` (shallow copy), so on Nested and Complex they skip work FastCopier does; "
+    "mapstructure's Complex lead comes from reusing the map instead of copying it."
+)
+
+
+def gen_vs_manual_note(results: dict[tuple[str, str], BenchResult], scenario_key: str) -> Optional[str]:
+    """Footer line comparing the codegen path with manual copy, computed from the results."""
+    manual = results.get(("Manual", scenario_key))
+    gen = results.get(("FastCopier", scenario_key))
+    if not manual or not gen or manual.ns_op <= 0:
+        return None
+    ratio = gen.ns_op / manual.ns_op
+    if ratio < 1.0:
+        verdict = "beats manual copy"
+    elif ratio == 1.0:
+        verdict = "is as fast as manual copy"
+    elif ratio < 2.0:
+        verdict = f"is within {(ratio - 1) * 100:.0f}% of manual copy"
+    else:
+        verdict = f"is {ratio:.1f}× slower than manual copy"
+    return (
+        f"> **FastCopier with generated code {verdict} on {scenario_key}** "
+        f"({fmt_ns(gen.ns_op)} vs {fmt_ns(manual.ns_op)} ns/op).  "
+    )
+
+
 # ── Section builder ───────────────────────────────────────────────────────────
 
 def build_performance_section(
@@ -236,10 +264,12 @@ def build_performance_section(
         else:
             parts.append(build_std_table(scenario_key, results))
         parts.append("")
+        if scenario_key == "Complex":
+            parts += [SHALLOW_NOTE, ""]
 
-    # Footer notes
+    gen_note = gen_vs_manual_note(results, "Complex")
+    parts += [gen_note] if gen_note else []
     parts += [
-        "> **FastCopier with generated code matches manual copy on Complex.**",
         "> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  ",
         "> The `FastCopier` Deep row uses `CircularRefSkip` and copies every reference separately (23 heap `Employee`s + 23 `Department`s from 1 + 1 in `src`).  ",
         "> `FastCopier (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src` (1 + 1).  ",
