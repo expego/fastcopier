@@ -71,8 +71,8 @@ KNOWN_OMISSIONS = {
 # Cycle-safety label for the Deep table's extra column.
 CYCLE_BEHAVIOR = {
     "Manual":                 "✅ (explicit)",
-    "FastCopier":             "**✅**",
-    "Clone":                  "✅",
+    "FastCopier":             "**✅ detects (error / skip)**",
+    "Clone":                  "✅ detects (error / skip)",
     "JinzhuCopier":           "⚠️ shallow ptrs",
     "Deepcopier":             "⚠️ shallow ptrs",
     "GoDeepCopy":             "❌",
@@ -222,7 +222,7 @@ def build_performance_section(
     go_ver: str,
 ) -> str:
     parts = [
-        "FastCopier beats every reflection-based competitor in fair benchmarks across 7 libraries.  ",
+        "FastCopier is compared against 7 libraries; read the notes under each table before comparing rows.  ",
         f"Benchmarks run on {cpu}, {go_ver}, `-benchtime=3s`.\n",
     ]
 
@@ -237,11 +237,13 @@ def build_performance_section(
     # Footer notes
     parts += [
         "> **FastCopier with generated code matches manual copy on Complex.**",
-        "> FastCopier is the **only** library that both completes the deep copy correctly **and** handles pointer cycles.  ",
+        "> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  ",
+        "> It does not preserve the cyclic graph or shared pointers. The Deep benchmark uses `CircularRefSkip`.  ",
+        "> The Deep `Manual` baseline preserves shared pointers (copies each `Employee` once); FastCopier copies every reference separately (33 employees vs 11), so the two outputs differ in size.  ",
         "> `⚠️ shallow ptrs` = pointer fields are copied as-is (same address), not recursively cloned.",
         "",
         "**Allocation notes:**",
-        "- **Structs and slices:** zero allocations on repeated calls (`sync.Pool` + slice capacity reuse)",
+        "- **Structs and slices:** zero allocations on repeated calls when they hold no pointers or maps (`sync.Pool` + slice capacity reuse); pointer fields get a fresh pointee on every call",
         "- **Maps:** unavoidable allocation per call (new map required every time)",
         "- **First call:** allocates the copy plan; all subsequent calls reuse it from the sharded cache",
         "",

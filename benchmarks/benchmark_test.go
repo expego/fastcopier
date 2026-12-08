@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"testing"
 
-	fastcopier "github.com/expego/fastcopier"
 	mapstructure "github.com/go-viper/mapstructure/v2"
 	goclone "github.com/huandu/go-clone"
 	"github.com/jinzhu/copier"
 	deepcopy "github.com/tiendc/go-deepcopy"
 	"github.com/ulule/deepcopier"
+	fastcopier "github.com/expego/fastcopier"
 )
 
 // ── Simple Struct (5 primitive fields) ───────────────────────────────────────
@@ -40,7 +40,9 @@ func BenchmarkFastCopier_Simple(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -48,7 +50,9 @@ func BenchmarkClone_Simple(b *testing.B) {
 	src := BenchSimple{Name: "John Doe", Age: 30, Email: "john@example.com", Score: 95.5, Active: true}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = fastcopier.Clone(src)
+		if _, err := fastcopier.Clone(src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -64,7 +68,9 @@ func BenchmarkGoDeepCopy_Simple(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopy.Copy(&dst, &src)
+		if err := deepcopy.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -80,7 +86,9 @@ func BenchmarkJinzhuCopier_Simple(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = copier.Copy(&dst, &src)
+		if err := copier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -96,7 +104,9 @@ func BenchmarkDeepcopier_Simple(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopier.Copy(&src).To(&dst)
+		if err := deepcopier.Copy(&src).To(&dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -111,7 +121,9 @@ func BenchmarkMapstructure_Simple(b *testing.B) {
 	var dst BenchSimple
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = mapstructure.Decode(src, &dst)
+		if err := mapstructure.Decode(src, &dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -140,8 +152,13 @@ func BenchmarkJSONRoundTrip_Simple(b *testing.B) {
 	var dst BenchSimple
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		data, _ := json.Marshal(src)
-		_ = json.Unmarshal(data, &dst)
+		data, err := json.Marshal(src)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -188,7 +205,9 @@ func BenchmarkFastCopier_Nested(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -201,7 +220,9 @@ func BenchmarkClone_Nested(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = fastcopier.Clone(src)
+		if _, err := fastcopier.Clone(src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -222,7 +243,9 @@ func BenchmarkGoDeepCopy_Nested(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopy.Copy(&dst, &src)
+		if err := deepcopy.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -243,7 +266,9 @@ func BenchmarkJinzhuCopier_Nested(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = copier.Copy(&dst, &src)
+		if err := copier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -264,7 +289,9 @@ func BenchmarkDeepcopier_Nested(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopier.Copy(&src).To(&dst)
+		if err := deepcopier.Copy(&src).To(&dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -278,7 +305,9 @@ func BenchmarkMapstructure_Nested(b *testing.B) {
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = mapstructure.Decode(src, &dst)
+		if err := mapstructure.Decode(src, &dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -305,8 +334,13 @@ func BenchmarkJSONRoundTrip_Nested(b *testing.B) {
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		data, _ := json.Marshal(src)
-		_ = json.Unmarshal(data, &dst)
+		data, err := json.Marshal(src)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -379,7 +413,9 @@ func BenchmarkFastCopier_Complex(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -398,7 +434,9 @@ func BenchmarkClone_Complex(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = fastcopier.Clone(src)
+		if _, err := fastcopier.Clone(src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -431,7 +469,9 @@ func BenchmarkGoDeepCopy_Complex(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopy.Copy(&dst, &src)
+		if err := deepcopy.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -464,7 +504,9 @@ func BenchmarkJinzhuCopier_Complex(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = copier.Copy(&dst, &src)
+		if err := copier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -497,7 +539,9 @@ func BenchmarkDeepcopier_Complex(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopier.Copy(&src).To(&dst)
+		if err := deepcopier.Copy(&src).To(&dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -517,7 +561,9 @@ func BenchmarkMapstructure_Complex(b *testing.B) {
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = mapstructure.Decode(src, &dst)
+		if err := mapstructure.Decode(src, &dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -556,8 +602,13 @@ func BenchmarkJSONRoundTrip_Complex(b *testing.B) {
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		data, _ := json.Marshal(src)
-		_ = json.Unmarshal(data, &dst)
+		data, err := json.Marshal(src)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -598,17 +649,23 @@ func BenchmarkManual_Deep(b *testing.B) {
 func BenchmarkFastCopier_Deep(b *testing.B) {
 	src := makeOrganisation()
 	var dst Organisation
+	deepOpts := []fastcopier.Option{fastcopier.WithCircularReferencePolicy(fastcopier.CircularRefSkip)}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src, deepOpts...); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
 func BenchmarkClone_Deep(b *testing.B) {
 	src := makeOrganisation()
+	deepOpts := []fastcopier.Option{fastcopier.WithCircularReferencePolicy(fastcopier.CircularRefSkip)}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = fastcopier.Clone(src)
+		if _, err := fastcopier.Clone(src, deepOpts...); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -621,7 +678,9 @@ func BenchmarkJinzhuCopier_Deep(b *testing.B) {
 	var dst Organisation
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = copier.Copy(&dst, &src)
+		if err := copier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -630,7 +689,9 @@ func BenchmarkDeepcopier_Deep(b *testing.B) {
 	var dst Organisation
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = deepcopier.Copy(&src).To(&dst)
+		if err := deepcopier.Copy(&src).To(&dst); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -644,3 +705,36 @@ func BenchmarkDeepcopier_Deep(b *testing.B) {
 
 // NOTE: BenchmarkJSONRoundTrip_Deep is intentionally omitted.
 // json.Marshal loops infinitely on the circular Employee.ReportsTo *Employee pointer.
+
+// ── Reused destination (field-by-field path with map and pointer fields) ─────
+
+type reuseInner struct {
+	N int
+}
+
+type reuseDst struct {
+	Name  string
+	Attrs map[string]string
+	Ptr   *reuseInner
+	Ptrs  []*reuseInner
+	Skip  int `fastcopier:"-"`
+}
+
+func BenchmarkFastCopier_ReuseDst(b *testing.B) {
+	src := reuseDst{
+		Name:  "reuse",
+		Attrs: map[string]string{"a": "1", "b": "2", "c": "3"},
+		Ptr:   &reuseInner{N: 1},
+		Ptrs:  []*reuseInner{{N: 2}, {N: 3}},
+	}
+	var dst reuseDst
+	if err := fastcopier.Copy(&dst, &src); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
