@@ -3,6 +3,8 @@ package fastcopier
 import (
 	"fmt"
 	"reflect"
+	"sync"
+	"sync/atomic"
 )
 
 // Plan executes a copy from src to dst using the provided per-call Context.
@@ -64,7 +66,7 @@ func checkCircularRef(src reflect.Value, ctx *Context) (skip bool, err error) {
 		if ctx.CircularRef == CircularRefSkip {
 			return true, nil
 		}
-		return false, fmt.Errorf("%w", ErrCircularReference)
+		return false, fmt.Errorf("%w: pointer cycle", ErrCircularReference)
 	}
 	if ctx.visited == nil {
 		ctx.visited = make(map[uintptr]bool, 4)
@@ -73,9 +75,63 @@ func checkCircularRef(src reflect.Value, ctx *Context) (skip bool, err error) {
 	return false, nil
 }
 
+// aggKey identifies a map or slice instance on the current copy path.
+type aggKey struct {
+	ptr  uintptr
+	n    int
+	kind reflect.Kind
+}
+
+// enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
+func (ctx *Context) enterAgg(src reflect.Value) (key aggKey, skip bool, err error) {
+	key = aggKey{ptr: src.Pointer(), n: src.Len(), kind: src.Kind()}
+	if _, seen := ctx.visitedAgg[key]; seen {
+		if ctx.CircularRef == CircularRefSkip {
+			return key, true, nil
+		}
+		return key, false, fmt.Errorf("%w: map or slice cycle", ErrCircularReference)
+	}
+	if ctx.visitedAgg == nil {
+		ctx.visitedAgg = make(map[aggKey]struct{}, 4)
+	}
+	ctx.visitedAgg[key] = struct{}{}
+	return key, false, nil
+}
+
+func (ctx *Context) leaveAgg(key aggKey) { delete(ctx.visitedAgg, key) }
+
+var aggCache sync.Map // map[reflect.Type]bool
+
+// needsAggTrack reports whether a value of type t can reach a map, slice or
+// interface without crossing a pointer; cycles through pointers are caught by ptrPlan.
+func needsAggTrack(t reflect.Type) bool {
+	if v, ok := aggCache.Load(t); ok {
+		return v.(bool)
+	}
+	result := computeAggTrack(t)
+	aggCache.Store(t, result)
+	return result
+}
+
+func computeAggTrack(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Interface, reflect.Map, reflect.Slice:
+		return true
+	case reflect.Array:
+		return needsAggTrack(t.Elem())
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if needsAggTrack(t.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ── Pointer plans ─────────────────────────────────────────────────────────────
 
-// ptrPlan copies *T → *T, allocating the destination if nil.
+// ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
 	elem Plan
 }
@@ -97,7 +153,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		dst.Set(reflect.Zero(dst.Type()))
 		return nil
 	}
-	if dst.IsNil() {
+	if dst.IsNil() || !ctx.SkipZeroFields {
 		dst.Set(reflect.New(dst.Type().Elem()))
 	}
 	return p.elem.Copy(dst.Elem(), src, ctx)
@@ -138,13 +194,13 @@ func (p *derefPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	return
 }
 
-// addrPlan copies V → *T (allocates destination if nil).
+// addrPlan copies V → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type addrPlan struct {
 	elem Plan
 }
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	if dst.IsNil() {
+	if dst.IsNil() || !ctx.SkipZeroFields {
 		dst.Set(reflect.New(dst.Type().Elem()))
 	}
 	return p.elem.Copy(dst.Elem(), src, ctx)
@@ -156,19 +212,26 @@ func (p *addrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error)
 }
 
 // deferredPlan breaks circular plan-build references by looking up the real plan at copy time.
-// It cannot cache the result because ctx is per-call and returned to a pool after each Copy.
-// The lookup is a single sharded cache read (O(1)) so the overhead is minimal.
 type deferredPlan struct {
 	dstType reflect.Type
 	srcType reflect.Type
+	// real memoises the lookup: the enclosing plan tree is only reached under the flags it was built with.
+	real atomic.Pointer[Plan]
 }
 
 func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	real, err := resolvePlan(ctx, p.dstType, p.srcType)
+	real := p.real.Load()
+	if real != nil && !isRegistered(p.dstType, p.srcType) {
+		return (*real).Copy(dst, src, ctx)
+	}
+	plan, err := resolvePlan(ctx, p.dstType, p.srcType)
 	if err != nil {
 		return err
 	}
-	return real.Copy(dst, src, ctx)
+	if real == nil {
+		p.real.Store(&plan)
+	}
+	return plan.Copy(dst, src, ctx)
 }
 
 // ── Interface plans ───────────────────────────────────────────────────────────

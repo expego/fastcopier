@@ -114,7 +114,6 @@ func TestClone_NilPointer(t *testing.T) {
 
 func TestMap_Error(t *testing.T) {
 	type Src struct{ Ch chan int }
-	type Dst struct{ Ch chan int }
 	src := []Src{{Ch: make(chan int)}}
 	// chan fields are copyable (chanPlan), so use a truly incompatible type.
 	type DstBad struct{ Ch string }
@@ -141,8 +140,8 @@ func TestFieldByIndexInit_NilEmbedded(t *testing.T) {
 	if dst.Inner == nil {
 		t.Fatal("expected Inner to be initialised")
 	}
-	if dst.Inner.Value != 7 {
-		t.Fatalf("expected Value=7, got %d", dst.Inner.Value)
+	if dst.Value != 7 {
+		t.Fatalf("expected Value=7, got %d", dst.Value)
 	}
 }
 
@@ -161,8 +160,8 @@ func TestFieldSetZero_NilEmbedded(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Inner is nil in src; dst.Inner.Value should be zeroed (fieldSetZero path).
-	if dst.Inner != nil && dst.Inner.Value != 0 {
-		t.Fatalf("expected Value=0 after nil-src embedded, got %d", dst.Inner.Value)
+	if dst.Inner != nil && dst.Value != 0 {
+		t.Fatalf("expected Value=0 after nil-src embedded, got %d", dst.Value)
 	}
 }
 

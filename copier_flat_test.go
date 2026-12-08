@@ -217,3 +217,128 @@ func TestFlatStructCopy_ZeroValue(t *testing.T) {
 		t.Errorf("expected zero dst, got %+v", dst)
 	}
 }
+
+func TestSameTypeStructFastPath_DeepFieldsRemainIndependent(t *testing.T) {
+	type nested struct {
+		Value int
+	}
+	type composite struct {
+		Name   string
+		Values []int
+		Labels map[string]string
+		Nested *nested
+		Any    any
+	}
+
+	src := composite{
+		Name:   "source",
+		Values: []int{1, 2, 3},
+		Labels: map[string]string{"key": "value"},
+		Nested: &nested{Value: 7},
+		Any:    []string{"a", "b"},
+	}
+	var dst composite
+
+	if err := Copy(&dst, &src); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+
+	src.Values[0] = 99
+	src.Labels["key"] = "changed"
+	src.Nested.Value = 42
+	src.Any.([]string)[0] = "changed"
+
+	if dst.Values[0] != 1 {
+		t.Errorf("slice aliases source: %v", dst.Values)
+	}
+	if dst.Labels["key"] != "value" {
+		t.Errorf("map aliases source: %v", dst.Labels)
+	}
+	if dst.Nested.Value != 7 {
+		t.Errorf("pointer aliases source: %+v", dst.Nested)
+	}
+	if dst.Any.([]string)[0] != "a" {
+		t.Errorf("interface value aliases source: %v", dst.Any)
+	}
+}
+
+func TestSameTypeStructFastPath_CopyOntoSelf(t *testing.T) {
+	type value struct {
+		Name   string
+		Values []int
+	}
+
+	item := value{Name: "keep", Values: []int{1, 2, 3}}
+	if err := Copy(&item, &item); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	if item.Name != "keep" || !reflect.DeepEqual(item.Values, []int{1, 2, 3}) {
+		t.Fatalf("self-copy changed value: %+v", item)
+	}
+}
+
+func TestSameTypeStructFastPath_DisabledBySkipTag(t *testing.T) {
+	type value struct {
+		Keep string
+		Skip string `fastcopier:"-"`
+		Data []int
+	}
+
+	src := value{Keep: "new", Skip: "source", Data: []int{1, 2}}
+	dst := value{Skip: "destination"}
+	if err := Copy(&dst, &src); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	if dst.Skip != "destination" {
+		t.Fatalf("tagged field was copied: %q", dst.Skip)
+	}
+	src.Data[0] = 99
+	if dst.Data[0] != 1 {
+		t.Fatalf("slice aliases source: %v", dst.Data)
+	}
+}
+
+func TestFlatStructFastPath_DisabledBySkipTag(t *testing.T) {
+	type value struct {
+		Keep string
+		Skip string `fastcopier:"-"`
+	}
+
+	src := value{Keep: "new", Skip: "source"}
+	dst := value{Skip: "destination"}
+	if err := Copy(&dst, &src); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	if dst.Keep != "new" {
+		t.Fatalf("regular field was not copied: %q", dst.Keep)
+	}
+	if dst.Skip != "destination" {
+		t.Fatalf("tagged field was copied: %q", dst.Skip)
+	}
+}
+
+func TestSameTypeStructFastPath_DisabledByNestedSkipTag(t *testing.T) {
+	type nested struct {
+		Keep string
+		Skip string `fastcopier:"-"`
+	}
+	type value struct {
+		Nested nested
+		Data   []int
+	}
+
+	src := value{
+		Nested: nested{Keep: "new", Skip: "source"},
+		Data:   []int{1, 2},
+	}
+	dst := value{Nested: nested{Skip: "destination"}}
+	if err := Copy(&dst, &src); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	if dst.Nested.Keep != "new" {
+		t.Fatalf("regular nested field was not copied: %q", dst.Nested.Keep)
+	}
+	if dst.Nested.Skip != "destination" {
+		t.Fatalf("tagged nested field was copied: %q", dst.Nested.Skip)
+	}
+}

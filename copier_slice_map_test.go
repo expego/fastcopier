@@ -391,3 +391,50 @@ func TestCopySliceFlatStructNilSrc(t *testing.T) {
 		t.Errorf("expected nil dst for nil src, got %v", dst)
 	}
 }
+
+func TestCopyMapPointerKey(t *testing.T) {
+	a, b := 1, 2
+	src := map[*int]string{&a: "a", &b: "b"}
+	var dst map[*int]string
+	if err := Copy(&dst, &src); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	got := map[int]string{}
+	for k, v := range dst {
+		if k == &a || k == &b {
+			t.Fatal("pointer key shared with src")
+		}
+		got[*k] = v
+	}
+	if len(got) != 2 || got[1] != "a" || got[2] != "b" {
+		t.Errorf("dst entries = %v, want {1:a 2:b}", got)
+	}
+}
+
+// Nesting deeper than maxScratchBufs must fall back to unretained buffers.
+func TestCopyMapNestedBeyondScratchLimit(t *testing.T) {
+	type node struct{ M map[string]node }
+	src := node{M: map[string]node{"leaf": {}}}
+	for i := 0; i < maxScratchBufs; i++ {
+		src = node{M: map[string]node{"child": src, "y": {}}}
+	}
+	var dst node
+	if err := Copy(&dst, &src); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	s, d := src, dst
+	for i := 0; i < maxScratchBufs; i++ {
+		if len(d.M) != len(s.M) {
+			t.Fatalf("level %d length = %d, want %d", i, len(d.M), len(s.M))
+		}
+		s, d = s.M["child"], d.M["child"]
+	}
+	if _, ok := d.M["leaf"]; !ok {
+		t.Error("innermost level not copied")
+	}
+	ctx := ctxPool.Get().(*Context)
+	defer ctxPool.Put(ctx)
+	if len(ctx.bufs) > maxScratchBufs {
+		t.Errorf("pooled Context retains %d buffers, want <= %d", len(ctx.bufs), maxScratchBufs)
+	}
+}

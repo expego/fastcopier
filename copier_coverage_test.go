@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestNewContext_Defaults(t *testing.T) {
+	ctx := newContext()
+	if !ctx.CopyBetweenPtrAndValue {
+		t.Error("CopyBetweenPtrAndValue must default to true")
+	}
+	if !ctx.UseGlobalCache {
+		t.Error("UseGlobalCache must default to true")
+	}
+}
+
 // ── Clone ─────────────────────────────────────────────────────────────────────
 
 func TestClone_Simple(t *testing.T) {
@@ -986,5 +996,24 @@ func TestWithFields_NoFieldsOption_CopiesAll(t *testing.T) {
 	}
 	if dst.X != 7 || dst.Y != 8 {
 		t.Errorf("X=%d Y=%d, want X=7 Y=8", dst.X, dst.Y)
+	}
+}
+
+func TestFieldSetZero_PromotedFieldNilSrcEmbedded(t *testing.T) {
+	type InnerA struct{ S []int }
+	type InnerB struct{ S []int }
+	type Src struct{ *InnerA }
+	type Dst struct{ *InnerB }
+
+	dst := Dst{InnerB: &InnerB{S: []int{1}}}
+	if err := Copy(&dst, &Src{}); err != nil {
+		t.Fatalf("Copy failed: %v", err)
+	}
+	if dst.InnerB == nil || dst.S != nil {
+		t.Errorf("promoted S should be cleared in place, got %+v", dst.InnerB)
+	}
+	var empty Dst
+	if err := Copy(&empty, &Src{}); err != nil || empty.InnerB != nil {
+		t.Errorf("nil dst embedded: err=%v InnerB=%+v", err, empty.InnerB)
 	}
 }

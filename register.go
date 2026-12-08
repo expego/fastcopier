@@ -16,6 +16,12 @@ type customKey struct {
 // sync.Map is the right tool: read-heavy, write-once, concurrent-safe.
 var customRegistry sync.Map // map[customKey]Plan
 
+// isRegistered reports whether a user copier exists for the pair; registrations take priority over cached plans.
+func isRegistered(dstType, srcType reflect.Type) bool {
+	_, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
+	return ok
+}
+
 // RegisterCopier registers a zero-reflection copy function for Dst←Src copies.
 //
 // When fastcopier.Copy(&dst, &src) is called and the concrete types of dst
@@ -32,11 +38,21 @@ var customRegistry sync.Map // map[customKey]Plan
 // RegisterCopier is safe for concurrent use. Registering the same type pair
 // twice overwrites the previous entry.
 func RegisterCopier[Dst, Src any](fn func(dst *Dst, src *Src) error) {
+	registerCopier(fn, "")
+}
+
+// RegisterTaggedCopier is RegisterCopier for generated code: fn is bypassed
+// whenever the struct tag key in effect differs from tag.
+func RegisterTaggedCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
+	registerCopier(fn, tag)
+}
+
+func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
 	var zeroDst Dst
 	var zeroSrc Src
 	dstType := reflect.TypeOf(&zeroDst).Elem()
 	srcType := reflect.TypeOf(&zeroSrc).Elem()
-	p := &registeredFuncPlan[Dst, Src]{fn: fn}
+	p := &registeredFuncPlan[Dst, Src]{fn: fn, tag: tag}
 	customRegistry.Store(customKey{dstType: dstType, srcType: srcType}, Plan(p))
 }
 
@@ -45,7 +61,16 @@ func RegisterCopier[Dst, Src any](fn func(dst *Dst, src *Src) error) {
 // to reflect.Value.Interface() when src is not addressable (rare: the caller
 // passed a non-pointer value as src).
 type registeredFuncPlan[Dst, Src any] struct {
-	fn func(*Dst, *Src) error
+	fn  func(*Dst, *Src) error
+	tag string // generation-time tag key; empty for hand-written copiers
+}
+
+func (p *registeredFuncPlan[Dst, Src]) boundTag() string { return p.tag }
+
+// registeredPlanApplies reports whether a registered plan may serve ctx's tag key.
+func registeredPlanApplies(p Plan, ctx *Context) bool {
+	b, ok := p.(interface{ boundTag() string })
+	return !ok || b.boundTag() == "" || b.boundTag() == ctx.effectiveTagName()
 }
 
 // Copy implements Plan. ctx is unused because registered functions manage

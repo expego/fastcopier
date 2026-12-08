@@ -5,11 +5,7 @@ import (
 	"strings"
 )
 
-var (
-	errType   = reflect.TypeOf((*error)(nil)).Elem()
-	ifaceType = reflect.TypeOf((*any)(nil)).Elem()
-	strType   = reflect.TypeOf((*string)(nil)).Elem()
-)
+var strType = reflect.TypeOf((*string)(nil)).Elem()
 
 // fieldMeta holds copying configuration for a single struct field.
 type fieldMeta struct {
@@ -104,7 +100,7 @@ func parseStructFields(typ reflect.Type, tagName string) (
 			direct[m.key] = m
 		}
 
-		if sf.Anonymous {
+		if canPromoteThrough(&sf) {
 			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
 				inheritedKeys = append(inheritedKeys, key)
 				inherited[key] = detail
@@ -113,6 +109,11 @@ func parseStructFields(typ reflect.Type, tagName string) (
 		}
 	}
 	return
+}
+
+// canPromoteThrough reports whether fields promoted via sf can be set; reflect cannot allocate through an unexported embedded pointer.
+func canPromoteThrough(sf *reflect.StructField) bool {
+	return sf.Anonymous && (sf.IsExported() || sf.Type.Kind() != reflect.Pointer)
 }
 
 // parseNestedFields recursively collects promoted fields from an embedded struct.
@@ -150,7 +151,7 @@ func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string
 			continue
 		}
 		result[m.key] = m
-		if sf.Anonymous {
+		if canPromoteThrough(&sf) {
 			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
 				if ambiguous[key] {
 					continue
@@ -184,9 +185,13 @@ func fieldByIndexInit(v reflect.Value, index []int) reflect.Value {
 
 // fieldSetZero sets a nested field to its zero value, ignoring nil-pointer traversal errors.
 func fieldSetZero(v reflect.Value, index []int) {
+	if len(index) == 1 {
+		v.Field(index[0]).SetZero()
+		return
+	}
 	f, err := v.FieldByIndexErr(index)
 	if err == nil && f.IsValid() {
-		f.Set(reflect.Zero(f.Type()))
+		f.SetZero()
 	}
 }
 

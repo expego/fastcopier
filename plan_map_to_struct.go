@@ -81,7 +81,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		if dm == nil || dm.field.Anonymous {
 			dm = mapDkInherited[key]
 		}
-		if dm == nil || dm.ignored || dm.done || dm.field.Anonymous {
+		if dm == nil || dm.ignored || dm.done || dm.field.Anonymous || !dm.field.IsExported() {
 			continue
 		}
 		p.dstFields[dm.key] = &slimFieldMeta{

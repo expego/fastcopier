@@ -11,14 +11,14 @@ import (
 // ctxPool reuses Context objects to reduce per-call allocations.
 var ctxPool = sync.Pool{
 	New: func() any {
-		return &Context{}
+		return newContext()
 	},
 }
 
 // mergeCtxPool reuses Context objects for Merge (SkipZeroFields=true) calls.
 var mergeCtxPool = sync.Pool{
 	New: func() any {
-		return &Context{}
+		return newContext()
 	},
 }
 
@@ -27,10 +27,16 @@ const (
 	DefaultTagName = "fastcopier"
 )
 
-var defaultTagNameAtomic atomic.Value
+// tagState pairs the default tag with a generation so one atomic load yields a consistent snapshot.
+type tagState struct {
+	name string
+	gen  uint32
+}
+
+var defaultTagState atomic.Pointer[tagState]
 
 func init() {
-	defaultTagNameAtomic.Store(DefaultTagName)
+	defaultTagState.Store(&tagState{name: DefaultTagName})
 }
 
 // CircularRefPolicy controls what happens when a pointer cycle is detected during copying.
@@ -74,7 +80,27 @@ type Context struct {
 	// visited tracks pointer addresses for circular-reference detection (lazy-initialised).
 	visited map[uintptr]bool
 
+	// visitedAgg tracks maps and slices on the current copy path (lazy-initialised).
+	visitedAgg map[aggKey]struct{}
+
+	// building holds plan keys under construction so recursive types resolve to a deferredPlan.
+	building map[planKey]struct{}
+
+	// bufs holds zeroed scratch values for map iteration; it deliberately survives reset for reuse.
+	bufs []scratchBuf
+
 	flags uint8
+
+	// defTag/tagGen snapshot the default tag at prepare so plan keys and tag lookups agree.
+	defTag string
+	tagGen uint32
+}
+
+func newContext() *Context {
+	return &Context{
+		CopyBetweenPtrAndValue: true,
+		UseGlobalCache:         true,
+	}
 }
 
 // Option is a configuration function for Copy.
@@ -104,14 +130,9 @@ func Copy(dst, src any, options ...Option) error {
 		return err
 	}
 
-	var ctx *Context
-	if len(options) == 0 {
-		ctx = ctxPool.Get().(*Context)
-	} else {
-		ctx = ctxPool.Get().(*Context)
-		for _, opt := range options {
-			opt(ctx)
-		}
+	ctx := ctxPool.Get().(*Context)
+	for _, opt := range options {
+		opt(ctx)
 	}
 	ctx.prepare()
 
@@ -169,6 +190,9 @@ func (ctx *Context) reset() {
 	for k := range ctx.visited {
 		delete(ctx.visited, k)
 	}
+	for k := range ctx.visitedAgg {
+		delete(ctx.visitedAgg, k)
+	}
 	ctx.fieldMask = nil
 	ctx.TagName = ""
 	ctx.SkipZeroFields = false
@@ -177,6 +201,8 @@ func (ctx *Context) reset() {
 	ctx.CopyBetweenPtrAndValue = true
 	ctx.UseGlobalCache = true
 	ctx.flags = 0
+	ctx.defTag = ""
+	ctx.tagGen = 0
 	ctx.cache = nil
 }
 
@@ -185,7 +211,10 @@ func (ctx *Context) effectiveTagName() string {
 	if ctx.TagName != "" {
 		return ctx.TagName
 	}
-	return defaultTagNameAtomic.Load().(string)
+	if ctx.defTag != "" {
+		return ctx.defTag
+	}
+	return defaultTagState.Load().name
 }
 
 // WithCircularReferencePolicy sets the behaviour when a pointer cycle is detected.
@@ -305,15 +334,20 @@ func Merge(dst, src any, options ...Option) error {
 }
 
 // SetDefaultTagName changes the struct tag key used for field configuration.
-// Should be called once at program startup before any Copy calls.
-//
-// Stale-cache warning: if called after Copy calls have already been made, call
-// ClearCache() immediately afterwards to discard plans built with the old tag.
+// It is safe to call at any time: cached plans are keyed by tag generation, so
+// copies started afterwards use the new tag without ClearCache.
 func SetDefaultTagName(tag string) {
 	tag = strings.TrimSpace(tag)
-	if tag != "" {
-		defaultTagNameAtomic.Store(tag)
+	if tag == "" {
+		return
 	}
+	for {
+		old := defaultTagState.Load()
+		if defaultTagState.CompareAndSwap(old, &tagState{name: tag, gen: old.gen + 1}) {
+			break
+		}
+	}
+	globalCache.clear() // drop plans keyed by the old generation
 }
 
 // MustRegister pre-builds and validates the copy plan for the given (dst, src) type

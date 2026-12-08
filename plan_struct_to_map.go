@@ -7,13 +7,13 @@ import (
 
 // ── Struct → Map ──────────────────────────────────────────────────────────────
 
-// structToMapPlan copies struct → map[string]V.
+// structToMapPlan copies struct → map[string]V into a fresh map; only Merge keeps existing dst entries.
 type structToMapPlan struct {
 	fields []Plan
 }
 
 func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	if dst.IsNil() {
+	if dst.IsNil() || !ctx.SkipZeroFields {
 		dst.Set(reflect.MakeMapWithSize(dst.Type(), len(p.fields)))
 	}
 	for _, fp := range p.fields {
@@ -47,7 +47,7 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		if sm == nil {
 			sm = mapSrcInherited[key]
 		}
-		if sm == nil || sm.ignored || sm.done || sm.field.Anonymous {
+		if sm == nil || sm.ignored || sm.done || sm.field.Anonymous || !sm.field.IsExported() {
 			continue
 		}
 
