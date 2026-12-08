@@ -22,6 +22,9 @@ var mergeCtxPool = sync.Pool{
 	},
 }
 
+// maxPooledMemo caps the sharing memo a pooled Context keeps between calls.
+const maxPooledMemo = 1024
+
 const (
 	// DefaultTagName is the struct tag key used to configure field copying.
 	DefaultTagName = "fastcopier"
@@ -68,6 +71,10 @@ type Context struct {
 	// Used by Merge; can also be set directly via WithSkipZeroFields.
 	SkipZeroFields bool
 
+	// PreserveSharing keeps dst's pointer graph isomorphic to src's: shared pointers stay shared
+	// and pointer cycles are rebuilt. Ignored under SkipZeroFields (Merge). See WithPreserveSharing.
+	PreserveSharing bool
+
 	// TagName overrides the struct tag key used for field configuration (default: "fastcopier").
 	// When empty, the global defaultTagName is used.
 	TagName string
@@ -82,6 +89,9 @@ type Context struct {
 
 	// visitedAgg tracks maps and slices on the current copy path (lazy-initialised).
 	visitedAgg map[aggKey]struct{}
+
+	// memo maps each src pointee to its dst copy when PreserveSharing is on (lazy-initialised).
+	memo map[memoKey]reflect.Value
 
 	// building holds plan keys under construction so recursive types resolve to a deferredPlan.
 	building map[planKey]struct{}
@@ -121,6 +131,11 @@ func WithGlobalCache(flag bool) Option {
 	return func(ctx *Context) { ctx.UseGlobalCache = flag }
 }
 
+// WithPreserveSharing makes pointers shared in src stay shared in dst and rebuilds pointer cycles.
+func WithPreserveSharing(flag bool) Option {
+	return func(ctx *Context) { ctx.PreserveSharing = flag }
+}
+
 // Copy performs a deep copy from src into dst.
 // dst must be a non-nil pointer to a struct, slice, or map; src may be a value or pointer.
 // For the common []Src → []Dst conversion, see Map.
@@ -135,6 +150,10 @@ func Copy(dst, src any, options ...Option) error {
 		opt(ctx)
 	}
 	ctx.prepare()
+	if ctx.sharing() && srcVal.CanAddr() {
+		// A pointer back to the root src must resolve to dst itself.
+		ctx.remember(memoKey{ptr: srcVal.UnsafeAddr(), srcType: srcVal.Type(), dstType: dstType}, dstVal.Addr())
+	}
 
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
 	if err != nil {
@@ -193,9 +212,15 @@ func (ctx *Context) reset() {
 	for k := range ctx.visitedAgg {
 		delete(ctx.visitedAgg, k)
 	}
+	if len(ctx.memo) > maxPooledMemo {
+		ctx.memo = nil // don't pin a huge table in the pool
+	} else if len(ctx.memo) > 0 {
+		clear(ctx.memo) // drops every src/dst reference
+	}
 	ctx.fieldMask = nil
 	ctx.TagName = ""
 	ctx.SkipZeroFields = false
+	ctx.PreserveSharing = false
 	ctx.IgnoreNonCopyableTypes = false
 	ctx.CircularRef = CircularRefError
 	ctx.CopyBetweenPtrAndValue = true

@@ -180,13 +180,16 @@ const (
 	//   3 — IgnoreNonCopyableTypes
 	//   4 — unused (reserved)
 	//   5 — SkipZeroFields
-	//   6,7 — unused (reserved)
+	//   6 — unused (reserved)
+	//   7 — PreserveSharing
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
 	// regular Copy plans.  The flat-struct fast path must be skipped when this flag
 	// is set so that per-field zero checks are evaluated at runtime.
 	flagBitSkipZeroFields = 5
+	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
+	flagBitPreserveSharing = 7
 )
 
 func defaultCtx() *Context {
@@ -214,7 +217,13 @@ func (ctx *Context) prepare() {
 	if ctx.SkipZeroFields {
 		ctx.flags |= 1 << flagBitSkipZeroFields
 	}
+	if ctx.PreserveSharing && !ctx.SkipZeroFields {
+		ctx.flags |= 1 << flagBitPreserveSharing
+	}
 }
+
+// sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
+func (ctx *Context) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
 
 func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
 	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags, tagGen: ctx.tagGen}
@@ -226,8 +235,8 @@ func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
 	// ① User-registered zero-reflection copier — highest priority.
 	// Registered functions bypass the plan cache and the entire reflection engine,
-	// so Merge and WithFields (which they cannot honour) take the reflection path.
-	if !ctx.SkipZeroFields && ctx.fieldMask == nil {
+	// so Merge, WithFields and sharing (which they cannot honour) take the reflection path.
+	if !ctx.SkipZeroFields && ctx.fieldMask == nil && !ctx.sharing() {
 		if p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType}); ok && registeredPlanApplies(p.(Plan), ctx) {
 			return p.(Plan), nil
 		}

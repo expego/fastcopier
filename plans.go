@@ -75,6 +75,21 @@ func checkCircularRef(src reflect.Value, ctx *Context) (skip bool, err error) {
 	return false, nil
 }
 
+// memoKey identifies a src pointee by address and both types: a struct and its first field share an address.
+type memoKey struct {
+	ptr     uintptr
+	srcType reflect.Type
+	dstType reflect.Type
+}
+
+// remember records the dst copy of a src pointee for the rest of this call.
+func (ctx *Context) remember(key memoKey, dst reflect.Value) {
+	if ctx.memo == nil {
+		ctx.memo = make(map[memoKey]reflect.Value, 8)
+	}
+	ctx.memo[key] = dst
+}
+
 // aggKey identifies a map or slice instance on the current copy path.
 type aggKey struct {
 	ptr  uintptr
@@ -133,10 +148,14 @@ func computeAggTrack(t reflect.Type) bool {
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
-	elem Plan
+	elem  Plan
+	share bool // reuse one dst copy per src pointee instead of cycle checks
 }
 
 func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if p.share {
+		return p.copyShared(dst, src, ctx)
+	}
 	skip, err := checkCircularRef(src, ctx)
 	if err != nil {
 		return err
@@ -159,7 +178,25 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return p.elem.Copy(dst.Elem(), src, ctx)
 }
 
+// copyShared records the dst pointee before recursing so a cycle closes on the in-progress copy.
+func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
+	if src.IsNil() {
+		dst.SetZero()
+		return nil
+	}
+	key := memoKey{ptr: src.Pointer(), srcType: src.Type().Elem(), dstType: dst.Type().Elem()}
+	if v, ok := ctx.memo[key]; ok {
+		dst.Set(v)
+		return nil
+	}
+	v := reflect.New(key.dstType)
+	ctx.remember(key, v)
+	dst.Set(v)
+	return p.elem.Copy(v.Elem(), src.Elem(), ctx)
+}
+
 func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+	p.share = ctx.sharing()
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem())
 	return
 }
