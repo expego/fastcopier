@@ -21,15 +21,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          # Checkout the actual PR branch so we can push back to it
-          ref: ${{ github.head_ref || github.ref_name }}
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
+          go-version-file: benchmarks/go.mod
           cache: false
 
       - name: Update competitor libraries to latest versions
@@ -63,7 +59,9 @@ jobs:
             benchmarks/benchmark_results_nogen.txt
           retention-days: 90
 
+      # PRs (including forks) only report results; README is updated from master runs.
       - name: Update README with benchmark results
+        if: github.event_name != 'pull_request'
         run: |
           python3 scripts/update-readme.py \
             benchmarks/benchmark_results.txt \
@@ -71,6 +69,7 @@ jobs:
             README.md
 
       - name: Commit updated README
+        if: github.event_name != 'pull_request'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
