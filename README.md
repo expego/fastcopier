@@ -1,9 +1,5 @@
 # FastCopier
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/expego/fastcopier.svg)](https://pkg.go.dev/github.com/expego/fastcopier)
-[![Go Report Card](https://goreportcard.com/badge/github.com/expego/fastcopier)](https://goreportcard.com/report/github.com/expego/fastcopier)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
 Fast, safe Go deep-copy library for structs, slices, maps — **zero allocations on repeated calls, no shared-memory surprises**.
 
 `fastcopier.Copy` is drop-in simple, benchmark-proven, and built for production DTO mapping, PATCH merging, and hot-path data transforms.
@@ -26,75 +22,78 @@ go get github.com/expego/fastcopier
 
 <!-- BENCHMARK_RESULTS_START -->
 
-FastCopier beats every reflection-based competitor in fair benchmarks across 7 libraries.  
-Benchmarks run on AMD EPYC 9V74 80-Core Processor, go1.25.0, `-benchtime=3s`.
+Benchmarks run on Apple M4, go1.26.3, `-benchtime=1s`. All FastCopier results produce **genuine independent copies** — mutating the source after copying does not affect the destination.
 
 ### Simple Struct (5 primitive fields)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 0.352 | 0 | 0 | 317.7× faster |
-| **FastCopier (with gen)** | 112 | 0 | 0 | **—** |
-| FastCopier (pure reflect) | 145 | 0 | 0 | 1.3× slower |
-| FastCopier.Clone | 170 | 128 | 2 | 1.5× slower |
-| huandu/go-clone | 166 | 128 | 2 | 1.5× slower |
-| tiendc/go-deepcopy | 191 | 32 | 1 | 1.7× slower |
-| jinzhu/copier | 3,035 | 496 | 18 | **27.1× slower** |
-| go-viper/mapstructure | 152 | 176 | 3 | 1.4× slower |
-| ulule/deepcopier | 5,668 | 5,760 | 64 | **50.6× slower** |
-| encoding/json | 1,799 | 336 | 7 | **16.1× slower** |
+| Manual (baseline) | 0.25 | 0 | 0 | — |
+| **FastCopier (pure reflect)** | **53** | **0** | **0** | **—** |
+| FastCopier.Clone | 81 | 128 | 2 | 1.5× slower |
+| huandu/go-clone | 73 | 128 | 2 | 1.4× slower |
+| tiendc/go-deepcopy | 109 | 32 | 1 | 2.1× slower |
+| jinzhu/copier | 1,265 | 496 | 18 | **23.9× slower** |
+| go-viper/mapstructure | 86 | 176 | 3 | 1.6× slower |
+| ulule/deepcopier | 2,673 | 5,712 | 62 | **50.4× slower** |
+| encoding/json | 769 | 336 | 7 | **14.5× slower** |
 
 ### Nested Struct (struct + slices)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 57.4 | 96 | 2 | 2.1× faster |
-| **FastCopier (with gen)** | 120 | 0 | 0 | **—** |
-| FastCopier (pure reflect) | 254 | 0 | 0 | 2.1× slower |
-| FastCopier.Clone | 260 | 320 | 4 | 2.2× slower |
-| huandu/go-clone | 430 | 480 | 7 | 3.6× slower |
-| tiendc/go-deepcopy | 553 | 176 | 5 | 4.6× slower |
-| jinzhu/copier | 2,468 | 600 | 16 | **20.7× slower** |
-| go-viper/mapstructure | 194 | 288 | 4 | 1.6× slower |
-| ulule/deepcopier | 3,901 | 3,792 | 43 | **32.6× slower** |
-| encoding/json | 3,762 | 608 | 13 | **31.5× slower** |
+| Manual (baseline) | 26 | 96 | 2 | 2.1× faster |
+| **FastCopier (pure reflect)** | **55** | **0** | **0** | **—** |
+| FastCopier.Clone | 119 | 320 | 4 | 2.2× slower |
+| huandu/go-clone | 194 | 480 | 7 | 3.5× slower |
+| tiendc/go-deepcopy | 266 | 176 | 5 | 4.8× slower |
+| jinzhu/copier | 1,060 | 600 | 16 | **19.3× slower** |
+| go-viper/mapstructure | 102 | 288 | 4 | 1.9× slower |
+| ulule/deepcopier | 1,926 | 3,744 | 41 | **35.0× slower** |
+| encoding/json | 1,773 | 608 | 13 | **32.2× slower** |
 
 ### Complex Struct (nested + slice of structs + map)
 
-| Library | ns/op | B/op | allocs/op | vs FastCopier |
-|---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 313 | 568 | 5 | on-par |
-| **FastCopier (with gen)** | 336 | 336 | 2 | **—** |
-| FastCopier (pure reflect) | 714 | 96 | 6 | 2.1× slower |
-| FastCopier.Clone | 568 | 920 | 7 | 1.7× slower |
-| huandu/go-clone | 1,766 | 1,568 | 21 | **5.3× slower** |
-| tiendc/go-deepcopy | 1,386 | 432 | 13 | 4.1× slower |
-| jinzhu/copier | 3,003 | 720 | 18 | **8.9× slower** |
-| go-viper/mapstructure | 210 | 352 | 4 | 1.6× faster |
-| ulule/deepcopier | 5,583 | 5,760 | 64 | **16.6× slower** |
-| encoding/json | 9,757 | 1,432 | 35 | **29.1× slower** |
+> **What counts as a real deep copy?** After copying, mutating `src.Items[0]`, `src.Nested.Tags[0]`, or `src.Metadata["key"]` must **not** affect `dst`. Libraries that copy slice/map headers without allocating new backing storage are cheaper but silently share memory with the source.
+
+| Library | ns/op | B/op | allocs/op | Real deep copy? |
+|---------|------:|-----:|----------:|:---------------:|
+| Manual (baseline) | 205 | 568 | 5 | ✅ |
+| **FastCopier (pure reflect)** | **300** | **336** | **2** | **✅** |
+| FastCopier.Clone | 412 | 920 | 7 | ✅ |
+| huandu/go-clone | 856 | 1,568 | 21 | ✅ |
+| tiendc/go-deepcopy | 749 | 432 | 13 | ✅ |
+| jinzhu/copier | 1,388 | 720 | 18 | ✅ |
+| go-viper/mapstructure | 134 | 352 | 4 | ❌ shallow¹ |
+| ulule/deepcopier | 2,884 | 5,712 | 62 | ✅ |
+| encoding/json | 4,990 | 1,432 | 35 | ✅ |
+
+> ¹ `mapstructure.Decode` copies slice and map *headers* only — `src` and `dst` share the same backing array and map. Mutating `src` after the call corrupts `dst`. Verified: `src.Tags[0] = "CHANGED"` causes `dst.Tags[0] == "CHANGED"`. FastCopier allocates a new map and copies each slice element independently, which accounts for the difference in cost.
+
+**Among libraries that perform a correct deep copy, FastCopier is the fastest** — 1.5× faster than `huandu/go-clone` (856 ns), 2.5× faster than `tiendc/go-deepcopy` (749 ns), and 4.6× faster than `jinzhu/copier` (1,388 ns).
 
 ### Deep Struct (Organisation: 10 employees, circular references)
 
 | Library | ns/op | Handles cycles? |
 |---------|------:|:---------------:|
-| Manual (baseline) | 7,126 | ✅ (explicit) |
-| **FastCopier (with gen)** | 2,175 | **✅** |
-| FastCopier.Clone | 2,353 | ✅ |
+| Manual (baseline) | 3,367 | ✅ (explicit) |
+| **FastCopier (pure reflect)** | **973** | **✅ detects (error / skip)** |
+| FastCopier.Clone | 1,056 | ✅ detects (error / skip) |
 | huandu/go-clone | ❌ stack overflow | ❌ |
 | tiendc/go-deepcopy | ❌ stack overflow | ❌ |
-| jinzhu/copier | 4,086 | ⚠️ shallow ptrs |
+| jinzhu/copier | 1,804 | ⚠️ shallow ptrs |
 | go-viper/mapstructure | ❌ stack overflow | ❌ |
-| ulule/deepcopier | 9,414 | ⚠️ shallow ptrs |
+| ulule/deepcopier | 4,594 | ⚠️ shallow ptrs |
 | encoding/json | ❌ infinite loop | ❌ |
 
-> **FastCopier with generated code matches manual copy on Complex.**
-> FastCopier is the **only** library that both completes the deep copy correctly **and** handles pointer cycles.  
+> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  
+> It does not preserve the cyclic graph or shared pointers. The Deep benchmark uses `CircularRefSkip`.  
+> The Deep `Manual` baseline preserves shared pointers (copies each `Employee` once); FastCopier copies every reference separately (33 employees vs 11), so the two outputs differ in size.  
 > `⚠️ shallow ptrs` = pointer fields are copied as-is (same address), not recursively cloned.
 
 **Allocation notes:**
-- **Structs and slices:** zero allocations on repeated calls (`sync.Pool` + slice capacity reuse)
-- **Maps:** unavoidable allocation per call (new map required every time)
+- **Structs and slices:** zero allocations on repeated calls when they hold no pointers or maps (`sync.Pool` + slice capacity reuse); pointer fields get a fresh pointee on every call
+- **Maps:** one allocation per call — a new map must be created to avoid sharing with the source
 - **First call:** allocates the copy plan; all subsequent calls reuse it from the sharded cache
 
 See [BENCHMARKS.md](BENCHMARKS.md) for the full comparison including the code-generation tier and safety matrix.
@@ -116,12 +115,26 @@ See [BENCHMARKS.md](BENCHMARKS.md) for the full comparison including the code-ge
 - ✅ **`fastcopier-gen`** — optional CLI to generate `RegisterCopier` calls automatically from your Go types
 - ✅ **No code generation required** — pure reflection engine works out of the box with any struct
 - ✅ **Intelligent caching** — copy plans built once per type pair, reused forever
-- ✅ **Circular reference detection** — prevents infinite loops on pointer cycles
+- ✅ **Circular reference detection** — pointer cycles and maps/slices that contain themselves (e.g. via `any`)
 - ✅ **Struct tag support** — `fastcopier:"field_name"` or `fastcopier:"-"` to skip
 - ✅ **Embedded struct support** with field promotion
 - ✅ **Type conversion** between compatible types
 - ✅ **Deep copy** for nested structs, slices, and maps
 - ✅ **Concurrent-safe** global cache
+
+### Copy semantics
+
+- **Unexported fields are never read through reflection**, so they never panic or alias.
+  A same-type struct whose unexported fields are all scalars is copied whole, unexported scalars included.
+  If it has any unexported pointer, slice, map or interface field, it is copied field by field and
+  *all* its unexported fields stay zero in `dst`.
+- **Shared pointers are not preserved**: two fields pointing at one `*T` become two independent copies.
+- **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
+  fresh copies and never written through. Use `Merge` to keep existing `dst` data.
+- **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
+- **Channels and funcs are copied by reference.**
+- **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
+  back-reference (pointer, map or slice) zero in `dst`.
 
 ## Quick Start
 
@@ -205,56 +218,6 @@ func init() {
     fastcopier.MustRegister(&OrderDTO{}, &OrderEntity{})
 }
 ```
-
-### Code Generation from Real Code (DTO mapping use case)
-
-Use this when one mapping pair is called on hot path (API response mapping, event projection, ETL transform).
-
-Example project layout:
-
-```text
-internal/user/
-  entity.go
-  dto.go
-  mapper_gen.go   # generated
-```
-
-`entity.go`:
-
-```go
-package user
-
-//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen -src=UserEntity -dst=UserDTO -out=mapper_gen.go
-
-type UserEntity struct {
-    ID    int64
-    Name  string
-    Email string
-}
-
-type UserDTO struct {
-    ID    int64
-    Name  string
-    Email string
-}
-```
-
-Generate copier from real types:
-
-```bash
-go generate ./internal/user
-```
-
-Generated file auto-registers copier in `init()`. Then regular API stays unchanged:
-
-```go
-var dto UserDTO
-if err := fastcopier.Copy(&dto, &entity); err != nil {
-    return err
-}
-```
-
-`fastcopier.Copy` now routes this pair to generated function (no reflection for this mapping pair).
 
 ### Struct Tags
 
@@ -352,7 +315,7 @@ Both use unoptimized reflection with no caching. FastCopier caches the entire co
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for a full walkthrough of the algorithm — entry-point flow, plan resolution tree, caching design, circular-reference detection, and flat-type fast paths.
 
-See [docs/RESEARCH.md](docs/RESEARCH.md) for design decisions and [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for detailed results.
+See [RESEARCH.md](RESEARCH.md) for design decisions and [BENCHMARKS.md](BENCHMARKS.md) for detailed results.
 
 ## License
 

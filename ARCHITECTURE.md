@@ -64,7 +64,7 @@ resolvePlan(dstType, srcType)
 │   └── at copy time: unwrap, dispatch to concrete plan
 │
 ├── src/dst is Pointer
-│   ├── *T → *T   ────────────────────────► ptrPlan  (alloc dst if nil, cycle check)
+│   ├── *T → *T   ────────────────────────► ptrPlan  (fresh dst pointee, cycle check)
 │   ├── *T → V    ─── CopyBetweenPtr? ───► derefPlan
 │   └── V  → *T   ─── CopyBetweenPtr? ───► addrPlan (alloc *T, copy V in)
 │
@@ -127,9 +127,9 @@ parseStructFields(srcType)          parseStructFields(dstType)
 | `convertPlan` | T → U | No | `src.Convert(dstType)` |
 | `chanPlan` | chan → chan | No | Shared reference |
 | `skipPlan` | any → any | No | No-op |
-| `ptrPlan` | \*T → \*T | On nil dst | Circular-ref guard |
+| `ptrPlan` | \*T → \*T | Every call (Merge: only if nil) | Circular-ref guard |
 | `derefPlan` | \*T → V | No | Dereferences src |
-| `addrPlan` | V → \*T | Yes (once) | Allocates \*T |
+| `addrPlan` | V → \*T | Every call (Merge: only if nil) | Allocates \*T |
 | `deferredPlan` | T → T | No | Breaks build-time cycles |
 | `ifaceSrcPlan` | iface → T | No | Runtime dispatch |
 | `ifaceDstPlan` | T → iface | Clone alloc | Clones concrete value |
