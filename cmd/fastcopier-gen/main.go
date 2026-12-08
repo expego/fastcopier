@@ -23,9 +23,11 @@ import (
 	"fmt"
 	"go/format"
 	"go/types"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"text/template"
 
@@ -38,7 +40,9 @@ func main() {
 	dstFlag := flag.String("dst", "", "Destination type name (cross-type copy)")
 	outFlag := flag.String("out", "fastcopier_gen.go", "Output file name")
 	pkgFlag := flag.String("pkg", ".", "Package directory to process")
+	tagFlag := flag.String("tag", defaultTag, "Struct tag key the generated copiers honour")
 	flag.Parse()
+	tagName = *tagFlag
 
 	if *typesFlag == "" && (*srcFlag == "" || *dstFlag == "") {
 		log.Fatal("fastcopier-gen: provide -types OR both -src and -dst")
@@ -79,6 +83,11 @@ func main() {
 	out, err := generate(pkg, pairs)
 	if err != nil {
 		log.Fatalf("fastcopier-gen: generating code: %v", err)
+	}
+
+	if out == nil {
+		fmt.Println("fastcopier-gen: nothing to generate; every type pair is left to reflection")
+		return
 	}
 
 	outPath := filepath.Join(dir, *outFlag)
@@ -182,112 +191,111 @@ type typePair struct {
 	SameType bool
 }
 
+const defaultTag = "fastcopier"
+
+// tagName is the struct tag key the copiers are generated for; set once from -tag.
+var tagName = defaultTag
+
+// warnOut receives skip warnings.
+var warnOut io.Writer = os.Stderr
+
+// keyedField is an exported field with its tag-resolved matching key.
+type keyedField struct {
+	v   *types.Var
+	key string
+}
+
 // fieldPair matches a destination field with its source counterpart.
 type fieldPair struct {
 	DstField *types.Var
 	SrcField *types.Var
 }
 
-// matchFields pairs up fields between dst and src by name.
-// For same-type pairs every field matches; for cross-type pairs only
-// fields whose names match are included.
-// Promoted fields from embedded structs are flattened, matching the behaviour
-// of the reflection engine (parseStructFields/parseNestedFields).
-func matchFields(dst, src *types.Named) []fieldPair {
-	srcByName := flattenFields(src)
-	dstFields := flattenFieldList(dst)
+// fieldKey resolves the matching key of a field; ignored is true for `-` tags.
+func fieldKey(f *types.Var, tag string) (key string, ignored bool) {
+	val, ok := reflect.StructTag(tag).Lookup(tagName)
+	if !ok {
+		return f.Name(), false
+	}
+	name, _, _ := strings.Cut(val, ",")
+	switch name {
+	case "-":
+		return "", true
+	case "":
+		return f.Name(), false
+	}
+	return name, false
+}
 
+// matchFields pairs dst and src fields by tag-resolved key, flattening promoted
+// embedded fields like the reflection engine (parseStructFields).
+func matchFields(dst, src *types.Named) []fieldPair {
+	srcByKey := make(map[string]*types.Var)
+	for _, kf := range flattenFields(src) {
+		srcByKey[kf.key] = kf.v
+	}
 	var pairs []fieldPair
-	for _, df := range dstFields {
-		if !df.Exported() {
-			continue
+	for _, kf := range flattenFields(dst) {
+		if sf, ok := srcByKey[kf.key]; ok {
+			pairs = append(pairs, fieldPair{DstField: kf.v, SrcField: sf})
 		}
-		sf, ok := srcByName[df.Name()]
-		if !ok {
-			continue
-		}
-		pairs = append(pairs, fieldPair{DstField: df, SrcField: sf})
 	}
 	return pairs
 }
 
-// flattenFields returns a name→field map for all exported fields of named,
-// including promoted fields from embedded structs (depth-first, first-wins for
-// non-ambiguous names, ambiguous names are excluded — matching Go spec).
-func flattenFields(named *types.Named) map[string]*types.Var {
-	result := make(map[string]*types.Var)
-	ambiguous := make(map[string]bool)
-	collectFields(named.Underlying().(*types.Struct), result, ambiguous)
-	return result
-}
-
-// flattenFieldList returns an ordered slice of all exported fields of named,
-// including promoted fields from embedded structs.
-func flattenFieldList(named *types.Named) []*types.Var {
-	result := make(map[string]*types.Var)
-	ambiguous := make(map[string]bool)
-	collectFields(named.Underlying().(*types.Struct), result, ambiguous)
-	// Return in declaration order by re-iterating.
-	var out []*types.Var
-	var visit func(s *types.Struct)
-	visit = func(s *types.Struct) {
-		for i := 0; i < s.NumFields(); i++ {
-			f := s.Field(i)
-			if f.Anonymous() {
-				ft := f.Type()
-				if p, ok := ft.(*types.Pointer); ok {
-					ft = p.Elem()
-				}
-				if n, ok := ft.(*types.Named); ok {
-					if st, ok := n.Underlying().(*types.Struct); ok {
-						visit(st)
-						continue
-					}
-				}
-			}
-			if !f.Exported() {
-				continue
-			}
-			if ambiguous[f.Name()] {
-				continue
-			}
-			if result[f.Name()] == f {
-				out = append(out, f)
-			}
+// flattenFields returns the exported, non-ignored fields of named in declaration
+// order, including promoted ones; keys declared more than once are dropped.
+func flattenFields(named *types.Named) []keyedField {
+	var all []keyedField
+	collectFields(named.Underlying().(*types.Struct), &all)
+	count := make(map[string]int, len(all))
+	for _, kf := range all {
+		count[kf.key]++
+	}
+	out := all[:0]
+	for _, kf := range all {
+		if count[kf.key] == 1 {
+			out = append(out, kf)
 		}
 	}
-	visit(named.Underlying().(*types.Struct))
 	return out
 }
 
-func collectFields(s *types.Struct, result map[string]*types.Var, ambiguous map[string]bool) {
+func collectFields(s *types.Struct, out *[]keyedField) {
 	for i := 0; i < s.NumFields(); i++ {
 		f := s.Field(i)
-		if f.Anonymous() {
-			ft := f.Type()
-			if p, ok := ft.(*types.Pointer); ok {
-				ft = p.Elem()
+		key, ignored := fieldKey(f, s.Tag(i))
+		if ignored {
+			continue
+		}
+		if st := embeddedStruct(f); st != nil {
+			// The engine does not promote through unexported embedded pointers; exported ones never reach here.
+			if _, isPtr := f.Type().(*types.Pointer); !isPtr {
+				collectFields(st, out)
 			}
-			if n, ok := ft.(*types.Named); ok {
-				if st, ok := n.Underlying().(*types.Struct); ok {
-					collectFields(st, result, ambiguous)
-					continue
-				}
-			}
-		}
-		if !f.Exported() {
 			continue
 		}
-		if ambiguous[f.Name()] {
-			continue
+		if f.Exported() {
+			*out = append(*out, keyedField{v: f, key: key})
 		}
-		if _, exists := result[f.Name()]; exists {
-			ambiguous[f.Name()] = true
-			delete(result, f.Name())
-			continue
-		}
-		result[f.Name()] = f
 	}
+}
+
+// embeddedStruct returns the struct behind an embedded (possibly pointer) field, or nil.
+func embeddedStruct(f *types.Var) *types.Struct {
+	if !f.Anonymous() {
+		return nil
+	}
+	t := f.Type()
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	if n, ok := t.(*types.Named); ok {
+		if st, ok := n.Underlying().(*types.Struct); ok {
+			return st
+		}
+	}
+	return nil
 }
 
 // ── Type classification ───────────────────────────────────────────────────────
@@ -307,6 +315,10 @@ func isFlatGoType(t types.Type) bool {
 		return isFlatGoType(u.Elem())
 	case *types.Struct:
 		for i := 0; i < u.NumFields(); i++ {
+			// Tagged fields need per-field handling, as in the reflection engine.
+			if _, tagged := reflect.StructTag(u.Tag(i)).Lookup(tagName); tagged {
+				return false
+			}
 			if !isFlatGoType(u.Field(i).Type()) {
 				return false
 			}
@@ -364,6 +376,7 @@ func classifyType(t types.Type) typeKind {
 
 type genData struct {
 	PkgName         string
+	Tag             string
 	HasCopyFallback bool // true when any field uses fastcopier.Copy fallback
 	Funcs           []genFunc
 }
@@ -394,7 +407,12 @@ func (g *generator) typeStr(t types.Type) string {
 	})
 }
 
+// generate returns nil source when every pair was skipped.
 func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
+	pairs = supportedPairs(pairs)
+	if len(pairs) == 0 {
+		return nil, nil
+	}
 	// Build the set of known type names up front so cross-references work.
 	known := make(map[string]bool, len(pairs))
 	knownPairs := make(map[string]string, len(pairs))
@@ -411,6 +429,7 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 
 	data := genData{
 		PkgName:         pkg.name,
+		Tag:             tagName,
 		HasCopyFallback: false, // set below after all funcs are built
 	}
 
@@ -458,168 +477,161 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 }
 
 // fieldLines returns the Go statements that copy fp.SrcField into fp.DstField.
+// Helpers emit @D@/@S@ placeholders for the dst/src field names, which differ for renamed fields.
 func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
-	fname := fp.DstField.Name()
-	kind := classifyType(fp.SrcField.Type())
-
-	switch kind {
-	case kindFlat:
-		// Direct assignment — covers scalars, flat structs, flat arrays.
-		return []string{fmt.Sprintf("dst.%s = src.%s", fname, fname)}, nil
-
-	case kindSliceFlat:
-		// Same-type scalar slice: reuse capacity when possible, then copy.
-		return g.sliceFlatLines(fname, fp.SrcField.Type()), nil
-
-	case kindSliceStruct:
-		return g.sliceStructLines(fname, fp.SrcField.Type(), fp.DstField.Type()), nil
-
-	case kindMapFlat:
-		return g.mapLines(fname, fp.SrcField.Type(), false), nil
-
-	case kindMapComplex:
-		return g.mapLines(fname, fp.SrcField.Type(), true), nil
-
-	case kindPointer:
-		return g.pointerLines(fname, fp.SrcField.Type()), nil
-
-	case kindStruct:
-		return g.structLines(fname, fp.SrcField.Type()), nil
-
-	default:
-		// Unknown / unsupported type — fall back to reflection.
-		g.needsFC = true
-		return []string{
-			fmt.Sprintf("if err := fastcopier.Copy(&dst.%s, &src.%s); err != nil { return err }", fname, fname),
-		}, nil
+	st, dt := fp.SrcField.Type(), fp.DstField.Type()
+	var lines []string
+	if types.Identical(st, dt) {
+		lines = g.identicalLines(st, dt)
+	} else {
+		lines = g.mismatchLines(st, dt)
 	}
+	r := strings.NewReplacer("@D@", fp.DstField.Name(), "@S@", fp.SrcField.Name())
+	for i, l := range lines {
+		lines[i] = r.Replace(l)
+	}
+	return lines, nil
 }
 
-func (g *generator) sliceFlatLines(fname string, t types.Type) []string {
+// mismatchLines copies between different types; supportedPairs admitted only conversions and known pairs.
+func (g *generator) mismatchLines(st, dt types.Type) []string {
+	if _, isSlice := st.Underlying().(*types.Slice); isSlice {
+		return g.sliceStructLines(st, dt)
+	}
+	if fn, ok := g.knownPairs[typeName(st)+"->"+typeName(dt)]; ok {
+		return []string{fmt.Sprintf("if err := %s(&dst.@D@, &src.@S@); err != nil { return err }", fn)}
+	}
+	return []string{fmt.Sprintf("dst.@D@ = %s(src.@S@)", g.typeStr(dt))}
+}
+
+func (g *generator) identicalLines(st, dt types.Type) []string {
+	var lines []string
+	switch classifyType(st) {
+	case kindFlat:
+		lines = []string{"dst.@D@ = src.@S@"}
+	case kindSliceFlat:
+		lines = g.sliceFlatLines(st)
+	case kindSliceStruct:
+		lines = g.sliceStructLines(st, dt)
+	case kindMapFlat:
+		lines = g.mapLines(st, false)
+	case kindMapComplex:
+		lines = g.mapLines(st, true)
+	case kindPointer:
+		lines = g.pointerLines(st)
+	case kindStruct:
+		lines = g.structLines(st)
+	default:
+		g.needsFC = true
+		lines = []string{"if err := fastcopier.Copy(&dst.@D@, &src.@S@); err != nil { return err }"}
+	}
+	return lines
+}
+
+func (g *generator) sliceFlatLines(t types.Type) []string {
 	return []string{
-		fmt.Sprintf("if src.%s != nil {", fname),
-		fmt.Sprintf("  if cap(dst.%s) >= len(src.%s) {", fname, fname),
-		fmt.Sprintf("    dst.%s = dst.%s[:len(src.%s)]", fname, fname, fname),
+		"if src.@S@ != nil {",
+		"  if cap(dst.@D@) >= len(src.@S@) {",
+		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"  } else {",
-		fmt.Sprintf("    dst.%s = make(%s, len(src.%s))", fname, g.typeStr(t), fname),
+		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
 		"  }",
-		fmt.Sprintf("  copy(dst.%s, src.%s)", fname, fname),
+		"  copy(dst.@D@, src.@S@)",
 		"} else {",
-		fmt.Sprintf("  dst.%s = nil", fname),
+		"  dst.@D@ = nil",
 		"}",
 	}
 }
 
-func (g *generator) sliceStructLines(fname string, srcType, dstType types.Type) []string {
-	srcSl := srcType.Underlying().(*types.Slice)
-	dstSl := dstType.Underlying().(*types.Slice)
-	srcElemName := typeName(srcSl.Elem())
-	dstElemName := typeName(dstSl.Elem())
+func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
+	srcElemName := typeName(srcType.Underlying().(*types.Slice).Elem())
+	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
 	var copyLine string
-	crossKey := srcElemName + "->" + dstElemName
-	if fn, ok := g.knownPairs[crossKey]; ok {
-		copyLine = fmt.Sprintf("  if err := %s(&dst.%s[i], &src.%s[i]); err != nil { return err }", fn, fname, fname)
+	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
+		copyLine = fmt.Sprintf("  if err := %s(&dst.@D@[i], &src.@S@[i]); err != nil { return err }", fn)
 	} else if g.knownTypes[srcElemName] && srcElemName == dstElemName {
-		funcName := "Copy" + srcElemName + "To" + srcElemName
-		copyLine = fmt.Sprintf("  if err := %s(&dst.%s[i], &src.%s[i]); err != nil { return err }", funcName, fname, fname)
+		copyLine = fmt.Sprintf("  if err := Copy%sTo%s(&dst.@D@[i], &src.@S@[i]); err != nil { return err }", srcElemName, srcElemName)
 	} else {
-		// Fall back to reflection for the element copy.
 		g.needsFC = true
-		copyLine = fmt.Sprintf("  if err := fastcopier.Copy(&dst.%s[i], &src.%s[i]); err != nil { return err }", fname, fname)
+		copyLine = "  if err := fastcopier.Copy(&dst.@D@[i], &src.@S@[i]); err != nil { return err }"
 	}
 	return []string{
-		fmt.Sprintf("if src.%s != nil {", fname),
-		fmt.Sprintf("  if cap(dst.%s) >= len(src.%s) {", fname, fname),
-		fmt.Sprintf("    dst.%s = dst.%s[:len(src.%s)]", fname, fname, fname),
+		"if src.@S@ != nil {",
+		"  if cap(dst.@D@) >= len(src.@S@) {",
+		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"  } else {",
-		fmt.Sprintf("    dst.%s = make(%s, len(src.%s))", fname, g.typeStr(dstType), fname),
+		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
 		"  }",
-		fmt.Sprintf("  for i := range src.%s {", fname),
+		"  for i := range src.@S@ {",
 		copyLine,
 		"  }",
 		"} else {",
-		fmt.Sprintf("  dst.%s = nil", fname),
+		"  dst.@D@ = nil",
 		"}",
 	}
 }
 
-func (g *generator) mapLines(fname string, t types.Type, complex bool) []string {
+func (g *generator) mapLines(t types.Type, complex bool) []string {
 	lines := []string{
-		fmt.Sprintf("if src.%s != nil {", fname),
-		fmt.Sprintf("  dst.%s = make(%s, len(src.%s))", fname, g.typeStr(t), fname),
-		fmt.Sprintf("  for k, v := range src.%s {", fname),
+		"if src.@S@ != nil {",
+		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
+		"  for k, v := range src.@S@ {",
 	}
 	if complex {
 		g.needsFC = true
-		// For maps with non-flat values, use fastcopier for value copy.
 		m := t.Underlying().(*types.Map)
 		lines = append(lines,
 			fmt.Sprintf("    var dstVal %s", g.typeStr(m.Elem())),
 			"    if err := fastcopier.Copy(&dstVal, &v); err != nil { return err }",
-			fmt.Sprintf("    dst.%s[k] = dstVal", fname),
+			"    dst.@D@[k] = dstVal",
 		)
 	} else {
-		lines = append(lines, fmt.Sprintf("    dst.%s[k] = v", fname))
+		lines = append(lines, "    dst.@D@[k] = v")
 	}
-	lines = append(lines,
-		"  }",
-		"} else {",
-		fmt.Sprintf("  dst.%s = nil", fname),
-		"}",
-	)
-	return lines
+	return append(lines, "  }", "} else {", "  dst.@D@ = nil", "}")
 }
 
-func (g *generator) pointerLines(fname string, t types.Type) []string {
+func (g *generator) pointerLines(t types.Type) []string {
 	pt := t.Underlying().(*types.Pointer)
 	elemName := typeName(pt.Elem())
 	if g.knownTypes[elemName] {
-		funcName := "Copy" + elemName + "To" + elemName
 		return []string{
-			fmt.Sprintf("if src.%s != nil {", fname),
-			fmt.Sprintf("  dst.%s = new(%s)", fname, elemName),
-			fmt.Sprintf("  if err := %s(dst.%s, src.%s); err != nil { return err }", funcName, fname, fname),
+			"if src.@S@ != nil {",
+			fmt.Sprintf("  dst.@D@ = new(%s)", elemName),
+			fmt.Sprintf("  if err := Copy%sTo%s(dst.@D@, src.@S@); err != nil { return err }", elemName, elemName),
 			"} else {",
-			fmt.Sprintf("  dst.%s = nil", fname),
+			"  dst.@D@ = nil",
 			"}",
 		}
 	}
-	// Flat pointer: direct dereference copy.
 	if isFlatGoType(pt.Elem()) {
 		return []string{
-			fmt.Sprintf("if src.%s != nil {", fname),
-			fmt.Sprintf("  v := *src.%s", fname),
-			fmt.Sprintf("  dst.%s = &v", fname),
+			"if src.@S@ != nil {",
+			"  v := *src.@S@",
+			"  dst.@D@ = &v",
 			"} else {",
-			fmt.Sprintf("  dst.%s = nil", fname),
+			"  dst.@D@ = nil",
 			"}",
 		}
 	}
-	// Unknown struct pointer — fall back.
 	g.needsFC = true
 	return []string{
-		fmt.Sprintf("if src.%s != nil {", fname),
-		fmt.Sprintf("  dst.%s = new(%s)", fname, elemName),
-		fmt.Sprintf("  if err := fastcopier.Copy(dst.%s, src.%s); err != nil { return err }", fname, fname),
+		"if src.@S@ != nil {",
+		fmt.Sprintf("  dst.@D@ = new(%s)", elemName),
+		"  if err := fastcopier.Copy(dst.@D@, src.@S@); err != nil { return err }",
 		"} else {",
-		fmt.Sprintf("  dst.%s = nil", fname),
+		"  dst.@D@ = nil",
 		"}",
 	}
 }
 
-func (g *generator) structLines(fname string, t types.Type) []string {
+func (g *generator) structLines(t types.Type) []string {
 	sname := typeName(t)
 	if g.knownTypes[sname] {
-		funcName := "Copy" + sname + "To" + sname
-		return []string{
-			fmt.Sprintf("if err := %s(&dst.%s, &src.%s); err != nil { return err }", funcName, fname, fname),
-		}
+		return []string{fmt.Sprintf("if err := Copy%sTo%s(&dst.@D@, &src.@S@); err != nil { return err }", sname, sname)}
 	}
-	// Not in the generated set — fall back to reflection.
 	g.needsFC = true
-	return []string{
-		fmt.Sprintf("if err := fastcopier.Copy(&dst.%s, &src.%s); err != nil { return err }", fname, fname),
-	}
+	return []string{"if err := fastcopier.Copy(&dst.@D@, &src.@S@); err != nil { return err }"}
 }
 
 // ── Type name helpers ─────────────────────────────────────────────────────────
@@ -659,12 +671,12 @@ import (
 
 func init() {
 {{- range .Funcs}}
-	fastcopier.RegisterCopier({{.FuncName}})
+	fastcopier.RegisterTaggedCopier({{.FuncName}}, {{printf "%q" $.Tag}})
 {{- end}}
 }
 {{range .Funcs}}
 // {{.FuncName}} copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func {{.FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}) error {
@@ -685,4 +697,40 @@ func splitComma(s string) []string {
 		}
 	}
 	return out
+}
+
+// supportedPairs drops pairs the reflection engine must handle, warning on warnOut.
+func supportedPairs(pairs []typePair) []typePair {
+	kept := make([]typePair, 0, len(pairs))
+	for _, p := range pairs {
+		if r := unsupportedReason(p.Dst, p.Src); r != "" {
+			warnSkip(p, r)
+			continue
+		}
+		kept = append(kept, p)
+	}
+	// Dropping a pair can orphan a field that relied on its copier, so iterate to a fixpoint.
+	for changed := true; changed; {
+		changed = false
+		names := make(map[string]bool, len(kept))
+		for _, p := range kept {
+			names[p.Src.Obj().Name()+"->"+p.Dst.Obj().Name()] = true
+		}
+		next := make([]typePair, 0, len(kept))
+		for _, p := range kept {
+			if r := mismatchReason(p.Dst, p.Src, names); r != "" {
+				warnSkip(p, r)
+				changed = true
+				continue
+			}
+			next = append(next, p)
+		}
+		kept = next
+	}
+	return kept
+}
+
+func warnSkip(p typePair, reason string) {
+	_, _ = fmt.Fprintf(warnOut, "fastcopier-gen: skipping %s -> %s (%s); reflection handles it\n",
+		p.Src.Obj().Name(), p.Dst.Obj().Name(), reason)
 }

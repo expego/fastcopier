@@ -9,13 +9,13 @@ import (
 )
 
 func init() {
-	fastcopier.RegisterCopier(CopySimpleToSimple)
-	fastcopier.RegisterCopier(CopyNestedToNested)
-	fastcopier.RegisterCopier(CopyComplexToComplex)
+	fastcopier.RegisterTaggedCopier(CopySimpleToSimple, "fastcopier")
+	fastcopier.RegisterTaggedCopier(CopyNestedToNested, "fastcopier")
+	fastcopier.RegisterTaggedCopier(CopyComplexToComplex, "fastcopier")
 }
 
 // CopySimpleToSimple copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopySimpleToSimple(dst *Simple, src *Simple) error {
@@ -28,7 +28,7 @@ func CopySimpleToSimple(dst *Simple, src *Simple) error {
 }
 
 // CopyNestedToNested copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyNestedToNested(dst *Nested, src *Nested) error {
@@ -58,7 +58,7 @@ func CopyNestedToNested(dst *Nested, src *Nested) error {
 }
 
 // CopyComplexToComplex copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyComplexToComplex(dst *Complex, src *Complex) error {

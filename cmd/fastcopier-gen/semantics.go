@@ -1,0 +1,157 @@
+package main
+
+import (
+	"fmt"
+	"go/types"
+	"reflect"
+	"strings"
+)
+
+// unsupportedReason explains why dst<-src must stay on the reflection engine, or returns "".
+func unsupportedReason(dst, src *types.Named) string {
+	for _, n := range []*types.Named{dst, src} {
+		st := n.Underlying().(*types.Struct)
+		if r := structReason(st, map[*types.Struct]bool{}); r != "" {
+			return fmt.Sprintf("%s: %s", n.Obj().Name(), r)
+		}
+	}
+	return ""
+}
+
+// structReason walks st like the engine's field discovery and reports the first construct generated code cannot mirror.
+func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
+	if seen[st] {
+		return ""
+	}
+	seen[st] = true
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		if _, ignored := fieldKey(f, st.Tag(i)); ignored {
+			continue
+		}
+		if r := optionReason(f, st.Tag(i)); r != "" {
+			return r
+		}
+		if f.Exported() && hasNonCopyable(f.Type(), map[types.Type]bool{}) {
+			return fmt.Sprintf("field %s has a non-copyable type", f.Name())
+		}
+		if r := embeddedReason(f, seen); r != "" {
+			return r
+		}
+	}
+	return ""
+}
+
+// optionReason flags the tag options whose semantics only the engine implements.
+func optionReason(f *types.Var, tag string) string {
+	val, _ := reflect.StructTag(tag).Lookup(tagName)
+	_, opts, _ := strings.Cut(val, ",")
+	for _, o := range strings.Split(opts, ",") {
+		switch {
+		case o == "required":
+			return fmt.Sprintf("field %s uses the required option", f.Name())
+		case o == "nilonzero" && isNillable(f.Type()):
+			return fmt.Sprintf("field %s uses the nilonzero option", f.Name())
+		}
+	}
+	return ""
+}
+
+func isNillable(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Pointer, *types.Interface, *types.Slice, *types.Map:
+		return true
+	}
+	return false
+}
+
+// embeddedReason rejects promotion through an exported embedded pointer (nil would panic) and recurses into embedded values.
+func embeddedReason(f *types.Var, seen map[*types.Struct]bool) string {
+	st := embeddedStruct(f)
+	if st == nil {
+		return ""
+	}
+	if _, isPtr := f.Type().(*types.Pointer); isPtr {
+		if f.Exported() {
+			return fmt.Sprintf("promotes fields through embedded pointer %s", f.Name())
+		}
+		return "" // the engine does not promote through unexported embedded pointers
+	}
+	return structReason(st, seen)
+}
+
+// hasNonCopyable reports whether t holds a kind the reflection engine rejects (unsafe.Pointer).
+func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() == types.UnsafePointer
+	case *types.Pointer:
+		return hasNonCopyable(u.Elem(), seen)
+	case *types.Slice:
+		return hasNonCopyable(u.Elem(), seen)
+	case *types.Array:
+		return hasNonCopyable(u.Elem(), seen)
+	case *types.Map:
+		return hasNonCopyable(u.Key(), seen) || hasNonCopyable(u.Elem(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if u.Field(i).Exported() && hasNonCopyable(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mismatchReason reports why a field whose dst and src types differ cannot be generated exactly like the engine, or "".
+func mismatchReason(dst, src *types.Named, kept map[string]bool) string {
+	for _, fp := range matchFields(dst, src) {
+		st, dt := fp.SrcField.Type(), fp.DstField.Type()
+		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, kept) || knownSlicePair(st, dt, kept) {
+			continue
+		}
+		return fmt.Sprintf("field %s: %s -> %s is left to the engine", fp.DstField.Name(), st, dt)
+	}
+	return ""
+}
+
+// convertibleScalar is true where Go conversion and reflect.Convert agree; int-to-string is excluded.
+func convertibleScalar(st, dt types.Type) bool {
+	sb, ok1 := st.Underlying().(*types.Basic)
+	db, ok2 := dt.Underlying().(*types.Basic)
+	if !ok1 || !ok2 || sb.Kind() == types.UnsafePointer || db.Kind() == types.UnsafePointer {
+		return false
+	}
+	si, di := sb.Info(), db.Info()
+	const textOrBool = types.IsString | types.IsBoolean
+	switch {
+	case si&types.IsComplex != 0 || di&types.IsComplex != 0:
+		return si&types.IsComplex != 0 && di&types.IsComplex != 0
+	case si&types.IsNumeric != 0 && di&types.IsNumeric != 0:
+		return true
+	}
+	return si&textOrBool != 0 && si&textOrBool == di&textOrBool
+}
+
+// knownStructPair reports whether st -> dt is a struct pair with a generated copier.
+func knownStructPair(st, dt types.Type, kept map[string]bool) bool {
+	s, ok1 := st.(*types.Named)
+	d, ok2 := dt.(*types.Named)
+	if !ok1 || !ok2 {
+		return false
+	}
+	_, ok1 = s.Underlying().(*types.Struct)
+	_, ok2 = d.Underlying().(*types.Struct)
+	return ok1 && ok2 && kept[s.Obj().Name()+"->"+d.Obj().Name()]
+}
+
+// knownSlicePair reports whether both are slices whose element pair has a generated copier.
+func knownSlicePair(st, dt types.Type, kept map[string]bool) bool {
+	s, ok1 := st.Underlying().(*types.Slice)
+	d, ok2 := dt.Underlying().(*types.Slice)
+	return ok1 && ok2 && knownStructPair(s.Elem(), d.Elem(), kept)
+}

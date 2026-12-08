@@ -2,6 +2,25 @@
 // This package is intentionally simple so it can be used as generator input.
 package gentest
 
+import "unsafe"
+
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Simple,Nested,Complex -out=copy_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=UserEntity -dst=UserDTO -out=copy_user_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Tagged,TaggedInner -out=copy_tagged_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=TagRenameSrc -dst=TagRenameDst -out=copy_tagrename_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NilOnZero -out=copy_nilonzero_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=RequiredSrc -dst=RequiredDst -out=copy_required_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrEmbed,EmbBase -out=copy_ptrembed_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=HiddenEmbed -out=copy_hiddenembed_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Handles -out=copy_handles_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=RawHolder -out=copy_rawholder_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -tag=copier -src=AltTagSrc -dst=AltTagDst -out=copy_alttag_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ConvSrc -dst=ConvDst -out=copy_conv_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=StrSrc -dst=StrDst -out=copy_str_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PtrValSrc -dst=PtrValDst -out=copy_ptrval_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ValPtrSrc -dst=ValPtrDst -out=copy_valptr_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=SliceSrc -dst=SliceDst -out=copy_slice_gen.go
+
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
 type Simple struct {
@@ -45,3 +64,143 @@ type UserDTO struct {
 	Name  string
 	Email string
 }
+
+// TaggedInner has an ignored field, so it must never be copied by plain assignment.
+type TaggedInner struct {
+	A int
+	B int `fastcopier:"-"`
+}
+
+// Tagged exercises ignore and rename tags plus pointer, map and slice fields.
+type Tagged struct {
+	Keep    int
+	Skip    int    `fastcopier:"-"`
+	Renamed string `fastcopier:"Label"`
+	Inner   TaggedInner
+	Rows    []TaggedInner
+	Ptr     *Simple
+	Nil     *Simple
+	Meta    map[string]string
+	Tags    []string
+}
+
+// TagRenameSrc / TagRenameDst pair a renamed source field with a plainly named destination field.
+type TagRenameSrc struct {
+	Full   string `fastcopier:"Name"`
+	Hidden int    `fastcopier:"-"`
+	Plain  int
+}
+
+// TagRenameDst receives Name from TagRenameSrc.Full.
+type TagRenameDst struct {
+	Name   string
+	Hidden int
+	Plain  int
+}
+
+// NilOnZero uses the nilonzero option, which generated code cannot honour.
+type NilOnZero struct {
+	Name string
+	Ptr  *int     `fastcopier:",nilonzero"`
+	Rows []string `fastcopier:",nilonzero"`
+}
+
+// RequiredSrc / RequiredDst: the destination demands a field the source lacks.
+type RequiredSrc struct{ ID int }
+
+// RequiredDst has a required field with no source counterpart.
+type RequiredDst struct {
+	ID   int
+	Code string `fastcopier:",required"`
+}
+
+// EmbBase is promoted through the embedded pointer in PtrEmbed.
+type EmbBase struct {
+	ID   int
+	Name string
+}
+
+// PtrEmbed promotes fields through an embedded pointer that may be nil.
+type PtrEmbed struct {
+	*EmbBase
+	X int
+}
+
+type hiddenBase struct{ ID int }
+
+// HiddenEmbed embeds an unexported pointer type; the engine does not promote through it.
+type HiddenEmbed struct {
+	*hiddenBase
+	X int
+}
+
+// Handles holds reference-only kinds that reflection copies by reference.
+type Handles struct {
+	ID   int
+	C    chan int
+	F    func() int
+	Name string
+}
+
+// RawHolder holds a kind the reflection engine reports as non-copyable.
+type RawHolder struct {
+	ID  int
+	Raw unsafe.Pointer
+}
+
+// AltTagSrc / AltTagDst use the `copier` tag key and are generated with -tag=copier.
+type AltTagSrc struct {
+	Full   string `copier:"Name"`
+	Hidden int    `copier:"-"`
+	Plain  int
+}
+
+// AltTagDst receives Name from AltTagSrc.Full under the copier tag.
+type AltTagDst struct {
+	Name   string
+	Hidden int
+	Plain  int
+}
+
+// Level is a named integer; converting it to int is a plain Go conversion.
+type Level int
+
+// ConvSrc has same-named fields whose types differ but convert exactly like the engine.
+type ConvSrc struct {
+	Count int
+	Ratio int
+	Level Level
+	Label string `fastcopier:"Name"`
+}
+
+// ConvDst receives ConvSrc through numeric conversions and a tag rename.
+type ConvDst struct {
+	Count int64
+	Ratio float64
+	Level int
+	Name  string
+}
+
+// StrSrc/StrDst: the engine turns an int into a rune string, so the pair is left to reflection.
+type StrSrc struct{ Code int }
+
+// StrDst receives Code as a rune string.
+type StrDst struct{ Code string }
+
+// PtrValSrc/PtrValDst: the engine's nil and pointer handling for *int -> int is not mirrored, so the pair is left to reflection.
+type PtrValSrc struct{ N *int }
+
+// PtrValDst receives the dereferenced value.
+type PtrValDst struct{ N int }
+
+// SliceSrc/SliceDst: element conversion is an engine feature, so the pair is left to reflection.
+type SliceSrc struct{ Vals []int }
+
+// SliceDst holds converted elements.
+type SliceDst struct{ Vals []int64 }
+
+// ValPtrSrc/ValPtrDst: the engine rejects int -> *int in a struct field, so the pair is left to reflection.
+type ValPtrSrc struct{ N int }
+
+// ValPtrDst cannot receive a plain value.
+type ValPtrDst struct{ N *int }
