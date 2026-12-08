@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"testing"
 
+	fastcopier "github.com/expego/fastcopier"
 	mapstructure "github.com/go-viper/mapstructure/v2"
 	goclone "github.com/huandu/go-clone"
 	"github.com/jinzhu/copier"
 	deepcopy "github.com/tiendc/go-deepcopy"
 	"github.com/ulule/deepcopier"
-	fastcopier "github.com/expego/fastcopier"
 )
 
 // ── Simple Struct (5 primitive fields) ───────────────────────────────────────

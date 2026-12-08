@@ -4,12 +4,12 @@ import (
 	"testing"
 
 	barkimedesdeepcopy "github.com/barkimedes/go-deepcopy"
+	fastcopier "github.com/expego/fastcopier"
 	"github.com/jinzhu/copier"
 	mitchellcopystructure "github.com/mitchellh/copystructure"
 	mohaedeepcopy "github.com/mohae/deepcopy"
 	tiendcdeepcopy "github.com/tiendc/go-deepcopy"
 	"github.com/ulule/deepcopier"
-	fastcopier "github.com/expego/fastcopier"
 )
 
 // These types and values mirror the fixtures linked from go-deepcopy's README.
