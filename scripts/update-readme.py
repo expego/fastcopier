@@ -247,7 +247,7 @@ def build_performance_section(
         "- **Maps:** unavoidable allocation per call (new map required every time)",
         "- **First call:** allocates the copy plan; all subsequent calls reuse it from the sharded cache",
         "",
-        "See [BENCHMARKS.md](BENCHMARKS.md) for the full comparison including the "
+        "See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including the "
         "code-generation tier and safety matrix.",
     ]
 
