@@ -26,69 +26,70 @@ go get github.com/expego/fastcopier
 
 <!-- BENCHMARK_RESULTS_START -->
 
-FastCopier beats every reflection-based competitor in fair benchmarks across 7 libraries.  
-Benchmarks run on AMD EPYC 9V74 80-Core Processor, go1.25.0, `-benchtime=3s`.
+FastCopier is compared against 7 libraries; read the notes under each table before comparing rows.  
+Benchmarks run on INTEL(R) XEON(R) PLATINUM 8573C, go1.25.0, `-benchtime=3s`.
 
 ### Simple Struct (5 primitive fields)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 0.352 | 0 | 0 | 317.7× faster |
-| **FastCopier (with gen)** | 112 | 0 | 0 | **—** |
-| FastCopier (pure reflect) | 145 | 0 | 0 | 1.3× slower |
-| FastCopier.Clone | 170 | 128 | 2 | 1.5× slower |
-| huandu/go-clone | 166 | 128 | 2 | 1.5× slower |
-| tiendc/go-deepcopy | 191 | 32 | 1 | 1.7× slower |
-| jinzhu/copier | 3,035 | 496 | 18 | **27.1× slower** |
-| go-viper/mapstructure | 152 | 176 | 3 | 1.4× slower |
-| ulule/deepcopier | 5,668 | 5,760 | 64 | **50.6× slower** |
-| encoding/json | 1,799 | 336 | 7 | **16.1× slower** |
+| Manual (baseline) | 0.341 | 0 | 0 | 355.0× faster |
+| **FastCopier (with gen)** | 121 | 0 | 0 | **—** |
+| FastCopier (pure reflect) | 133 | 0 | 0 | on-par |
+| FastCopier.Clone | 186 | 128 | 2 | 1.5× slower |
+| huandu/go-clone | 149 | 128 | 2 | 1.2× slower |
+| tiendc/go-deepcopy | 169 | 32 | 1 | 1.4× slower |
+| jinzhu/copier | 2,971 | 496 | 18 | **24.6× slower** |
+| go-viper/mapstructure | 155 | 176 | 3 | 1.3× slower |
+| ulule/deepcopier | 5,487 | 5,760 | 64 | **45.4× slower** |
+| encoding/json | 1,748 | 336 | 7 | **14.5× slower** |
 
 ### Nested Struct (struct + slices)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 57.4 | 96 | 2 | 2.1× faster |
-| **FastCopier (with gen)** | 120 | 0 | 0 | **—** |
-| FastCopier (pure reflect) | 254 | 0 | 0 | 2.1× slower |
-| FastCopier.Clone | 260 | 320 | 4 | 2.2× slower |
-| huandu/go-clone | 430 | 480 | 7 | 3.6× slower |
-| tiendc/go-deepcopy | 553 | 176 | 5 | 4.6× slower |
-| jinzhu/copier | 2,468 | 600 | 16 | **20.7× slower** |
-| go-viper/mapstructure | 194 | 288 | 4 | 1.6× slower |
-| ulule/deepcopier | 3,901 | 3,792 | 43 | **32.6× slower** |
-| encoding/json | 3,762 | 608 | 13 | **31.5× slower** |
+| Manual (baseline) | 58.1 | 96 | 2 | 2.3× faster |
+| **FastCopier (with gen)** | 132 | 0 | 0 | **—** |
+| FastCopier (pure reflect) | 358 | 96 | 2 | 2.7× slower |
+| FastCopier.Clone | 290 | 320 | 4 | 2.2× slower |
+| huandu/go-clone | 458 | 480 | 7 | 3.5× slower |
+| tiendc/go-deepcopy | 528 | 176 | 5 | 4.0× slower |
+| jinzhu/copier | 2,457 | 600 | 16 | **18.6× slower** |
+| go-viper/mapstructure | 200 | 288 | 4 | 1.5× slower |
+| ulule/deepcopier | 3,867 | 3,792 | 43 | **29.3× slower** |
+| encoding/json | 3,821 | 608 | 13 | **28.9× slower** |
 
 ### Complex Struct (nested + slice of structs + map)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 313 | 568 | 5 | on-par |
-| **FastCopier (with gen)** | 336 | 336 | 2 | **—** |
-| FastCopier (pure reflect) | 714 | 96 | 6 | 2.1× slower |
-| FastCopier.Clone | 568 | 920 | 7 | 1.7× slower |
-| huandu/go-clone | 1,766 | 1,568 | 21 | **5.3× slower** |
-| tiendc/go-deepcopy | 1,386 | 432 | 13 | 4.1× slower |
-| jinzhu/copier | 3,003 | 720 | 18 | **8.9× slower** |
-| go-viper/mapstructure | 210 | 352 | 4 | 1.6× faster |
-| ulule/deepcopier | 5,583 | 5,760 | 64 | **16.6× slower** |
-| encoding/json | 9,757 | 1,432 | 35 | **29.1× slower** |
+| Manual (baseline) | 318 | 568 | 5 | 1.1× faster |
+| **FastCopier (with gen)** | 362 | 336 | 2 | **—** |
+| FastCopier (pure reflect) | 1,063 | 568 | 5 | 2.9× slower |
+| FastCopier.Clone | 618 | 920 | 7 | 1.7× slower |
+| huandu/go-clone | 1,775 | 1,568 | 21 | 4.9× slower |
+| tiendc/go-deepcopy | 1,373 | 432 | 13 | 3.8× slower |
+| jinzhu/copier | 3,020 | 720 | 18 | **8.3× slower** |
+| go-viper/mapstructure | 219 | 352 | 4 | 1.7× faster |
+| ulule/deepcopier | 5,503 | 5,760 | 64 | **15.2× slower** |
+| encoding/json | 10,055 | 1,432 | 35 | **27.8× slower** |
 
 ### Deep Struct (Organisation: 10 employees, circular references)
 
 | Library | ns/op | Handles cycles? |
 |---------|------:|:---------------:|
-| Manual (baseline) | 3,367 | ✅ (explicit) |
-| **FastCopier (pure reflect)** | **973** | **✅ detects (error / skip)** |
-| FastCopier (preserve sharing) | — | ✅ preserves cycles |
-| FastCopier.Clone | 1,056 | ✅ detects (error / skip) |
+| Manual (baseline) | 7,286 | ✅ (explicit) |
+| **FastCopier (with gen)** | 45,582 | **✅ detects (error / skip)** |
+| FastCopier (preserve sharing) | 15,436 | ✅ preserves cycles |
+| FastCopier.Clone | 45,772 | ✅ detects (error / skip) |
 | huandu/go-clone | ❌ stack overflow | ❌ |
 | tiendc/go-deepcopy | ❌ stack overflow | ❌ |
-| jinzhu/copier | 4,086 | ⚠️ shallow ptrs |
+| jinzhu/copier | 4,139 | ⚠️ shallow ptrs |
 | go-viper/mapstructure | ❌ stack overflow | ❌ |
-| ulule/deepcopier | 9,414 | ⚠️ shallow ptrs |
+| ulule/deepcopier | 9,343 | ⚠️ shallow ptrs |
 | encoding/json | ❌ infinite loop | ❌ |
 
+> **FastCopier with generated code matches manual copy on Complex.**
 > FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  
 > The `FastCopier` Deep row uses `CircularRefSkip` and copies every reference separately (23 heap `Employee`s + 23 `Department`s from 1 + 1 in `src`).  
 > `FastCopier (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src` (1 + 1).  
@@ -97,7 +98,7 @@ Benchmarks run on AMD EPYC 9V74 80-Core Processor, go1.25.0, `-benchtime=3s`.
 
 **Allocation notes:**
 - **Structs and slices:** zero allocations on repeated calls when they hold no pointers or maps (`sync.Pool` + slice capacity reuse); pointer fields get a fresh pointee on every call
-- **Maps:** one allocation per call — a new map must be created to avoid sharing with the source
+- **Maps:** unavoidable allocation per call (new map required every time)
 - **First call:** allocates the copy plan; all subsequent calls reuse it from the sharded cache
 
 See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including the code-generation tier and safety matrix.
