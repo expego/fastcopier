@@ -35,7 +35,7 @@ func CopyNestedToNested(dst *Nested, src *Nested) error {
 	dst.ID = src.ID
 	dst.Profile = src.Profile
 	if src.Tags != nil {
-		if cap(dst.Tags) >= len(src.Tags) {
+		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) {
 			dst.Tags = dst.Tags[:len(src.Tags)]
 		} else {
 			dst.Tags = make([]string, len(src.Tags))
@@ -45,7 +45,7 @@ func CopyNestedToNested(dst *Nested, src *Nested) error {
 		dst.Tags = nil
 	}
 	if src.Scores != nil {
-		if cap(dst.Scores) >= len(src.Scores) {
+		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) {
 			dst.Scores = dst.Scores[:len(src.Scores)]
 		} else {
 			dst.Scores = make([]int, len(src.Scores))
@@ -68,7 +68,7 @@ func CopyComplexToComplex(dst *Complex, src *Complex) error {
 		return err
 	}
 	if src.Items != nil {
-		if cap(dst.Items) >= len(src.Items) {
+		if dst.Items != nil && cap(dst.Items) >= len(src.Items) {
 			dst.Items = dst.Items[:len(src.Items)]
 		} else {
 			dst.Items = make([]Simple, len(src.Items))

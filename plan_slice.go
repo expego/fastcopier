@@ -5,8 +5,9 @@ import "reflect"
 // slicePlan copies a slice or array to a slice or array.
 type slicePlan struct {
 	elem     Plan
-	bulkCopy bool // true when items can be bulk-copied via reflect.Copy
-	track    bool // elements can lead back to this slice without a pointer
+	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
+	track    bool          // elements can lead back to this slice without a pointer
+	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
 }
 
 func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -20,7 +21,7 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	srcLen := src.Len()
 
 	if p.bulkCopy {
-		resizeSlice(dst, srcLen)
+		p.resize(dst, srcLen)
 		reflect.Copy(dst, src)
 		return nil
 	}
@@ -40,7 +41,7 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) error {
-	resizeSlice(dst, srcLen)
+	p.resize(dst, srcLen)
 	for i := 0; i < srcLen; i++ {
 		if err := p.elem.Copy(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
@@ -49,8 +50,13 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 	return nil
 }
 
-// resizeSlice sets dst to length n, reusing its array when cap allows; Grow avoids the header box reflect.MakeSlice allocates.
-func resizeSlice(dst reflect.Value, n int) {
+// resize sets dst to length n, reusing its array when cap allows; Grow avoids the header box reflect.MakeSlice allocates.
+// A nil dst with n == 0 becomes empty non-nil so JSON keeps `[]`.
+func (p *slicePlan) resize(dst reflect.Value, n int) {
+	if n == 0 && dst.IsNil() {
+		dst.Set(p.empty)
+		return
+	}
 	if dst.Cap() >= n {
 		dst.SetLen(n)
 		return
@@ -85,6 +91,9 @@ func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
 
 func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
 	dstElem, srcElem := dstType.Elem(), srcType.Elem()
+	if dstType.Kind() == reflect.Slice {
+		p.empty = reflect.MakeSlice(dstType, 0, 0)
+	}
 	// Bulk-copy path: same element type and flat (no heap-allocated fields).
 	// This covers scalars (string, int, float64, …), flat arrays, and flat structs.
 	// reflect.Copy is equivalent to a single memcpy of the backing array, which is a

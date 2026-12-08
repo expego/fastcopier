@@ -531,7 +531,7 @@ func (g *generator) identicalLines(st, dt types.Type) []string {
 func (g *generator) sliceFlatLines(t types.Type) []string {
 	return []string{
 		"if src.@S@ != nil {",
-		"  if cap(dst.@D@) >= len(src.@S@) {",
+		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) {",
 		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"  } else {",
 		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
@@ -557,7 +557,7 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 	}
 	return []string{
 		"if src.@S@ != nil {",
-		"  if cap(dst.@D@) >= len(src.@S@) {",
+		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) {",
 		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"  } else {",
 		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),

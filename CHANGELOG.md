@@ -55,6 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Same-type copies no longer alias unexported pointer/slice/map fields.
 - `fastcopier:"-"` is honoured for flat structs inside slices, arrays and map values.
 - Root module requires Go 1.21 and has no external dependencies.
+- Empty non-nil slices stay empty non-nil (JSON `[]`, not `null`) in both the engine and generated copiers.
 - Recursive container types (`type T map[string]T`, `type L []L`, …) no longer overflow the stack while building the copy plan.
 - `Merge` on a type with a registered copier no longer wipes destination fields.
 - Generated copiers no longer ignore `fastcopier:"-"` and renaming tags, and no longer panic on nil embedded pointers.

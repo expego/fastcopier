@@ -24,7 +24,7 @@ func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
 		return err
 	}
 	if src.Rows != nil {
-		if cap(dst.Rows) >= len(src.Rows) {
+		if dst.Rows != nil && cap(dst.Rows) >= len(src.Rows) {
 			dst.Rows = dst.Rows[:len(src.Rows)]
 		} else {
 			dst.Rows = make([]TaggedInner, len(src.Rows))
@@ -58,7 +58,7 @@ func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
 		dst.Meta = nil
 	}
 	if src.Tags != nil {
-		if cap(dst.Tags) >= len(src.Tags) {
+		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) {
 			dst.Tags = dst.Tags[:len(src.Tags)]
 		} else {
 			dst.Tags = make([]string, len(src.Tags))

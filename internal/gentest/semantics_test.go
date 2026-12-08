@@ -402,3 +402,38 @@ func TestSkippedMismatchedPairsStayOnReflection(t *testing.T) {
 		}
 	})
 }
+
+func TestGeneratedMatchesReflection_EmptySlices(t *testing.T) {
+	tests := []struct {
+		name    string
+		prefill bool
+	}{
+		{"nil dst", false},
+		{"populated dst", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gen := gentest.Tagged{}
+			refl := twinTagged{}
+			if tt.prefill {
+				gen = gentest.Tagged{Rows: []gentest.TaggedInner{{A: 1}}, Tags: []string{"a"}}
+				refl = twinTagged{Rows: []twinInner{{A: 1}}, Tags: []string{"a"}}
+			}
+			gsrc := gentest.Tagged{Rows: []gentest.TaggedInner{}, Tags: []string{}}
+			rsrc := twinTagged{Rows: []twinInner{}, Tags: []string{}}
+			if err := fastcopier.Copy(&gen, &gsrc); err != nil {
+				t.Fatal(err)
+			}
+			if err := fastcopier.Copy(&refl, &rsrc); err != nil {
+				t.Fatal(err)
+			}
+			g, r := mustJSON(t, gen), mustJSON(t, refl)
+			if g != r {
+				t.Errorf("generated = %s, reflection = %s", g, r)
+			}
+			if gen.Tags == nil || gen.Rows == nil {
+				t.Errorf("empty non-nil src must give empty non-nil dst: %s", g)
+			}
+		})
+	}
+}
