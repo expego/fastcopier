@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `WithSkipZeroFields(bool)` option — skips zero-value source fields (PATCH semantics).
 - `WithTagName(string)` option — per-call struct tag key override.
 - `WithCircularReferencePolicy` option — choose between error or silent truncation on pointer cycles.
+- `WithPreserveSharing(bool)` option (`Context.PreserveSharing`) — graph-preserving deep copy: each source pointee is copied once per call, so shared pointers stay shared and pointer cycles are rebuilt regardless of `CircularRefPolicy`. v1 covers pointers (including those in interfaces, map values and slice elements); maps and slices are still copied per reference. Bypasses registered/generated copiers; ignored by `Merge`.
 - `WithCopyBetweenPtrAndValue`, `WithIgnoreNonCopyableTypes`, `WithGlobalCache` options.
 - `SetDefaultTagName` — changes the global struct tag key (default: `"fastcopier"`).
 
@@ -63,7 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Performance
 - Zero allocations for repeated copies of structs and slices without pointer or map fields.
 - Map entries are read into pooled buffers instead of boxing each key/value; slices grow in place.
-- Deep pointer graphs allocate only what the copy itself needs (Deep benchmark: 474 → 225 allocs/op).
+- Deep benchmark vs the previous release: a copy into a fresh `dst` drops from 475 to 226 allocs/op; copies into a reused `dst` allocate more (138 → 225) because `Copy` no longer writes through existing `dst` pointers.
+- `WithPreserveSharing(true)` copies the Deep graph in 71 allocs/op (8.7 KiB), vs 225 (24.9 KiB) for the default `CircularRefSkip` copy and 104 (14.2 KiB) for the hand-written baseline.
 - Current timings: see the CI-generated tables in the README.
 
 ---

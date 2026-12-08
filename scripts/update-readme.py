@@ -35,13 +35,15 @@ BENCH_META = {
     "FastCopier":             ("**FastCopier (with gen)**",  1),
     # "FastCopierReflect" is a synthetic key injected from the no-gen results
     "FastCopierReflect":      ("FastCopier (pure reflect)",  2),
-    "Clone":                  ("FastCopier.Clone",           3),
-    "HuanduGoClone":          ("huandu/go-clone",            4),
-    "GoDeepCopy":             ("tiendc/go-deepcopy",         5),
-    "JinzhuCopier":           ("jinzhu/copier",              6),
-    "Mapstructure":           ("go-viper/mapstructure",       7),
-    "Deepcopier":             ("ulule/deepcopier",           8),
-    "JSONRoundTrip":          ("encoding/json",              9),
+    # "FastCopierShared" is a synthetic key injected from BenchmarkFastCopier_DeepShared
+    "FastCopierShared":       ("FastCopier (preserve sharing)", 3),
+    "Clone":                  ("FastCopier.Clone",           4),
+    "HuanduGoClone":          ("huandu/go-clone",            5),
+    "GoDeepCopy":             ("tiendc/go-deepcopy",         6),
+    "JinzhuCopier":           ("jinzhu/copier",              7),
+    "Mapstructure":           ("go-viper/mapstructure",       8),
+    "Deepcopier":             ("ulule/deepcopier",           9),
+    "JSONRoundTrip":          ("encoding/json",              10),
 }
 
 # Which libraries to show in each scenario (allows hiding irrelevant rows per scenario).
@@ -52,7 +54,7 @@ SCENARIO_LIBS = {
     "Complex": None,
     # Deep: show all libs (crashes shown via KNOWN_OMISSIONS); order follows BENCH_META.
     "Deep": [
-        "Manual", "FastCopier", "Clone",
+        "Manual", "FastCopier", "FastCopierShared", "Clone",
         "HuanduGoClone", "GoDeepCopy", "JinzhuCopier",
         "Mapstructure", "Deepcopier", "JSONRoundTrip",
     ],
@@ -72,6 +74,7 @@ KNOWN_OMISSIONS = {
 CYCLE_BEHAVIOR = {
     "Manual":                 "✅ (explicit)",
     "FastCopier":             "**✅ detects (error / skip)**",
+    "FastCopierShared":       "✅ preserves cycles",
     "Clone":                  "✅ detects (error / skip)",
     "JinzhuCopier":           "⚠️ shallow ptrs",
     "Deepcopier":             "⚠️ shallow ptrs",
@@ -238,8 +241,9 @@ def build_performance_section(
     parts += [
         "> **FastCopier with generated code matches manual copy on Complex.**",
         "> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  ",
-        "> It does not preserve the cyclic graph or shared pointers. The Deep benchmark uses `CircularRefSkip`.  ",
-        "> The Deep `Manual` baseline preserves shared pointers (copies each `Employee` once); FastCopier copies every reference separately (33 employees vs 11), so the two outputs differ in size.  ",
+        "> The `FastCopier` Deep row uses `CircularRefSkip` and copies every reference separately (23 heap `Employee`s + 23 `Department`s from 1 + 1 in `src`).  ",
+        "> `FastCopier (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src` (1 + 1).  ",
+        "> That row is the one comparable to `Manual`, which also copies the shared manager once (but each `Department` reference separately: 1 + 11).  ",
         "> `⚠️ shallow ptrs` = pointer fields are copied as-is (same address), not recursively cloned.",
         "",
         "**Allocation notes:**",
@@ -302,6 +306,11 @@ def main() -> None:
         bench_gen, bench_nogen, readme = sys.argv[1], None, sys.argv[2]
 
     results = parse_benchmarks(bench_gen)
+
+    # The preserve-sharing Deep run is shown as its own row in the Deep table.
+    shared = results.get(("FastCopier", "DeepShared"))
+    if shared:
+        results[("FastCopierShared", "Deep")] = shared
 
     # Inject pure-reflection FastCopier rows from the no-gen pass (if provided).
     # The no-gen file contains BenchmarkFastCopier_* without codegen registered,

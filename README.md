@@ -80,6 +80,7 @@ Benchmarks run on AMD EPYC 9V74 80-Core Processor, go1.25.0, `-benchtime=3s`.
 |---------|------:|:---------------:|
 | Manual (baseline) | 3,367 | ✅ (explicit) |
 | **FastCopier (pure reflect)** | **973** | **✅ detects (error / skip)** |
+| FastCopier (preserve sharing) | — | ✅ preserves cycles |
 | FastCopier.Clone | 1,056 | ✅ detects (error / skip) |
 | huandu/go-clone | ❌ stack overflow | ❌ |
 | tiendc/go-deepcopy | ❌ stack overflow | ❌ |
@@ -89,8 +90,9 @@ Benchmarks run on AMD EPYC 9V74 80-Core Processor, go1.25.0, `-benchtime=3s`.
 | encoding/json | ❌ infinite loop | ❌ |
 
 > FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  
-> It does not preserve the cyclic graph or shared pointers. The Deep benchmark uses `CircularRefSkip`.  
-> The Deep `Manual` baseline preserves shared pointers (copies each `Employee` once); FastCopier copies every reference separately (33 employees vs 11), so the two outputs differ in size.  
+> The `FastCopier` Deep row uses `CircularRefSkip` and copies every reference separately (23 heap `Employee`s + 23 `Department`s from 1 + 1 in `src`).  
+> `FastCopier (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src` (1 + 1).  
+> That row is the one comparable to `Manual`, which also copies the shared manager once (but each `Department` reference separately: 1 + 11).  
 > `⚠️ shallow ptrs` = pointer fields are copied as-is (same address), not recursively cloned.
 
 **Allocation notes:**
@@ -118,6 +120,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - ✅ **No code generation required** — pure reflection engine works out of the box with any struct
 - ✅ **Intelligent caching** — copy plans built once per type pair, reused forever
 - ✅ **Circular reference detection** — pointer cycles and maps/slices that contain themselves (e.g. via `any`)
+- ✅ **`WithPreserveSharing`** — opt-in graph-preserving copy: shared pointers stay shared, pointer cycles are rebuilt
 - ✅ **Struct tag support** — `fastcopier:"field_name"` or `fastcopier:"-"` to skip
 - ✅ **Embedded struct support** with field promotion
 - ✅ **Type conversion** between compatible types
@@ -130,13 +133,21 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   A same-type struct whose unexported fields are all scalars is copied whole, unexported scalars included.
   If it has any unexported pointer, slice, map or interface field, it is copied field by field and
   *all* its unexported fields stay zero in `dst`.
-- **Shared pointers are not preserved**: two fields pointing at one `*T` become two independent copies.
+- **Shared pointers are not preserved by default**: two fields pointing at one `*T` become two independent copies.
+- **`WithPreserveSharing(true)`** keeps a per-call memo, like Python's `copy.deepcopy`: each `src` pointee is
+  copied once, so `p == q` in `src` exactly when `p' == q'` in `dst`, and pointer cycles are rebuilt instead
+  of reported or cut, whatever the `CircularRefPolicy`. A pointer back to the root `src` resolves to `dst`.
+  `dst` still never points into `src`. Scope (v1): pointers only, including pointers held in interfaces,
+  map values and slice elements; maps and slices themselves are copied once per reference, and a pointer
+  to a field or element of another value gets its own copy. The option bypasses `RegisterCopier` /
+  generated copiers (they cannot see the memo) and is ignored by `Merge` / `WithSkipZeroFields`.
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
 - **Channels and funcs are copied by reference.**
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
-  back-reference (pointer, map or slice) zero in `dst`.
+  back-reference (pointer, map or slice) zero in `dst`. With `WithPreserveSharing(true)` pointer cycles are
+  rebuilt; cycles made only of maps, slices and interfaces still follow the policy.
 
 ## Quick Start
 
@@ -326,6 +337,9 @@ fastcopier.Copy(&dst, &src, fastcopier.WithFields("Name", "Email"))
 
 // Skip zero-value source fields (PATCH semantics)
 fastcopier.Copy(&dst, &src, fastcopier.WithSkipZeroFields(true))
+
+// Keep shared pointers shared and rebuild pointer cycles (see Copy semantics)
+fastcopier.Copy(&dst, &src, fastcopier.WithPreserveSharing(true))
 ```
 
 ### Structured Errors

@@ -134,8 +134,11 @@ type Organisation struct {
 > ⚠️ **The FastCopier rows below are invalid.** They timed a copy that aborted with `ErrCircularReference`
 > at the first cycle (the benchmark discarded the error). The benchmark now uses `CircularRefSkip`; the
 > current numbers come from CI in the README. FastCopier allocates 225 allocs/op here — the same as a
-> hand-written copy with identical semantics. The `Manual` baseline is not equivalent: it preserves shared
-> pointers, so it copies 11 employees where FastCopier copies 33.
+> hand-written copy with identical semantics. The `Manual` baseline is not equivalent: it copies the shared
+> manager once but each `Department` reference separately (1 heap `Employee` + 11 `Department`s), where the
+> default copy expands every reference (23 + 23). `BenchmarkFastCopier_DeepShared` uses
+> `WithPreserveSharing(true)` and reproduces the source graph exactly (1 + 1, 71 allocs/op); it is the row
+> to compare with `Manual` (104 allocs/op).
 
 | Library | ns/op | B/op | allocs/op | Handles cycles? |
 |---------|------:|-----:|----------:|:-----------:|
@@ -150,11 +153,12 @@ type Organisation struct {
 | encoding/json | ❌ infinite loop | — | — | ❌ |
 
 > **Cycle column notes:**
-> - ✅ **Deep copy with cycle detection** — pointer targets are recursively copied. On a revisited pointer FastCopier returns `ErrCircularReference` (default) or, with `CircularRefSkip`, sets the back-reference to nil; it does not rebuild the cycle or preserve shared pointers.
+> - ✅ **Deep copy with cycle detection** — pointer targets are recursively copied. On a revisited pointer FastCopier returns `ErrCircularReference` (default) or, with `CircularRefSkip`, sets the back-reference to nil; it does not rebuild the cycle or preserve shared pointers unless `WithPreserveSharing(true)` is set.
 > - ⚠️ **Shallow pointers** — pointer fields are copied as raw pointer values (same address). The pointed-to data is shared, not cloned. These libraries "succeed" because they never recurse into the pointed-to struct.
 > - ❌ **Crash / hang** — no cycle guard; stack overflows or infinite loops on the `Employee.ReportsTo *Employee` cycle.
 >
 > The FastCopier rows use `CircularRefSkip`, so the copy completes but cyclic back-references (`ReportsTo`, `Manager`) are nil in the destination.
+> With `WithPreserveSharing(true)` (`DeepShared`), shared pointers stay shared and the `Manager` ↔ `Department` cycle is rebuilt.
 
 ---
 
