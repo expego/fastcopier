@@ -60,32 +60,71 @@ var defaultChanPlan = chanPlan{}
 
 // ── Circular reference helper ─────────────────────────────────────────────────
 
-// checkCircularRef checks for pointer cycles.
-// Returns (skip=true) when the caller should set dst to zero and return nil.
-// Returns a non-nil error when a cycle is detected and the policy is CircularRefError.
-// When skip==false and err==nil, the caller must defer delete(ctx.visited, src.Pointer()).
-//
-// Note on nil-map safety: reading from a nil map in Go always returns the zero value
-// (false for bool) without panicking, so ctx.visited[ptr] is safe even before the map
-// is initialised. The map is only written to after the read, so lazy initialisation here
-// is correct and race-free (Context is never shared across goroutines).
+// maxPathDepth is how many in-progress pointers or aggregates a Context tracks linearly before spilling to a map.
+const maxPathDepth = 16
+
+// checkCircularRef is the map-backed cycle check for external callers (Context.EnterPtr); pair it with delete(ctx.visited, ptr).
+// It returns skip=true when the caller should zero dst, and an error on a cycle under CircularRefError.
 func checkCircularRef(src reflect.Value, ctx *Context) (skip bool, err error) {
 	if src.IsNil() {
 		return false, nil
 	}
 	ptr := src.Pointer()
-	// Safe even when ctx.visited == nil: nil map reads return the zero value in Go.
-	if ctx.visited[ptr] {
-		if ctx.CircularRef == CircularRefSkip {
-			return true, nil
-		}
-		return false, fmt.Errorf("%w: pointer cycle", ErrCircularReference)
+	if ctx.onPath(ptr) || ctx.visited[ptr] {
+		return ctx.cycle()
 	}
 	if ctx.visited == nil {
 		ctx.visited = make(map[uintptr]bool, 4)
 	}
 	ctx.visited[ptr] = true
 	return false, nil
+}
+
+func (ctx *Context) cycle() (skip bool, err error) {
+	if ctx.CircularRef == CircularRefSkip {
+		return true, nil
+	}
+	return false, fmt.Errorf("%w: pointer cycle", ErrCircularReference)
+}
+
+func (ctx *Context) onPath(ptr uintptr) bool {
+	for _, p := range ctx.ptrPath[:ctx.nPtr] {
+		if p == ptr {
+			return true
+		}
+	}
+	return false
+}
+
+// enterPtr marks a non-nil src pointer as in progress; callers must defer leavePtr(ptr) unless skip or err is set.
+func (ctx *Context) enterPtr(src reflect.Value) (ptr uintptr, skip bool, err error) {
+	if src.IsNil() {
+		return 0, false, nil
+	}
+	ptr = src.Pointer()
+	if ctx.onPath(ptr) || ctx.visited[ptr] {
+		skip, err = ctx.cycle()
+		return ptr, skip, err
+	}
+	if ctx.nPtr < maxPathDepth {
+		ctx.ptrPath[ctx.nPtr] = ptr
+		ctx.nPtr++
+		return ptr, false, nil
+	}
+	if ctx.visited == nil {
+		ctx.visited = make(map[uintptr]bool, 4)
+	}
+	ctx.visited[ptr] = true
+	return ptr, false, nil
+}
+
+// leavePtr undoes enterPtr; a pointer is on the stack top or, past maxPathDepth, in the map.
+func (ctx *Context) leavePtr(ptr uintptr) {
+	if ctx.nPtr > 0 && ctx.ptrPath[ctx.nPtr-1] == ptr {
+		ctx.nPtr--
+		return
+	}
+	delete(ctx.visited, ptr)
 }
 
 // memoKey identifies a src pointee by address and both types: a struct and its first field share an address.
@@ -113,11 +152,16 @@ type aggKey struct {
 // enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
 func (ctx *Context) enterAgg(src reflect.Value) (key aggKey, skip bool, err error) {
 	key = aggKey{ptr: src.Pointer(), n: src.Len(), kind: src.Kind()}
-	if _, seen := ctx.visitedAgg[key]; seen {
+	if ctx.aggOnPath(key) {
 		if ctx.CircularRef == CircularRefSkip {
 			return key, true, nil
 		}
 		return key, false, fmt.Errorf("%w: map or slice cycle", ErrCircularReference)
+	}
+	if ctx.nAgg < maxPathDepth {
+		ctx.aggPath[ctx.nAgg] = key
+		ctx.nAgg++
+		return key, false, nil
 	}
 	if ctx.visitedAgg == nil {
 		ctx.visitedAgg = make(map[aggKey]struct{}, 4)
@@ -126,7 +170,23 @@ func (ctx *Context) enterAgg(src reflect.Value) (key aggKey, skip bool, err erro
 	return key, false, nil
 }
 
-func (ctx *Context) leaveAgg(key aggKey) { delete(ctx.visitedAgg, key) }
+func (ctx *Context) aggOnPath(key aggKey) bool {
+	for _, k := range ctx.aggPath[:ctx.nAgg] {
+		if k == key {
+			return true
+		}
+	}
+	_, seen := ctx.visitedAgg[key]
+	return seen
+}
+
+func (ctx *Context) leaveAgg(key aggKey) {
+	if ctx.nAgg > 0 && ctx.aggPath[ctx.nAgg-1] == key {
+		ctx.nAgg--
+		return
+	}
+	delete(ctx.visitedAgg, key)
+}
 
 var aggCache sync.Map // map[reflect.Type]bool
 
@@ -170,7 +230,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if p.share {
 		return p.copyShared(dst, src, ctx)
 	}
-	skip, err := checkCircularRef(src, ctx)
+	ptr, skip, err := ctx.enterPtr(src)
 	if err != nil {
 		return err
 	}
@@ -179,7 +239,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if !src.IsNil() {
-		defer delete(ctx.visited, src.Pointer())
+		defer ctx.leavePtr(ptr)
 	}
 	src = src.Elem()
 	if !src.IsValid() {
@@ -231,7 +291,7 @@ type derefPlan struct {
 }
 
 func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	skip, err := checkCircularRef(src, ctx)
+	ptr, skip, err := ctx.enterPtr(src)
 	if err != nil {
 		return err
 	}
@@ -240,7 +300,7 @@ func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if !src.IsNil() {
-		defer delete(ctx.visited, src.Pointer())
+		defer ctx.leavePtr(ptr)
 	}
 	src = src.Elem()
 	if !src.IsValid() {
