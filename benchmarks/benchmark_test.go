@@ -666,7 +666,7 @@ func BenchmarkClone_Deep(b *testing.B) {
 	}
 }
 
-// NOTE: BenchmarkGoDeepCopy_Deep is intentionally omitted — go-deepcopy v1.2.1
+// NOTE: BenchmarkGoDeepCopy_Deep is intentionally omitted — go-deepcopy v1.7.2
 // stack-overflows on the self-referential Employee.ReportsTo *Employee pointer,
 // exposing a missing circular-reference guard in that library.
 
