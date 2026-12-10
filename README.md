@@ -4,7 +4,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/expego/fastcopier)](https://goreportcard.com/report/github.com/expego/fastcopier)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Fast, safe Go deep-copy library for structs, slices, maps — **zero allocations on repeated calls, no shared-memory surprises**.
+Fast, safe Go deep-copy library for structs, slices, maps — **zero allocations on repeated flat copies, deep by default**.
 
 `fastcopier.Copy` is drop-in simple, benchmark-proven, and built for production DTO mapping, PATCH merging, and hot-path data transforms.
 
@@ -14,10 +14,12 @@ Fast, safe Go deep-copy library for structs, slices, maps — **zero allocations
 go get github.com/expego/fastcopier
 ```
 
+Requires Go 1.27 or later. The root module has no external dependencies.
+
 ## Why teams pick FastCopier
 
-- Correct deep copy semantics (no accidental slice/map aliasing)
-- Zero allocations for repeated struct/slice copies
+- Deep copy of exported fields (no accidental slice/map aliasing); the unexported-field rules are listed under [Copy semantics](#copy-semantics)
+- Zero allocations for repeated struct/slice copies that hold no pointers or maps
 - Cycle-safe pointer traversal with configurable policy
 - `Inspect` + `MustRegister` for startup-time mapping validation
 - Optional `RegisterCopier` / `fastcopier-gen` path for reflection-free hot paths
@@ -109,26 +111,26 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 
 ## Features
 
-- ✅ **Zero allocations** for structs and slices on repeated calls (`sync.Pool` + slice capacity reuse)
+- ✅ **Zero allocations** for pointer-free, map-free structs and slices on repeated calls into a reused `dst` (slice capacity reuse)
 - ✅ **Native slice/map support** — `Copy(&dstSlice, &srcSlice)` works directly, no loops needed
 - ✅ **`Map[Src, Dst]`** — generic helper for `[]Src → []Dst` conversion without pre-declaring destination
 - ✅ **`Merge`** — PATCH semantics: only non-zero source fields overwrite destination
 - ✅ **`Inspect`** — human-readable plan showing exactly what will be copied and how
 - ✅ **`MustRegister`** — fail-fast startup validator to catch field mismatches before production
 - ✅ **Structured errors** — `*CopyError` with field-level context; `errors.Is` / `errors.As` compatible
-- ✅ **Flat struct fast path** — same-type structs with only scalar fields copied via a single `reflect.Value.Set`
+- ✅ **Flat struct fast path** — same-type, tag-free structs with only scalar fields are assigned whole; `Clone` of such a type just returns the value
 - ✅ **Flat-struct-slice bulk copy** — `[]FlatStruct`, `[]string`, `[]int`, etc. copied with a single `reflect.Copy` call
 - ✅ **`RegisterCopier`** — register a hand-written or generated zero-reflection copy function for any type pair
-- ✅ **`fastcopier-gen`** — optional CLI to generate `RegisterCopier` calls automatically from your Go types
+- ✅ **`fastcopier-gen`** — optional CLI that generates copiers from your Go types; they follow the caller's options and cycle policy
 - ✅ **No code generation required** — pure reflection engine works out of the box with any struct
-- ✅ **Intelligent caching** — copy plans built once per type pair, reused forever
+- ✅ **Plan cache** — copy plans built once per type pair and looked up without locks
 - ✅ **Circular reference detection** — pointer cycles and maps/slices that contain themselves (e.g. via `any`)
 - ✅ **`WithPreserveSharing`** — opt-in graph-preserving copy: shared pointers stay shared, pointer cycles are rebuilt
 - ✅ **Struct tag support** — `fastcopier:"field_name"` or `fastcopier:"-"` to skip
 - ✅ **Embedded struct support** with field promotion
 - ✅ **Type conversion** between compatible types
 - ✅ **Deep copy** for nested structs, slices, and maps
-- ✅ **Concurrent-safe** global cache
+- ✅ **Concurrent-safe** global plan cache
 
 ### Copy semantics
 
@@ -140,7 +142,8 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
     still deep-copied;
   - `Merge`, `WithFields`, copies between different types, and same-type structs that use a
     `fastcopier:"-"` tag leave `dst`'s unexported fields untouched.
-  `fastcopier-gen` leaves same-type pairs with unexported fields to the engine.
+  `fastcopier-gen` leaves same-type pairs with unexported fields, shadowed field keys and flat tag-free
+  same-type pairs to the engine.
 - **Shared pointers are not preserved by default**: two fields pointing at one `*T` become two independent copies.
 - **`WithPreserveSharing(true)`** keeps a per-call memo, like Python's `copy.deepcopy`: each `src` pointee is
   copied once, so `p == q` in `src` exactly when `p' == q'` in `dst`, and pointer cycles are rebuilt instead
@@ -149,15 +152,21 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   map values and slice elements; maps and slices themselves are copied once per reference, and a pointer
   to a field or element of another value gets its own copy. The option bypasses `RegisterCopier` /
   generated copiers (they cannot see the memo) and is ignored by `Merge` / `WithSkipZeroFields`.
+- **Generated copiers** (`fastcopier-gen`) receive the call's options: they track pointer, slice and map
+  cycles under the caller's `CircularRefPolicy`, are used only when the call's tag key matches the one they
+  were generated with, and are bypassed by `Merge`, `WithFields` and `WithPreserveSharing`. Hand-written
+  `RegisterCopier` functions manage their own cycles.
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so
   other references to that array see the new contents. On the reflection path, a `dst` slice whose array is
   shared with a `src` slice or another `dst` slice of the same struct (or of the same struct element of a
-  slice or array) gets a new array instead. Not detected: sharing reached through pointers, maps or
-  interfaces, across different elements, between a slice and one nested inside an element of another slice,
-  or between rows of a `[][]T`. Generated copiers do not check this yet.
-- **`unsafe` use** is limited to hashing types in the plan cache and calling registered copiers without boxing.
+  slice or array) gets a new array instead; so does every `dst` array once more than 8 distinct shared
+  arrays are found in one call. Not detected: sharing reached through pointers, maps or interfaces, across
+  different elements, between a slice and one nested inside an element of another slice, or between rows
+  of a `[][]T`. Generated copiers reuse `dst` slices without this check.
+- **`unsafe`** appears in two places only: `engine.go` reads a `reflect.Type`'s data pointer to hash it for the plan
+  cache, and `register.go` casts addressable `reflect.Value`s to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
 - **Channels and funcs are copied by reference.**
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
@@ -380,17 +389,17 @@ if errors.Is(err, fastcopier.ErrTypeNonCopyable) { ... }
 
 go-deepcopy is a well-engineered library. FastCopier beats it through:
 
-1. **Flat struct fast path** — structs composed entirely of scalar fields are detected at plan-build time. Their copy reduces to a single `reflect.Value.Set` call instead of N per-field operations.
+1. **Flat struct fast path** — structs composed entirely of scalar fields are detected at plan-build time. Their copy reduces to one whole-value assignment instead of N per-field operations.
 2. **Flat-struct-slice bulk copy** — `[]FlatStruct`, `[]string`, `[]int`, etc. are copied with a single `reflect.Copy` call rather than element-by-element iteration through the reflect interface.
-3. **`sync.Pool` for Context objects** — eliminates the per-call heap allocation for the copy context.
-4. **Lazy circular-reference tracking** — the `visited` map is only allocated when a pointer cycle is actually encountered, not on every call.
-5. **In-place slice resize** — when the destination slice has sufficient capacity, the backing array is reused by updating the slice header in-place, avoiding `reflect.MakeSlice` (unless it overlaps the source).
+3. **Context-free fast paths** — option-free `Copy` / `Clone` skip the pooled `Context` entirely when the plan never reads it.
+4. **Cheap cycle tracking** — in-progress pointers sit in a small fixed array on the call context and spill to a map only for deeper graphs, so acyclic copies allocate nothing for it.
+5. **In-place slice resize** — when the destination slice has sufficient capacity, the backing array is reused by updating the slice header in-place, avoiding `reflect.MakeSlice` (unless the overlap guard finds it shared).
 6. **Upfront pointer dereference** — the source pointer is dereferenced once in `Copy()`, eliminating a `ptr2ValueCopier` wrapper in the hot path.
-7. **`RegisterCopier` / code generation** — for hot paths, `fastcopier-gen` generates plain field-assignment functions that are registered at `init()`. `fastcopier.Copy` routes to them automatically, bypassing reflection entirely and reaching parity with hand-written code (166 ns vs 163 ns on Complex).
+7. **`RegisterCopier` / code generation** — for hot paths, `fastcopier-gen` generates plain field-assignment functions that are registered at `init()`. `fastcopier.Copy` routes to them automatically, bypassing reflection entirely and reaching parity with hand-written code (see the Complex rows in the benchmark tables).
 
 ### vs jinzhu/copier and ulule/deepcopier
 
-Both use unoptimized reflection with no caching. FastCopier caches the entire copy plan (which fields to copy, how to copy them) per type pair on first use, so subsequent calls pay only the cost of executing the plan — no type inspection, no map lookups, no string comparisons.
+Both are shallow for slices and maps (the result shares them with `src`). FastCopier caches the entire copy plan (which fields to copy, how to copy them) per type pair on first use, so subsequent calls pay only the cost of executing the plan — no type inspection, no map lookups, no string comparisons.
 
 ## Architecture
 
