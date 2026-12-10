@@ -6,6 +6,7 @@ import "reflect"
 
 // RegisterTaggedContextCopier is RegisterTaggedCopier for generated copiers that also receive the call's Context.
 func RegisterTaggedContextCopier[Dst, Src any](fn func(dst *Dst, src *Src, c *Context) error, tag string) {
+	mustHaveCopyFunc(fn == nil)
 	var zeroDst Dst
 	var zeroSrc Src
 	dstType := reflect.TypeOf(&zeroDst).Elem()
@@ -18,13 +19,24 @@ func RegisterTaggedContextCopier[Dst, Src any](fn func(dst *Dst, src *Src, c *Co
 func AcquireContext() *Context {
 	c := ctxPool.Get().(*Context)
 	c.prepare()
+	c.acquired.Store(true)
 	return c
 }
 
-// ReleaseContext returns c to the pool.
+// ReleaseContext returns c to the pool; nil, repeated and non-acquired releases are no-ops.
 func ReleaseContext(c *Context) {
+	if c == nil || !c.acquired.CompareAndSwap(true, false) {
+		return
+	}
 	c.reset()
 	ctxPool.Put(c)
+}
+
+// mustHaveCopyFunc panics at registration so a nil fn never reaches copy time.
+func mustHaveCopyFunc(isNil bool) {
+	if isNil {
+		panic("fastcopier: registering a nil copy function")
+	}
 }
 
 // CopyInto copies src into dst under c's options and cycle state, as a nested step of an enclosing copy.
@@ -42,12 +54,18 @@ func (c *Context) CopyInto(dst, src any) error {
 
 // EnterPtr marks the non-nil pointer p as being copied; skip reports a cycle under CircularRefSkip, and a cycle under CircularRefError returns an error.
 func (c *Context) EnterPtr(p any) (skip bool, err error) {
-	return checkCircularRef(reflect.ValueOf(p), c)
+	v := reflect.ValueOf(p)
+	if v.Kind() != reflect.Pointer {
+		return false, nil
+	}
+	return checkCircularRef(v, c)
 }
 
 // LeavePtr undoes EnterPtr once p has been copied.
 func (c *Context) LeavePtr(p any) {
-	delete(c.visited, reflect.ValueOf(p).Pointer())
+	if v := reflect.ValueOf(p); v.Kind() == reflect.Pointer {
+		delete(c.visited, v.Pointer())
+	}
 }
 
 // EnterSlice marks a non-empty slice as being copied; skip reports a cycle under CircularRefSkip, and a cycle under CircularRefError returns an error.

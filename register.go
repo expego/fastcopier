@@ -55,6 +55,7 @@ func RegisterTaggedCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag s
 }
 
 func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
+	mustHaveCopyFunc(fn == nil)
 	var zeroDst Dst
 	var zeroSrc Src
 	dstType := reflect.TypeOf(&zeroDst).Elem()

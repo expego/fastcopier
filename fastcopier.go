@@ -84,6 +84,9 @@ type Context struct {
 
 	cache planCache
 
+	// acquired is set while a Context handed out by AcquireContext is held, so ReleaseContext is idempotent.
+	acquired atomic.Bool
+
 	// visited tracks pointer addresses for circular-reference detection (lazy-initialised).
 	visited map[uintptr]bool
 
