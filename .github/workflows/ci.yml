@@ -19,8 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported (go.mod) and latest stable.
-        go: ["1.21.x", "stable"]
+        # Oldest supported (go.mod floor) and latest stable.
+        go: ["1.27.x", "stable"]
     steps:
       - uses: actions/checkout@v4
 

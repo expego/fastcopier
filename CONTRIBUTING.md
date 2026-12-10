@@ -29,7 +29,7 @@ fastcopier/
 
 ## Requirements
 
-- Go 1.21 or later
+- Go 1.27 or later
 - No external dependencies (the core library is pure stdlib)
 
 ---

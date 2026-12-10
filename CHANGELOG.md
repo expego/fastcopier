@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Structured errors: `*CopyError` with field-level context; compatible with `errors.Is` / `errors.As`.
 
 ### Changed
+- **Breaking:** minimum Go version raised from 1.21 to 1.27 in all modules; Go 1.21-1.26 are no longer supported or tested.
 - `Copy` into a pre-populated destination replaces maps and pointers instead of merging into them or writing through the old pointee; use `Merge` to keep existing data.
 - Fields behind an unexported embedded pointer are no longer promoted (reflection cannot set through it).
 - `Copy` of a struct into a pre-populated map replaces the map (stale keys are dropped); `Merge` still merges.
@@ -58,7 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Same-type `Copy` carries unexported fields over with the whole struct; unexported pointers, slices and maps stay shared with `src`. `Merge`, `WithFields` and cross-type copies leave them untouched.
 - A `dst` slice that shares memory with a `src` slice or another `dst` slice (e.g. after `dst := src`) gets its own array instead of being written through (reflection path).
 - `fastcopier:"-"` is honoured for flat structs inside slices, arrays and map values.
-- Root module requires Go 1.21 and has no external dependencies.
+- Root module has no external dependencies.
 - Empty non-nil slices stay empty non-nil (JSON `[]`, not `null`) in both the engine and generated copiers.
 - Recursive container types (`type T map[string]T`, `type L []L`, …) no longer overflow the stack while building the copy plan.
 - `Copy(&x, &x)` no longer empties maps, and under `WithPreserveSharing` no longer zeroes pointees or breaks sharing through interfaces.
