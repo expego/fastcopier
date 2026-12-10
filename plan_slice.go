@@ -9,6 +9,7 @@ type slicePlan struct {
 	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer
 	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
+	typed    typedSliceFn  // native copier for common flat slice types
 }
 
 func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -25,6 +26,9 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	srcLen := src.Len()
 
 	if p.bulkCopy {
+		if p.typed != nil && p.typed(dst, src, ctx) {
+			return nil
+		}
 		p.resize(dst, src, srcLen, ctx)
 		reflect.Copy(dst, src)
 		return nil
@@ -158,6 +162,9 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	if dstElem == srcElem && isFlatType(srcElem) &&
 		!typeHasTag(srcElem, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
 		p.bulkCopy = true
+		if dstType == srcType {
+			p.typed = typedSliceFor(srcType)
+		}
 		p.elem = defaultAssignPlan
 		return nil
 	}

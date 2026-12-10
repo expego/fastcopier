@@ -9,6 +9,7 @@ type mapPlan struct {
 	track    bool // values can lead back to this map without a pointer
 	// keyBuf/valBuf are set when MapIter.Key/Value would allocate per entry, so one reused buffer is cheaper.
 	keyBuf, valBuf reflect.Type
+	typed          typedMapFn // native copier for common flat map types
 }
 
 func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -29,6 +30,9 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 			return nil
 		}
 		defer ctx.leaveAgg(key)
+	}
+	if p.typed != nil && (dst.IsNil() || !ctx.SkipZeroFields) && p.typed(dst, src) {
+		return nil
 	}
 	if dst.IsNil() || !ctx.SkipZeroFields {
 		dst.Set(reflect.MakeMapWithSize(dst.Type(), src.Len()))
@@ -96,6 +100,9 @@ func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	srcKey, srcVal := srcType.Key(), srcType.Elem()
 	dstKey, dstVal := dstType.Key(), dstType.Elem()
 
+	if dstType == srcType {
+		p.typed = typedMapFor(srcType)
+	}
 	needKey, needVal := true, true
 	p.track = needsAggTrack(srcVal)
 	if !pointerShaped(srcKey) {
