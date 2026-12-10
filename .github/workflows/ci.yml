@@ -37,6 +37,9 @@ jobs:
       - name: Coverage summary
         run: go tool cover -func=coverage.out | tail -1
 
+      - name: Test (reflection engine only)
+        run: go test -tags fastcopier_no_gen -count=1 ./...
+
   generator:
     name: fastcopier-gen
     runs-on: ubuntu-latest

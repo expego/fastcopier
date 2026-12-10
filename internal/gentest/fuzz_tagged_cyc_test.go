@@ -1,3 +1,5 @@
+//go:build !fastcopier_no_gen
+
 package gentest_test
 
 import (
