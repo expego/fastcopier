@@ -401,7 +401,9 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 	} else {
 		src, err = src.FieldByIndexErr(p.srcIndex)
 		if err != nil {
-			fieldSetZero(dst, p.dstIndex)
+			if !ctx.SkipZeroFields { // Merge keeps dst when the src side is absent
+				fieldSetZero(dst, p.dstIndex)
+			}
 			return nil //nolint:nilerr
 		}
 	}
