@@ -11,16 +11,23 @@ type customKey struct {
 	srcType reflect.Type
 }
 
-// customRegistry maps (dstType, srcType) pairs to user-registered Plans.
-// Entries are written once (at init time) and read on every Copy call, so
-// sync.Map is the right tool: read-heavy, write-once, concurrent-safe.
-var customRegistry sync.Map // map[customKey]Plan
+// registry holds user-registered Plans; every write drops the lookup table so registrations win over cached plans.
+type registry struct{ m sync.Map }
 
-// isRegistered reports whether a user copier exists for the pair; registrations take priority over cached plans.
-func isRegistered(dstType, srcType reflect.Type) bool {
-	_, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
-	return ok
+func (r *registry) Load(k customKey) (any, bool) { return r.m.Load(k) }
+
+func (r *registry) Store(k customKey, v any) {
+	r.m.Store(k, v)
+	invalidatePlans() // after the store: a racing insert read its epoch before it
 }
+
+func (r *registry) Delete(k customKey) {
+	r.m.Delete(k)
+	invalidatePlans()
+}
+
+// customRegistry maps (dstType, srcType) pairs to user-registered Plans.
+var customRegistry registry
 
 // RegisterCopier registers a zero-reflection copy function for Dst←Src copies.
 //
@@ -67,6 +74,9 @@ type registeredFuncPlan[Dst, Src any] struct {
 }
 
 func (p *registeredFuncPlan[Dst, Src]) boundTag() string { return p.tag }
+
+// ctxFree reports whether the copier never reads the call Context.
+func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return p.ctxFn == nil }
 
 // registeredPlanApplies reports whether a registered plan may serve ctx's tag key.
 func registeredPlanApplies(p Plan, ctx *Context) bool {

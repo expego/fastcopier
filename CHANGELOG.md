@@ -72,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Map entries are read into pooled buffers instead of boxing each key/value; slices grow in place.
 - Deep benchmark vs the previous release: a copy into a fresh `dst` drops from 475 to 226 allocs/op; copies into a reused `dst` allocate more (138 → 225) because `Copy` no longer writes through existing `dst` pointers.
 - `WithPreserveSharing(true)` copies the Deep graph in 71 allocs/op (8.7 KiB), vs 225 (24.9 KiB) for the default `CircularRefSkip` copy and 104 (14.2 KiB) for the hand-written baseline.
+- Plan lookup is a lock-free copy-on-write table, and option-free `Copy` / `Clone` skip the pooled `Context` when the plan never reads it; `Clone` of a flat type returns `src` directly.
 - Current timings: see the CI-generated tables in the README.
 
 ---

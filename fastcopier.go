@@ -103,6 +103,9 @@ type Context struct {
 
 	flags uint8
 
+	// resolveDepth is >0 while resolvePlan is building, so nested results stay out of the plan table.
+	resolveDepth int
+
 	// defTag/tagGen snapshot the default tag at prepare so plan keys and tag lookups agree.
 	defTag string
 	tagGen uint32
@@ -147,6 +150,12 @@ func Copy(dst, src any, options ...Option) error {
 		return err
 	}
 
+	if len(options) == 0 {
+		if e := lookupDefault(dstType, srcVal.Type()); e != nil {
+			return runEntry(e, dstVal, srcVal)
+		}
+	}
+
 	ctx := ctxPool.Get().(*Context)
 	for _, opt := range options {
 		opt(ctx)
@@ -164,6 +173,23 @@ func Copy(dst, src any, options ...Option) error {
 		return err
 	}
 	err = plan.Copy(dstVal, srcVal, ctx)
+	ctx.reset()
+	ctxPool.Put(ctx)
+	return err
+}
+
+// runEntry runs a table hit, taking a Context from the pool only when the plan needs one.
+func runEntry(e *tableEntry, dst, src reflect.Value) error {
+	switch e.mode {
+	case modeAssign:
+		dst.Set(src)
+		return nil
+	case modeNoCtx:
+		return e.plan.Copy(dst, src, nil)
+	}
+	ctx := ctxPool.Get().(*Context)
+	ctx.prepare()
+	err := e.plan.Copy(dst, src, ctx)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -231,6 +257,7 @@ func (ctx *Context) reset() {
 	ctx.CopyBetweenPtrAndValue = true
 	ctx.UseGlobalCache = true
 	ctx.flags = 0
+	ctx.resolveDepth = 0
 	ctx.defTag = ""
 	ctx.tagGen = 0
 	ctx.cache = nil
@@ -296,11 +323,38 @@ func WithSkipZeroFields(skip bool) Option {
 // It is a generic convenience wrapper around Copy that eliminates the need to
 // pre-declare a destination variable and pass its address.
 func Clone[T any](src T, options ...Option) (T, error) {
-	var dst T
-	if err := Copy(&dst, &src, options...); err != nil {
-		return dst, err
+	if len(options) == 0 {
+		t := reflect.TypeFor[T]()
+		if e := lookupDefault(t, t); e != nil {
+			if e.mode == modeAssign {
+				return src, nil // flat, tag-free: the by-value parameter already is the deep copy
+			}
+			if p, ok := e.plan.(*registeredFuncPlan[T, T]); ok {
+				return cloneRegistered(p, src)
+			}
+		}
 	}
-	return dst, nil
+	box := &cloneBox[T]{src: src}
+	err := Copy(&box.dst, &box.src, options...)
+	return box.dst, err
+}
+
+// cloneBox lets Clone allocate dst and src together.
+type cloneBox[T any] struct{ dst, src T }
+
+// cloneRegistered calls a registered T-to-T copier directly, skipping reflection.
+func cloneRegistered[T any](p *registeredFuncPlan[T, T], src T) (T, error) {
+	box := &cloneBox[T]{src: src}
+	if p.ctxFn == nil {
+		err := p.fn(&box.dst, &box.src)
+		return box.dst, err
+	}
+	ctx := ctxPool.Get().(*Context)
+	ctx.prepare()
+	err := p.ctxFn(&box.dst, &box.src, ctx)
+	ctx.reset()
+	ctxPool.Put(ctx)
+	return box.dst, err
 }
 
 // Map converts a []Src slice into a []Dst slice by copying each element.
@@ -378,6 +432,7 @@ func SetDefaultTagName(tag string) {
 		}
 	}
 	globalCache.clear() // drop plans keyed by the old generation
+	invalidatePlans()
 }
 
 // MustRegister pre-builds and validates the copy plan for the given (dst, src) type
@@ -424,4 +479,5 @@ func MustRegisterWithFields(dst, src any, fields ...string) {
 // rebuilds after changing options or tag names. Not needed in production.
 func ClearCache() {
 	globalCache.clear()
+	invalidatePlans()
 }

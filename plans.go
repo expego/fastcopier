@@ -269,21 +269,25 @@ type deferredPlan struct {
 	dstType reflect.Type
 	srcType reflect.Type
 	// real memoises the lookup: the enclosing plan tree is only reached under the flags it was built with.
-	real atomic.Pointer[Plan]
+	real atomic.Pointer[deferredReal]
+}
+
+// deferredReal is a resolved plan tagged with the plan epoch it was resolved in.
+type deferredReal struct {
+	plan  Plan
+	epoch uint64
 }
 
 func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	real := p.real.Load()
-	if real != nil && !isRegistered(p.dstType, p.srcType) {
-		return (*real).Copy(dst, src, ctx)
+	epoch := planEpoch.Load()
+	if r := p.real.Load(); r != nil && r.epoch == epoch {
+		return r.plan.Copy(dst, src, ctx)
 	}
 	plan, err := resolvePlan(ctx, p.dstType, p.srcType)
 	if err != nil {
 		return err
 	}
-	if real == nil {
-		p.real.Store(&plan)
-	}
+	p.real.Store(&deferredReal{plan: plan, epoch: epoch})
 	return plan.Copy(dst, src, ctx)
 }
 

@@ -233,6 +233,32 @@ func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
 // It delegates to focused sub-functions for each source kind to keep each
 // decision path short and independently readable.
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+	if !ctx.tableEligible() {
+		return resolvePlanSlow(ctx, dstType, srcType)
+	}
+	if e := tableGet(dstType, srcType, ctx.flags, ctx.tagGen); e != nil {
+		return e.plan, nil
+	}
+	epoch := planEpoch.Load()
+	top := ctx.resolveDepth == 0
+	ctx.resolveDepth++
+	p, err := resolvePlanSlow(ctx, dstType, srcType)
+	ctx.resolveDepth--
+	// Only outermost results are stored: nested builds would turn first use into repeated table copies.
+	if err == nil && top && len(ctx.building) == 0 {
+		if _, deferred := p.(*deferredPlan); !deferred {
+			tableInsert(epoch, dstType, srcType, ctx.flags, ctx.tagGen, p)
+		}
+	}
+	return p, err
+}
+
+// tableEligible reports whether ctx's plans are fully described by the table key.
+func (ctx *Context) tableEligible() bool {
+	return ctx.fieldMask == nil && ctx.TagName == "" && ctx.cache == planCache(globalCache)
+}
+
+func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
 	// ① User-registered zero-reflection copier — highest priority.
 	// Registered functions bypass the plan cache and the entire reflection engine,
 	// so Merge, WithFields and sharing (which they cannot honour) take the reflection path.
