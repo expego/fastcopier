@@ -30,10 +30,12 @@ func CopyBenchSimpleToBenchSimple(dst *BenchSimple, src *BenchSimple) error {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
+	ov0 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Tags) || fastcopier.SlicesOverlap(dst.Tags, src.Scores) || fastcopier.SlicesOverlap(dst.Tags, dst.Scores))
+	ov1 := cap(dst.Scores) > 0 && (fastcopier.SlicesOverlap(dst.Scores, src.Tags) || fastcopier.SlicesOverlap(dst.Scores, src.Scores) || fastcopier.SlicesOverlap(dst.Scores, dst.Tags))
 	dst.ID = src.ID
 	dst.Profile = src.Profile
 	if src.Tags != nil {
-		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) {
+		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
 		} else {
 			dst.Tags = make([]string, len(src.Tags))
@@ -43,7 +45,7 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 		dst.Tags = nil
 	}
 	if src.Scores != nil {
-		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) {
+		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) && !ov1 {
 			dst.Scores = dst.Scores[:len(src.Scores)]
 		} else {
 			dst.Scores = make([]int, len(src.Scores))
@@ -60,13 +62,14 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchComplexToBenchComplex(dst *BenchComplex, src *BenchComplex) error {
+	ov2 := cap(dst.Items) > 0 && (fastcopier.SlicesOverlap(dst.Items, src.Nested.Tags) || fastcopier.SlicesOverlap(dst.Items, src.Nested.Scores) || fastcopier.SlicesOverlap(dst.Items, src.Items) || fastcopier.SlicesOverlap(dst.Items, dst.Nested.Tags) || fastcopier.SlicesOverlap(dst.Items, dst.Nested.Scores))
 	dst.ID = src.ID
 	dst.Name = src.Name
 	if err := CopyBenchNestedToBenchNested(&dst.Nested, &src.Nested); err != nil {
 		return err
 	}
 	if src.Items != nil {
-		if dst.Items != nil && cap(dst.Items) >= len(src.Items) {
+		if dst.Items != nil && cap(dst.Items) >= len(src.Items) && !ov2 {
 			dst.Items = dst.Items[:len(src.Items)]
 		} else {
 			dst.Items = make([]BenchSimple, len(src.Items))

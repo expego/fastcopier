@@ -27,6 +27,7 @@ import "unsafe"
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder -out=copy_cyc_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -291,4 +292,17 @@ type CycTree struct {
 type ShSame struct {
 	A int
 	B int `fastcopier:"A"`
+}
+
+// OvLeaf is a slice element holding its own slice.
+type OvLeaf struct {
+	V    int
+	Tags []string
+}
+
+// OvSlices has several slice fields so dst/src array overlap can be exercised.
+type OvSlices struct {
+	F  []int
+	G  []int
+	Ls []OvLeaf
 }

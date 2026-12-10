@@ -33,8 +33,24 @@ func (stubImporter) Import(path string) (*types.Package, error) {
 		types.NewSignatureType(nil, nil, nil, param(anyT, anyT), param(errT), false)))
 	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "RegisterTaggedCopier",
 		types.NewSignatureType(nil, nil, nil, param(anyT, str), nil, false)))
+	pkg.Scope().Insert(slicesOverlapStub(pkg))
 	pkg.MarkComplete()
 	return pkg, nil
+}
+
+// slicesOverlapStub declares func SlicesOverlap[A, B any](a []A, b []B) bool.
+func slicesOverlapStub(pkg *types.Package) *types.Func {
+	anyT := types.Universe.Lookup("any").Type()
+	tp := func(name string) *types.TypeParam {
+		return types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, name, nil), anyT)
+	}
+	a, b := tp("A"), tp("B")
+	params := types.NewTuple(
+		types.NewVar(token.NoPos, pkg, "a", types.NewSlice(a)),
+		types.NewVar(token.NoPos, pkg, "b", types.NewSlice(b)))
+	res := types.NewTuple(types.NewVar(token.NoPos, pkg, "", types.Typ[types.Bool]))
+	return types.NewFunc(token.NoPos, pkg, "SlicesOverlap",
+		types.NewSignatureType(nil, nil, []*types.TypeParam{a, b}, params, res, false))
 }
 
 // assertCompiles type-checks src together with the generated code.

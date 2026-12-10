@@ -366,6 +366,7 @@ type generator struct {
 	knownPairs map[string]string // "SrcName->DstName" → generated func name for cross-type pairs
 	ctxFuncs   map[string]bool   // generated funcs (by public name) that take a Context
 	usesCtx    bool              // the func being generated references the Context
+	ov         *overlapPlan      // overlap checks of the func being generated
 }
 
 // ctxName is the Context-taking implementation behind a public copier.
@@ -485,6 +486,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		Skip:     types.Identical(pair.Dst, pair.Src) && enginePlainAssign(pair.Dst),
 	}
 
+	g.ov = newOverlapPlan(pair.Dst, pair.Src)
 	fps := matchFields(pair.Dst, pair.Src)
 	for _, fp := range fps {
 		lines, err := g.fieldLines(fp)
@@ -493,6 +495,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		}
 		fn.Lines = append(fn.Lines, lines...)
 	}
+	fn.Lines = append(g.ov.prelude(), fn.Lines...)
 	fn.Ctx = g.usesCtx
 	return fn, nil
 }
@@ -509,6 +512,9 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {
+		if strings.Contains(l, "@R@") {
+			l = strings.ReplaceAll(l, "@R@", g.ov.expr(fp.DstPath))
+		}
 		lines[i] = r.Replace(l)
 	}
 	return lines, nil
@@ -551,7 +557,7 @@ func (g *generator) identicalLines(st, dt types.Type) []string {
 func (g *generator) sliceFlatLines(t types.Type) []string {
 	return []string{
 		"if src.@S@ != nil {",
-		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) {",
+		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
 		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"  } else {",
 		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
@@ -575,7 +581,7 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 		copyLine = checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
 	}
 	lines := []string{
-		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) {",
+		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
 		"  dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"} else {",
 		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),

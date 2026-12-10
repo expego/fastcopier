@@ -25,6 +25,7 @@ func CopyCycKidToCycKid(dst *CycKid, src *CycKid) error {
 }
 
 func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) error {
+	ov0 := cap(dst.Kids) > 0 && (fastcopier.SlicesOverlap(dst.Kids, src.Kids))
 	dst.Val = src.Val
 	if src.Kids != nil {
 		skip, err := fastcopier.EnterSlice(c, src.Kids)
@@ -34,7 +35,7 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 		if skip {
 			dst.Kids = nil
 		} else {
-			if dst.Kids != nil && cap(dst.Kids) >= len(src.Kids) {
+			if dst.Kids != nil && cap(dst.Kids) >= len(src.Kids) && !ov0 {
 				dst.Kids = dst.Kids[:len(src.Kids)]
 			} else {
 				dst.Kids = make([]CycKid, len(src.Kids))

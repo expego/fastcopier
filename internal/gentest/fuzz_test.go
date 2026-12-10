@@ -10,8 +10,7 @@ import (
 	"github.com/expego/fastcopier/internal/gentest"
 )
 
-// Generated copiers document that they do not check dst/src overlap, so dst never aliases src
-// here; the root package fuzz test covers aliasing on the reflection path.
+// prepop=2 makes dst a header copy of src, so every dst array aliases src until Copy replaces it.
 // Excluded: Tagged (skip tags keep dst values), CycNode/CycHolder (cycles error by default).
 
 type fzGen struct {
@@ -91,12 +90,15 @@ var routes = []copyRoute{
 func checkComplex(t *testing.T, data []byte) {
 	t.Helper()
 	for _, r := range routes {
-		for prepop := range 2 {
+		for prepop := range 3 {
 			g := &fzGen{b: data}
 			src := complexVal(g)
 			var dst gentest.Complex
-			if prepop == 1 {
+			switch prepop {
+			case 1:
 				dst = complexVal(g)
+			case 2:
+				dst = src
 			}
 			before := fuzzref.Dump(&src, fuzzref.Opts{Cap: true})
 			want := fuzzref.Dump(refPtr(src), fuzzref.Opts{})
