@@ -323,6 +323,40 @@ type genFunc struct {
 	SrcType  string
 	Lines    []string // body lines (without braces)
 	Ctx      bool     // body needs the call's fastcopier.Context (cycle tracking, engine fallbacks)
+	Skip     bool     // same-type pair the engine already copies with a plain assign; not registered
+}
+
+// enginePlainAssign reports whether the engine copies a t-to-t pair with a single Set, so a registered copier only slows it down.
+func enginePlainAssign(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer
+	case *types.Signature:
+		return true
+	case *types.Array:
+		return enginePlainAssign(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if _, tagged := reflect.StructTag(u.Tag(i)).Lookup(tagName); tagged {
+				return false
+			}
+			if !enginePlainAssign(u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// NeedsRuntime reports whether the generated file references the fastcopier package.
+func (d genData) NeedsRuntime() bool {
+	for _, f := range d.Funcs {
+		if f.Ctx || !f.Skip {
+			return true
+		}
+	}
+	return false
 }
 
 // generator builds the code for a set of type pairs.
@@ -448,6 +482,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		FuncName: "Copy" + srcName + "To" + dstName,
 		DstType:  dstName,
 		SrcType:  srcName,
+		Skip:     types.Identical(pair.Dst, pair.Src) && enginePlainAssign(pair.Dst),
 	}
 
 	fps := matchFields(pair.Dst, pair.Src)
@@ -662,20 +697,21 @@ var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 
 package {{.PkgName}}
 
-import (
+{{if .NeedsRuntime}}import (
 	fastcopier "github.com/expego/fastcopier"
 )
 
 func init() {
-{{- range .Funcs}}
+{{- range .Funcs}}{{if not .Skip}}
 	fastcopier.{{if .Ctx}}RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})
-{{- end}}
+{{- end}}{{end}}
 }
-{{range .Funcs}}
+{{end}}{{range .Funcs}}
 // {{.FuncName}} copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.{{if .Ctx}}RegisterTaggedContextCopier{{else}}RegisterTaggedCopier{{end}} so that
+{{if .Skip}}// It is not registered: fastcopier.Copy already assigns this flat type directly.
+{{else}}// It is auto-registered with fastcopier.{{if .Ctx}}RegisterTaggedContextCopier{{else}}RegisterTaggedCopier{{end}} so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
-// You may also call it directly for the lowest possible overhead.
+{{end}}// You may also call it directly for the lowest possible overhead.
 func {{.FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}) error {
 {{- if .Ctx}}
 	c := fastcopier.AcquireContext()

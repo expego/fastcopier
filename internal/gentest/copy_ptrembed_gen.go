@@ -4,17 +4,8 @@
 
 package gentest
 
-import (
-	fastcopier "github.com/expego/fastcopier"
-)
-
-func init() {
-	fastcopier.RegisterTaggedCopier(CopyEmbBaseToEmbBase, "fastcopier")
-}
-
 // CopyEmbBaseToEmbBase copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedCopier so that
-// fastcopier.Copy(&dst, &src) routes here automatically.
+// It is not registered: fastcopier.Copy already assigns this flat type directly.
 // You may also call it directly for the lowest possible overhead.
 func CopyEmbBaseToEmbBase(dst *EmbBase, src *EmbBase) error {
 	dst.ID = src.ID

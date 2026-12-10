@@ -344,9 +344,30 @@ type Simple struct {
 	if !strings.Contains(out, "dst.Y = src.Y") {
 		t.Error("expected 'dst.Y = src.Y' in generated code")
 	}
-	// Function should be registered.
-	if !strings.Contains(out, "RegisterTaggedCopier") {
-		t.Error("expected RegisterTaggedCopier call in generated code")
+	// The engine already assigns a tag-free flat type directly, so no copier is registered.
+	if strings.Contains(out, "Register") || strings.Contains(out, "fastcopier\"") {
+		t.Errorf("flat same-type copier must not be registered:\n%s", out)
+	}
+	if !strings.Contains(out, "func CopySimpleToSimple(") {
+		t.Error("the copy function must still be emitted")
+	}
+}
+
+func TestGenerate_FlatTypesNeedingEngineSemanticsStayRegistered(t *testing.T) {
+	cases := map[string]string{
+		"skip tag":     "type T struct {\n\tA int\n\tB int `fastcopier:\"-\"`\n}",
+		"rename tag":   "type T struct {\n\tA int `fastcopier:\"a\"`\n}",
+		"nested tag":   "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In In }",
+		"array of tag": "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In [2]In }",
+		"non-flat":     "type T struct{ S []int }",
+	}
+	for name, decl := range cases {
+		t.Run(name, func(t *testing.T) {
+			code, _ := genWithWarnings(t, "package mypkg\n"+decl, "T")
+			if !strings.Contains(code, "Copier(CopyTToT") && !strings.Contains(code, "Copier(ctxCopyTToT") {
+				t.Errorf("copier must stay registered:\n%s", code)
+			}
+		})
 	}
 }
 
@@ -874,7 +895,7 @@ func TestGenerate_TagFlag(t *testing.T) {
 }
 
 func TestGenerate_DefaultTagRecorded(t *testing.T) {
-	code, _ := genWithWarnings(t, "package mypkg\ntype T struct{ A int }", "T")
+	code, _ := genWithWarnings(t, "package mypkg\ntype T struct{ A []int }", "T")
 	if !strings.Contains(code, `RegisterTaggedCopier(CopyTToT, "fastcopier")`) {
 		t.Errorf("default tag must be recorded:\n%s", code)
 	}
