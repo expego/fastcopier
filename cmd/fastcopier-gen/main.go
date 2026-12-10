@@ -568,45 +568,87 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
 	var copyLine string
 	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
-		copyLine = "  " + checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
 	} else if g.knownTypes[srcElemName] && srcElemName == dstElemName {
-		copyLine = "  " + checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
 	} else {
-		copyLine = "  " + checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
 	}
-	return []string{
-		"if src.@S@ != nil {",
-		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) {",
-		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
-		"  } else {",
-		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
-		"  }",
-		"  for i := range src.@S@ {",
-		copyLine,
-		"  }",
+	lines := []string{
+		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) {",
+		"  dst.@D@ = dst.@D@[:len(src.@S@)]",
 		"} else {",
-		"  dst.@D@ = nil",
+		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
+		"}",
+		"for i := range src.@S@ {",
+		copyLine,
 		"}",
 	}
+	elem := srcType.Underlying().(*types.Slice).Elem()
+	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
+}
+
+// guardAgg wraps the copy of a non-nil src field in the engine's cycle tracking when its elements can lead back to it.
+func (g *generator) guardAgg(body []string, track bool, kind string) []string {
+	out := []string{"if src.@S@ != nil {"}
+	if !track {
+		out = append(out, indent(body)...)
+	} else {
+		g.usesCtx = true
+		out = append(out,
+			fmt.Sprintf("  skip, err := fastcopier.Enter%s(c, src.@S@)", kind),
+			"  if err != nil { return err }",
+			"  if skip {",
+			"    dst.@D@ = nil",
+			"  } else {",
+		)
+		out = append(out, indent(indent(body))...)
+		out = append(out, fmt.Sprintf("    fastcopier.Leave%s(c, src.@S@)", kind), "  }")
+	}
+	return append(out, "} else {", "  dst.@D@ = nil", "}")
+}
+
+func indent(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = "  " + l
+	}
+	return out
+}
+
+// needsAggTrack mirrors the engine: a value reaching a map, slice or interface without crossing a pointer can close a cycle.
+func needsAggTrack(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Interface, *types.Map, *types.Slice:
+		return true
+	case *types.Array:
+		return needsAggTrack(u.Elem())
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if needsAggTrack(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (g *generator) mapLines(t types.Type, complex bool) []string {
+	m := t.Underlying().(*types.Map)
 	lines := []string{
-		"if src.@S@ != nil {",
-		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
-		"  for k, v := range src.@S@ {",
+		fmt.Sprintf("dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
+		"for k, v := range src.@S@ {",
 	}
 	if complex {
-		m := t.Underlying().(*types.Map)
 		lines = append(lines,
-			fmt.Sprintf("    var dstVal %s", g.typeStr(m.Elem())),
-			"    "+checked(g.engineExpr("&dstVal", "&v")),
-			"    dst.@D@[k] = dstVal",
+			fmt.Sprintf("  var dstVal %s", g.typeStr(m.Elem())),
+			"  "+checked(g.engineExpr("&dstVal", "&v")),
+			"  dst.@D@[k] = dstVal",
 		)
 	} else {
-		lines = append(lines, "    dst.@D@[k] = v")
+		lines = append(lines, "  dst.@D@[k] = v")
 	}
-	return append(lines, "  }", "} else {", "  dst.@D@ = nil", "}")
+	return g.guardAgg(append(lines, "}"), complex && needsAggTrack(m.Elem()), "Map")
 }
 
 func (g *generator) pointerLines(t types.Type) []string {

@@ -25,6 +25,8 @@ import "unsafe"
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShEmbSrc -dst=ShNamedDst -out=copy_shnamed_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTwo -dst=ShTwoFlat -out=copy_shtwo_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder -out=copy_cyc_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -271,4 +273,22 @@ type CycNode struct {
 // CycHolder reaches CycNode through a map, which the generator copies via the engine.
 type CycHolder struct {
 	Nodes map[string]*CycNode
+}
+
+// CycKid reaches itself through a slice, so generated code must track slice cycles.
+type CycKid struct {
+	Val  int
+	Kids []CycKid
+}
+
+// CycTree reaches itself through a map of struct values.
+type CycTree struct {
+	Name string
+	Sub  map[string]CycTree
+}
+
+// ShSame holds two fields under key A in one type; the engine copies same-type pairs as a whole.
+type ShSame struct {
+	A int
+	B int `fastcopier:"A"`
 }

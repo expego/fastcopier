@@ -607,6 +607,55 @@ type Container struct {
 	}
 }
 
+func TestGenerate_AggTrackingOnlyWhereCyclesCanForm(t *testing.T) {
+	out := testGenerate(t, `package mypkg
+
+type Leaf struct{ P *int }
+type Kid struct {
+	Kids []Kid
+}
+type Tree struct {
+	Sub map[string]Tree
+}
+type Plain struct {
+	Leaves []Leaf
+	Ptrs   map[string]*Leaf
+}
+`, "Leaf", "Kid", "Tree", "Plain")
+
+	for _, want := range []string{"EnterSlice(c, src.Kids)", "LeaveSlice(c, src.Kids)", "EnterMap(c, src.Sub)", "LeaveMap(c, src.Sub)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"EnterSlice(c, src.Leaves)", "EnterMap(c, src.Ptrs)"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("unexpected %q: element type cannot reach the aggregate without a pointer", bad)
+		}
+	}
+}
+
+func TestGenerate_SameTypeShadowedKeyLeftToEngine(t *testing.T) {
+	var warn bytes.Buffer
+	old := warnOut
+	warnOut = &warn
+	defer func() { warnOut = old }()
+
+	dir := makeTmpPkg(t, "package mypkg\n\ntype S struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}\n")
+	pkg, err := loadPackage(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := lookupStruct(pkg.scope, "S")
+	out, err := generate(pkg, []typePair{{Dst: st, Src: st, SameType: true}})
+	if err != nil || out != nil {
+		t.Fatalf("generate = %q, %v; want nil output", out, err)
+	}
+	if !strings.Contains(warn.String(), "share one key") {
+		t.Errorf("warning = %q", warn.String())
+	}
+}
+
 // TestLookupStruct_FunctionName covers the !ok branch in lookupStruct when the
 // looked-up name resolves to a non-Named type (e.g. a function).
 func TestLookupStruct_FunctionName(t *testing.T) {

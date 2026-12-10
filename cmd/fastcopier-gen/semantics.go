@@ -12,6 +12,9 @@ func unsupportedReason(dst, src *types.Named) string {
 	if types.Identical(dst, src) && hasUnexportedField(dst.Underlying().(*types.Struct)) {
 		return "unexported fields: only the engine's whole-struct copy carries them over"
 	}
+	if types.Identical(dst, src) && hasShadowedKey(dst.Underlying().(*types.Struct)) {
+		return "two fields share one key: the engine's result depends on whether it assigns the struct whole"
+	}
 	for _, n := range []*types.Named{dst, src} {
 		st := n.Underlying().(*types.Struct)
 		if r := structReason(st, map[*types.Struct]bool{}); r != "" {
@@ -43,6 +46,22 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 		}
 	}
 	return ""
+}
+
+// hasShadowedKey reports whether two direct fields resolve to the same matching key.
+func hasShadowedKey(st *types.Struct) bool {
+	seen := map[string]bool{}
+	for i := 0; i < st.NumFields(); i++ {
+		key, ignored := fieldKey(st.Field(i), st.Tag(i))
+		if ignored {
+			continue
+		}
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+	}
+	return false
 }
 
 func hasUnexportedField(st *types.Struct) bool {
