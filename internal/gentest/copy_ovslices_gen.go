@@ -45,9 +45,9 @@ func CopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices) error {
 }
 
 func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Context) error {
-	ov0 := cap(dst.F) > 0 && (fastcopier.SlicesOverlap(dst.F, src.F) || fastcopier.SlicesOverlap(dst.F, src.G) || fastcopier.SlicesOverlap(dst.F, src.Ls) || fastcopier.SlicesOverlap(dst.F, dst.G) || fastcopier.SlicesOverlap(dst.F, dst.Ls))
-	ov1 := cap(dst.G) > 0 && (fastcopier.SlicesOverlap(dst.G, src.F) || fastcopier.SlicesOverlap(dst.G, src.G) || fastcopier.SlicesOverlap(dst.G, src.Ls) || fastcopier.SlicesOverlap(dst.G, dst.F) || fastcopier.SlicesOverlap(dst.G, dst.Ls))
-	ov2 := cap(dst.Ls) > 0 && (fastcopier.SlicesOverlap(dst.Ls, src.F) || fastcopier.SlicesOverlap(dst.Ls, src.G) || fastcopier.SlicesOverlap(dst.Ls, src.Ls) || fastcopier.SlicesOverlap(dst.Ls, dst.F) || fastcopier.SlicesOverlap(dst.Ls, dst.G))
+	ov0 := cap(dst.F) > 0 && (fastcopier.SlicesOverlap(dst.F, src.F) || fastcopier.SlicesOverlap(dst.F, src.G) || fastcopier.SlicesOverlap(dst.F, dst.G))
+	ov1 := cap(dst.G) > 0 && (fastcopier.SlicesOverlap(dst.G, src.F) || fastcopier.SlicesOverlap(dst.G, src.G) || fastcopier.SlicesOverlap(dst.G, dst.F))
+	ov2 := cap(dst.Ls) > 0 && (fastcopier.SlicesOverlap(dst.Ls, src.Ls))
 	if src.F != nil {
 		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
 			dst.F = dst.F[:len(src.F)]

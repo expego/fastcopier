@@ -18,8 +18,8 @@ func init() {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
-	ov0 := cap(dst.Rows) > 0 && (fastcopier.SlicesOverlap(dst.Rows, src.Rows) || fastcopier.SlicesOverlap(dst.Rows, src.Tags) || fastcopier.SlicesOverlap(dst.Rows, dst.Tags))
-	ov1 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Rows) || fastcopier.SlicesOverlap(dst.Tags, src.Tags) || fastcopier.SlicesOverlap(dst.Tags, dst.Rows))
+	ov0 := cap(dst.Rows) > 0 && (fastcopier.SlicesOverlap(dst.Rows, src.Rows))
+	ov1 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Tags))
 	dst.Keep = src.Keep
 	dst.Renamed = src.Renamed
 	if err := CopyTaggedInnerToTaggedInner(&dst.Inner, &src.Inner); err != nil {

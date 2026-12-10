@@ -18,13 +18,19 @@ type overlapPlan struct {
 	never  bool // too many checks: never reuse
 }
 
-// slicePaths lists every slice field reachable from t through struct values, as selector paths.
-func slicePaths(t types.Type, prefix string) []string {
+// sliceRef is a slice field reachable by value, with its element type.
+type sliceRef struct {
+	path string
+	elem types.Type
+}
+
+// slicePaths lists every slice field reachable from t through struct values.
+func slicePaths(t types.Type, prefix string) []sliceRef {
 	st, ok := t.Underlying().(*types.Struct)
 	if !ok {
 		return nil
 	}
-	var out []string
+	var out []sliceRef
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
 		if f.Name() == "_" {
@@ -34,9 +40,9 @@ func slicePaths(t types.Type, prefix string) []string {
 		if prefix != "" {
 			path = prefix + "." + path
 		}
-		switch f.Type().Underlying().(type) {
+		switch u := f.Type().Underlying().(type) {
 		case *types.Slice:
-			out = append(out, path)
+			out = append(out, sliceRef{path, u.Elem()})
 		case *types.Struct:
 			out = append(out, slicePaths(f.Type(), path)...)
 		}
@@ -44,30 +50,51 @@ func slicePaths(t types.Type, prefix string) []string {
 	return out
 }
 
+// canAlias reports whether safe Go can make a []a and a []b share memory: same element type,
+// or one holds an array of the other by value so that array can be sliced.
+func canAlias(a, b types.Type) bool {
+	return types.Identical(a, b) || holdsArrayOf(a, b) || holdsArrayOf(b, a)
+}
+
+func holdsArrayOf(t, elem types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return types.Identical(u.Elem(), elem) || holdsArrayOf(u.Elem(), elem)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if holdsArrayOf(u.Field(i).Type(), elem) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	dp, sp := slicePaths(dst, ""), slicePaths(src, "")
 	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}}
-	if len(dp)*(len(dp)+len(sp)) > maxOverlapChecks {
-		p.never = true
-		return p
-	}
+	total := 0
 	for i, d := range dp {
 		var parts []string
 		for _, s := range sp {
-			parts = append(parts, fmt.Sprintf("fastcopier.SlicesOverlap(dst.%s, src.%s)", d, s))
+			if canAlias(d.elem, s.elem) {
+				parts = append(parts, fmt.Sprintf("fastcopier.SlicesOverlap(dst.%s, src.%s)", d.path, s.path))
+			}
 		}
 		for j, o := range dp {
-			if j != i {
-				parts = append(parts, fmt.Sprintf("fastcopier.SlicesOverlap(dst.%s, dst.%s)", d, o))
+			if j != i && canAlias(d.elem, o.elem) {
+				parts = append(parts, fmt.Sprintf("fastcopier.SlicesOverlap(dst.%s, dst.%s)", d.path, o.path))
 			}
 		}
 		if len(parts) == 0 {
 			continue
 		}
-		p.order = append(p.order, d)
-		p.vars[d] = fmt.Sprintf("ov%d", i)
-		p.checks[d] = fmt.Sprintf("cap(dst.%s) > 0 && (%s)", d, strings.Join(parts, " || "))
+		total += len(parts)
+		p.order = append(p.order, d.path)
+		p.vars[d.path] = fmt.Sprintf("ov%d", i)
+		p.checks[d.path] = fmt.Sprintf("cap(dst.%s) > 0 && (%s)", d.path, strings.Join(parts, " || "))
 	}
+	p.never = total > maxOverlapChecks
 	return p
 }
 
@@ -78,7 +105,7 @@ func (p *overlapPlan) expr(dstPath string) string {
 	}
 	v, ok := p.vars[dstPath]
 	if !ok {
-		return "false" // reached through a pointer: that copier guards its own struct
+		return "false" // no slice that can share its array, or reached through a pointer
 	}
 	p.used[dstPath] = true
 	return v

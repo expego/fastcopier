@@ -11,7 +11,7 @@ type Leaf struct{ V int }
 type Inner struct{ H []int }
 type Holder struct {
 	F  []int
-	G  []string
+	G  []int
 	Ls []Leaf
 	In Inner
 }

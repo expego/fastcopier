@@ -30,8 +30,8 @@ func CopyBenchSimpleToBenchSimple(dst *BenchSimple, src *BenchSimple) error {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
-	ov0 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Tags) || fastcopier.SlicesOverlap(dst.Tags, src.Scores) || fastcopier.SlicesOverlap(dst.Tags, dst.Scores))
-	ov1 := cap(dst.Scores) > 0 && (fastcopier.SlicesOverlap(dst.Scores, src.Tags) || fastcopier.SlicesOverlap(dst.Scores, src.Scores) || fastcopier.SlicesOverlap(dst.Scores, dst.Tags))
+	ov0 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Tags))
+	ov1 := cap(dst.Scores) > 0 && (fastcopier.SlicesOverlap(dst.Scores, src.Scores))
 	dst.ID = src.ID
 	dst.Profile = src.Profile
 	if src.Tags != nil {
@@ -62,7 +62,7 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchComplexToBenchComplex(dst *BenchComplex, src *BenchComplex) error {
-	ov2 := cap(dst.Items) > 0 && (fastcopier.SlicesOverlap(dst.Items, src.Nested.Tags) || fastcopier.SlicesOverlap(dst.Items, src.Nested.Scores) || fastcopier.SlicesOverlap(dst.Items, src.Items) || fastcopier.SlicesOverlap(dst.Items, dst.Nested.Tags) || fastcopier.SlicesOverlap(dst.Items, dst.Nested.Scores))
+	ov2 := cap(dst.Items) > 0 && (fastcopier.SlicesOverlap(dst.Items, src.Items))
 	dst.ID = src.ID
 	dst.Name = src.Name
 	if err := CopyBenchNestedToBenchNested(&dst.Nested, &src.Nested); err != nil {
