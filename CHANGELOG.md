@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Embedded struct field promotion (anonymous fields promoted to parent level).
 - Flat struct fast path: same-type all-scalar structs copied with a single `reflect.Value.Set`.
 - Flat slice bulk copy: `[]scalar`, `[]string`, `[]FlatStruct` etc. copied with a single `reflect.Copy`.
-- Slice capacity reuse: destination slice backing array reused when capacity is sufficient.
+- Slice capacity reuse: destination slice backing array reused (overwritten in place) when capacity is sufficient and it does not overlap the source.
 - 64-shard plan cache for concurrent-safe, low-contention plan lookup.
 - `sync.Pool` for `Context` objects — eliminates per-call heap allocation on the no-options path.
 - Circular reference detection via lazy `visited` map (allocates only when a pointer cycle is encountered).
@@ -52,8 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Maps and slices that contain themselves (e.g. through `any`) no longer overflow the stack; they follow the circular-reference policy.
-- Unexported fields (including behind embedded pointers) no longer panic in same-type, struct→map and map→struct copies; they are skipped.
-- Same-type copies no longer alias unexported pointer/slice/map fields.
+- Unexported fields (including behind embedded pointers) no longer panic in same-type, struct→map and map→struct copies.
+- `time.Time` and other all-unexported structs are copied as values instead of panicking (including under `Merge`).
+- Same-type `Copy` carries unexported fields over with the whole struct; unexported pointers, slices and maps stay shared with `src`. `Merge`, `WithFields` and cross-type copies leave them untouched.
+- A `dst` slice that shares memory with a `src` slice or another `dst` slice (e.g. after `dst := src`) gets its own array instead of being written through (reflection path).
 - `fastcopier:"-"` is honoured for flat structs inside slices, arrays and map values.
 - Root module requires Go 1.21 and has no external dependencies.
 - Empty non-nil slices stay empty non-nil (JSON `[]`, not `null`) in both the engine and generated copiers.

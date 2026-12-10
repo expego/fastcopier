@@ -14,6 +14,9 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if dst.Kind() != reflect.Slice {
 		return p.copyToArray(dst, src, ctx)
 	}
+	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+		return nil // copying a slice onto itself; resize would clear src too
+	}
 	if src.Kind() == reflect.Slice && src.IsNil() {
 		dst.SetZero()
 		return nil
@@ -21,7 +24,7 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	srcLen := src.Len()
 
 	if p.bulkCopy {
-		p.resize(dst, srcLen)
+		p.resize(dst, src, srcLen, ctx)
 		reflect.Copy(dst, src)
 		return nil
 	}
@@ -41,8 +44,25 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) error {
-	p.resize(dst, srcLen)
-	for i := 0; i < srcLen; i++ {
+	p.resize(dst, src, srcLen, ctx)
+	return p.copyRange(dst, src, srcLen, ctx)
+}
+
+// copyRange copies the first n elements; struct elements get their own slice guard, as at a root.
+func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error {
+	sp, ok := p.elem.(*structPlan)
+	if !ok || !ctx.guard.active || len(sp.dstSlices) == 0 {
+		return p.copyEach(dst, src, n, ctx)
+	}
+	outer := ctx.guard
+	ctx.guard = sliceGuard{}
+	err := p.copyEach(dst, src, n, ctx)
+	ctx.guard = outer
+	return err
+}
+
+func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error {
+	for i := 0; i < n; i++ {
 		if err := p.elem.Copy(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
 		}
@@ -50,21 +70,49 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 	return nil
 }
 
-// resize sets dst to length n, reusing its array when cap allows; Grow avoids the header box reflect.MakeSlice allocates.
-// A nil dst with n == 0 becomes empty non-nil so JSON keeps `[]`.
-func (p *slicePlan) resize(dst reflect.Value, n int) {
+// resize sets dst to length n, reusing its array when cap allows and no other slice of the call shares it.
+// Grow avoids the header box reflect.MakeSlice allocates; an empty result stays non-nil so JSON keeps `[]`.
+func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
 	if n == 0 && dst.IsNil() {
 		dst.Set(p.empty)
 		return
 	}
-	if dst.Cap() >= n {
+	if dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst) {
 		dst.SetLen(n)
+		return
+	}
+	if n == 0 {
+		dst.Set(p.empty)
 		return
 	}
 	dst.SetZero()
 	dst.Grow(n)
 	dst.SetLen(n)
 	dst.SetCap(n)
+}
+
+// overlaps reports whether dst's array shares memory with src's, so reusing it would write into src.
+func overlaps(dst, src reflect.Value) bool {
+	s, ok := memRange(src)
+	if !ok {
+		return false
+	}
+	d, ok := memRange(dst)
+	return ok && d.overlaps(s)
+}
+
+// memRange returns the address range of a slice's capacity or an addressable array.
+func memRange(v reflect.Value) (memSpan, bool) {
+	size := v.Type().Elem().Size()
+	switch {
+	case v.Kind() == reflect.Slice:
+		s := sliceSpan(v, size)
+		return s, s.start != 0
+	case v.Kind() == reflect.Array && v.Len() > 0 && v.CanAddr():
+		start := v.UnsafeAddr()
+		return memSpan{start, start + uintptr(v.Len())*size}, true
+	}
+	return memSpan{}, false
 }
 
 // copyToArray copies up to min(srcLen, dstLen) elements and zeroes the rest.
@@ -74,13 +122,10 @@ func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
 	if dstLen < copyLen {
 		copyLen = dstLen
 	}
-	i := 0
-	for ; i < copyLen; i++ {
-		if err := p.elem.Copy(dst.Index(i), src.Index(i), ctx); err != nil {
-			return err
-		}
+	if err := p.copyRange(dst, src, copyLen, ctx); err != nil {
+		return err
 	}
-	if i < dstLen {
+	if i := copyLen; i < dstLen {
 		zeroVal := reflect.Zero(dst.Type().Elem())
 		for ; i < dstLen; i++ {
 			dst.Index(i).Set(zeroVal)

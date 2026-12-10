@@ -13,7 +13,7 @@ type twinHiddenEmbed struct {
 	X int
 }
 
-// The engine does not promote through an unexported embedded pointer, so ID must stay untouched.
+// The generator leaves types with unexported fields to the engine, so both copies behave the same.
 func TestHiddenEmbedMatchesReflection(t *testing.T) {
 	gen := HiddenEmbed{hiddenBase: &hiddenBase{ID: 9}, X: 1}
 	if err := fastcopier.Copy(&gen, &HiddenEmbed{hiddenBase: &hiddenBase{ID: 5}, X: 2}); err != nil {

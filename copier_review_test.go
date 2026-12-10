@@ -63,8 +63,8 @@ func TestReviewUnexportedEmbeddedPointer(t *testing.T) {
 		if err := Copy(&dst, &src); err != nil {
 			t.Fatal(err)
 		}
-		if dst.X != 3 || dst.revUbase != nil {
-			t.Fatalf("dst = %+v", dst)
+		if dst.X != 3 || dst.revUbase != src.revUbase {
+			t.Fatalf("dst = %+v, want X 3 and the unexported pointer shared", dst)
 		}
 	})
 	t.Run("slice", func(t *testing.T) {
@@ -73,8 +73,8 @@ func TestReviewUnexportedEmbeddedPointer(t *testing.T) {
 		if err := Copy(&dst, &src); err != nil {
 			t.Fatal(err)
 		}
-		if len(dst) != 1 || dst[0].X != 3 || dst[0].revUbase != nil {
-			t.Fatalf("dst = %+v", dst)
+		if len(dst) != 1 || dst[0].X != 3 || dst[0].revUbase != src[0].revUbase {
+			t.Fatalf("dst = %+v, want X 3 and the unexported pointer shared", dst)
 		}
 	})
 	t.Run("map to struct", func(t *testing.T) {

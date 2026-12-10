@@ -11,7 +11,6 @@ import "unsafe"
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NilOnZero -out=copy_nilonzero_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=RequiredSrc -dst=RequiredDst -out=copy_required_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrEmbed,EmbBase -out=copy_ptrembed_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=HiddenEmbed -out=copy_hiddenembed_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Handles -out=copy_handles_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=RawHolder -out=copy_rawholder_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -tag=copier -src=AltTagSrc -dst=AltTagDst -out=copy_alttag_gen.go

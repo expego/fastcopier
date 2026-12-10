@@ -402,6 +402,11 @@ func resolveSlicePlan(ctx *Context, key planKey, dstType, srcType reflect.Type, 
 // resolveStructSrcPlan handles a struct source type copying to a struct or map dst.
 func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind, found bool) (Plan, error) {
 	if dstKind == reflect.Struct {
+		// Reflection cannot set unexported fields one by one, so all-unexported types are copied whole.
+		if dstType == srcType && isOpaqueStruct(srcType) {
+			ctx.cache.set(key, defaultOpaquePlan)
+			return defaultOpaquePlan, nil
+		}
 		// Fast path: same type, every field is flat → a single Set is a correct deep copy.
 		// Flat types have no heap-allocated fields (no slices, maps, pointers, interfaces,
 		// channels), so Set is equivalent to a manual field-by-field assignment and avoids

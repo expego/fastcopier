@@ -28,6 +28,19 @@ func (assignPlan) Copy(dst, src reflect.Value, _ *Context) error { dst.Set(src);
 
 var defaultAssignPlan = assignPlan{}
 
+// opaquePlan copies a struct whose fields are all unexported (e.g. time.Time) as one value.
+type opaquePlan struct{}
+
+func (opaquePlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if ctx.SkipZeroFields && src.IsZero() {
+		return nil
+	}
+	dst.Set(src)
+	return nil
+}
+
+var defaultOpaquePlan = opaquePlan{}
+
 // convertPlan copies src to dst with a type conversion.
 type convertPlan struct{}
 

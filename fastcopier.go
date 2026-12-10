@@ -99,6 +99,8 @@ type Context struct {
 	// bufs holds zeroed scratch values for map iteration; it deliberately survives reset for reuse.
 	bufs []scratchBuf
 
+	guard sliceGuard
+
 	flags uint8
 
 	// defTag/tagGen snapshot the default tag at prepare so plan keys and tag lookups agree.
@@ -216,6 +218,9 @@ func (ctx *Context) reset() {
 		ctx.memo = nil // don't pin a huge table in the pool
 	} else if len(ctx.memo) > 0 {
 		clear(ctx.memo) // drops every src/dst reference
+	}
+	if ctx.guard.active {
+		ctx.guard = sliceGuard{} // only left set if a copy panicked
 	}
 	ctx.fieldMask = nil
 	ctx.TagName = ""

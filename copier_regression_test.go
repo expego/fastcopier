@@ -228,7 +228,7 @@ func TestRegressionContainersOfFlatStructHonourIgnoreTag(t *testing.T) {
 	}
 }
 
-// ── Whole-struct assignment must not alias unexported references ─────────────
+// ── Same-type copies carry unexported references over (shared, by design) ────
 
 type regAliasInner struct {
 	n int
@@ -245,23 +245,18 @@ type regAliasNested struct {
 	In regAlias
 }
 
-func TestRegressionNoAliasingOfUnexportedReferences(t *testing.T) {
+func TestRegressionUnexportedReferencesAreShared(t *testing.T) {
 	check := func(t *testing.T, dst, src *regAlias) {
 		t.Helper()
 		if dst.A != src.A {
 			t.Fatalf("A = %d", dst.A)
 		}
-		if dst.p != nil && dst.p == src.p {
-			t.Fatal("pointer aliased")
+		if dst.p != src.p || len(dst.s) == 0 || &dst.s[0] != &src.s[0] || dst.m == nil {
+			t.Fatalf("unexported references not carried over: %+v", dst)
 		}
-		if len(dst.s) > 0 && &dst.s[0] == &src.s[0] {
-			t.Fatal("slice aliased")
-		}
-		if dst.m != nil {
-			dst.m["probe"] = 1
-			if _, ok := src.m["probe"]; ok {
-				t.Fatal("map aliased")
-			}
+		dst.m["probe"] = 1
+		if _, ok := src.m["probe"]; !ok {
+			t.Fatal("unexported map should be shared with src")
 		}
 	}
 	mk := func() regAlias {

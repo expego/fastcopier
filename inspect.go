@@ -124,7 +124,7 @@ func inspectPlan(plan Plan, ip *InspectPlan, srcType, dstType reflect.Type) {
 	switch p := plan.(type) {
 	case *structPlan:
 		inspectStructPlan(p, ip, srcType, dstType)
-	case assignPlan:
+	case assignPlan, opaquePlan:
 		// top-level assign (e.g. Copy(&string, &string))
 		ip.Fields = append(ip.Fields, FieldMapping{
 			SrcField: srcType.String(),

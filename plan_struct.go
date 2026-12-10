@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 )
 
 // ── Struct → Struct ───────────────────────────────────────────────────────────
@@ -18,6 +19,8 @@ type structPlan struct {
 	tagName      string
 	fields       []Plan
 	deepFields   []*fieldPlan
+	dstSlices    []sliceField
+	srcSlices    []sliceField
 	assignWhole  bool
 	srcDirect    map[string]*fieldMeta
 	srcInherited map[string]*fieldMeta
@@ -26,6 +29,17 @@ type structPlan struct {
 }
 
 func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if ctx.guard.active || len(p.dstSlices) == 0 {
+		return p.copy(dst, src, ctx)
+	}
+	// The outermost struct checks once which dst arrays are shared; nested copies inherit that.
+	ctx.guardSlices(p, dst, src)
+	err := p.copy(dst, src, ctx)
+	ctx.unguardSlices()
+	return err
+}
+
+func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 	if p.assignWhole {
 		// Copying a value onto itself is already complete. Clearing deep fields
 		// below would otherwise also clear the source.
@@ -68,7 +82,11 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dstInherited = mapDstInherited
 
 	p.fields = make([]Plan, 0, len(dstDirectKeys)+len(dstInhKeys))
-	p.assignWhole = canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
+	p.dstSlices = collectSlices(dstType, nil, nil)
+	p.srcSlices = collectSlices(srcType, nil, nil)
+	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
+	p.assignWhole = canAssignWholeStruct(ctx, dstType, srcType, p.tagName) &&
+		(len(p.dstSlices) == 0 || hasUnexported(dstType))
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
 		if err := p.initField(ctx, dstType, srcType, key); err != nil {
@@ -134,31 +152,51 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	return nil
 }
 
-// canAssignWholeStruct reports whether one whole-struct Set plus deep copies of heap fields is correct; tags and per-field options force the field-by-field path.
+// canAssignWholeStruct reports whether one whole-struct Set plus deep copies of heap fields is correct.
+// Only the Set carries unexported fields over; renaming tags match a type to itself, but skip tags must be honoured.
 func canAssignWholeStruct(ctx *Context, dstType, srcType reflect.Type, tagName string) bool {
 	if dstType != srcType ||
 		ctx.SkipZeroFields ||
 		ctx.fieldMask != nil {
 		return false
 	}
-	return !hasUnexportedRef(srcType) &&
-		!typeHasTag(srcType, tagName, make(map[reflect.Type]bool))
+	return !typeHasSkipTag(srcType, tagName, make(map[reflect.Type]bool))
 }
 
-// hasUnexportedRef reports whether t has an unexported field a whole-struct Set would alias
-// and reflect cannot deep-copy; channels are shared by design.
-func hasUnexportedRef(t reflect.Type) bool {
+// hasUnexported reports whether t has an unexported field, which only a whole-struct Set copies.
+func hasUnexported(t reflect.Type) bool {
 	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if !f.IsExported() && f.Type.Kind() != reflect.Chan && !isFlatType(f.Type) {
+		if !t.Field(i).IsExported() {
 			return true
 		}
 	}
 	return false
 }
 
+// isOpaqueStruct reports whether t is a struct with fields, all of them unexported.
+func isOpaqueStruct(t reflect.Type) bool {
+	if t.NumField() == 0 {
+		return false
+	}
+	for i := 0; i < t.NumField(); i++ {
+		if t.Field(i).IsExported() {
+			return false
+		}
+	}
+	return true
+}
+
 // typeHasTag reports whether t, looking through pointers and arrays, has a struct field carrying tagName.
 func typeHasTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) bool {
+	return findTag(t, tagName, false, visiting)
+}
+
+// typeHasSkipTag reports whether t, looking through pointers and arrays, has a field tagged to be skipped.
+func typeHasSkipTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) bool {
+	return findTag(t, tagName, true, visiting)
+}
+
+func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect.Type]bool) bool {
 	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Array {
 		t = t.Elem()
 	}
@@ -170,10 +208,10 @@ func typeHasTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) 
 
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		if _, ok := field.Tag.Lookup(tagName); ok {
+		if v, ok := field.Tag.Lookup(tagName); ok && (!skipOnly || strings.Split(v, ",")[0] == "-") {
 			return true
 		}
-		if typeHasTag(field.Type, tagName, visiting) {
+		if findTag(field.Type, tagName, skipOnly, visiting) {
 			return true
 		}
 	}

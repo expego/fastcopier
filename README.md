@@ -132,10 +132,15 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 
 ### Copy semantics
 
-- **Unexported fields are never read through reflection**, so they never panic or alias.
-  A same-type struct whose unexported fields are all scalars is copied whole, unexported scalars included.
-  If it has any unexported pointer, slice, map or interface field, it is copied field by field and
-  *all* its unexported fields stay zero in `dst`.
+- **Unexported fields** never panic. Reflection cannot set them one by one, so:
+  - a struct whose fields are all unexported (`time.Time`, `netip.Addr`, …) is copied as one value;
+    `Merge` keeps `dst` when `src` is zero;
+  - `Copy` between two values of the same struct type carries unexported fields over with the whole
+    struct, and unexported pointers, slices and maps stay **shared** with `src`; exported fields are
+    still deep-copied;
+  - `Merge`, `WithFields`, copies between different types, and same-type structs that use a
+    `fastcopier:"-"` tag leave `dst`'s unexported fields untouched.
+  `fastcopier-gen` leaves same-type pairs with unexported fields to the engine.
 - **Shared pointers are not preserved by default**: two fields pointing at one `*T` become two independent copies.
 - **`WithPreserveSharing(true)`** keeps a per-call memo, like Python's `copy.deepcopy`: each `src` pointee is
   copied once, so `p == q` in `src` exactly when `p' == q'` in `dst`, and pointer cycles are rebuilt instead
@@ -146,6 +151,13 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   generated copiers (they cannot see the memo) and is ignored by `Merge` / `WithSkipZeroFields`.
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
+- **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so
+  other references to that array see the new contents. On the reflection path, a `dst` slice whose array is
+  shared with a `src` slice or another `dst` slice of the same struct (or of the same struct element of a
+  slice or array) gets a new array instead. Not detected: sharing reached through pointers, maps or
+  interfaces, across different elements, between a slice and one nested inside an element of another slice,
+  or between rows of a `[][]T`. Generated copiers do not check this yet.
+- **`unsafe` use** is limited to hashing types in the plan cache and calling registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
 - **Channels and funcs are copied by reference.**
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
@@ -372,7 +384,7 @@ go-deepcopy is a well-engineered library. FastCopier beats it through:
 2. **Flat-struct-slice bulk copy** — `[]FlatStruct`, `[]string`, `[]int`, etc. are copied with a single `reflect.Copy` call rather than element-by-element iteration through the reflect interface.
 3. **`sync.Pool` for Context objects** — eliminates the per-call heap allocation for the copy context.
 4. **Lazy circular-reference tracking** — the `visited` map is only allocated when a pointer cycle is actually encountered, not on every call.
-5. **In-place slice resize** — when the destination slice has sufficient capacity, the backing array is reused by updating the slice header in-place, avoiding `reflect.MakeSlice`.
+5. **In-place slice resize** — when the destination slice has sufficient capacity, the backing array is reused by updating the slice header in-place, avoiding `reflect.MakeSlice` (unless it overlaps the source).
 6. **Upfront pointer dereference** — the source pointer is dereferenced once in `Copy()`, eliminating a `ptr2ValueCopier` wrapper in the hot path.
 7. **`RegisterCopier` / code generation** — for hot paths, `fastcopier-gen` generates plain field-assignment functions that are registered at `init()`. `fastcopier.Copy` routes to them automatically, bypassing reflection entirely and reaching parity with hand-written code (166 ns vs 163 ns on Complex).
 

@@ -9,6 +9,9 @@ import (
 
 // unsupportedReason explains why dst<-src must stay on the reflection engine, or returns "".
 func unsupportedReason(dst, src *types.Named) string {
+	if types.Identical(dst, src) && hasUnexportedField(dst.Underlying().(*types.Struct)) {
+		return "unexported fields: only the engine's whole-struct copy carries them over"
+	}
 	for _, n := range []*types.Named{dst, src} {
 		st := n.Underlying().(*types.Struct)
 		if r := structReason(st, map[*types.Struct]bool{}); r != "" {
@@ -40,6 +43,15 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 		}
 	}
 	return ""
+}
+
+func hasUnexportedField(st *types.Struct) bool {
+	for i := 0; i < st.NumFields(); i++ {
+		if !st.Field(i).Exported() {
+			return true
+		}
+	}
+	return false
 }
 
 // optionReason flags the tag options whose semantics only the engine implements.

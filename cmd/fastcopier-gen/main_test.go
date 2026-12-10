@@ -754,6 +754,7 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 		reason string
 	}{
 		{"required", "type T struct {\n\tA int `fastcopier:\",required\"`\n}", "required"},
+		{"unexported field", "type T struct {\n\tA int\n\tb int\n}", "unexported fields"},
 		{"required with rename", "type T struct {\n\tA int `fastcopier:\"B,required\"`\n}", "required"},
 		{"nilonzero pointer", "type T struct {\n\tA *int `fastcopier:\",nilonzero\"`\n}", "nilonzero"},
 		{"nilonzero slice", "type T struct {\n\tA []int `fastcopier:\",nilonzero\"`\n}", "nilonzero"},
