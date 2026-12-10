@@ -178,11 +178,11 @@ func TestPlanTable_DeferredPlanSeesRegistration(t *testing.T) {
 	key := customKey{dstType: reflectTypeOf[*ptNode](), srcType: reflectTypeOf[*ptNode]()}
 	defer customRegistry.Delete(key)
 	copyList := func() ptHolder {
-		var d ptHolder
-		if err := Copy(&d, &ptHolder{N: ptList()}); err != nil {
+		var d ptNode
+		if err := Copy(&d, ptList()); err != nil {
 			t.Fatal(err)
 		}
-		return d
+		return ptHolder{N: &d}
 	}
 	count := func(n *ptNode) (c int) {
 		for ; n != nil; n = n.Next {
@@ -201,6 +201,7 @@ func TestPlanTable_DeferredPlanSeesRegistration(t *testing.T) {
 			return nil
 		})
 		d := copyList()
+		// The registered copier now replaces the list at the first pointer edge.
 		if calls.Load() == 0 || d.N.Next == nil || d.N.Next.V < 1000 {
 			t.Fatalf("round %d: registration ignored by recursive plan, calls=%d next=%+v", i, calls.Load(), d.N.Next)
 		}

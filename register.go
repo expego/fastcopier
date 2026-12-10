@@ -18,12 +18,12 @@ func (r *registry) Load(k customKey) (any, bool) { return r.m.Load(k) }
 
 func (r *registry) Store(k customKey, v any) {
 	r.m.Store(k, v)
-	invalidatePlans() // after the store: a racing insert read its epoch before it
+	resetPlans() // after the store: a racing insert read its epoch before it
 }
 
 func (r *registry) Delete(k customKey) {
 	r.m.Delete(k)
-	invalidatePlans()
+	resetPlans()
 }
 
 // customRegistry maps (dstType, srcType) pairs to user-registered Plans.
@@ -106,4 +106,10 @@ func (p *registeredFuncPlan[Dst, Src]) call(dst *Dst, src *Src, ctx *Context) er
 		return p.ctxFn(dst, src, ctx)
 	}
 	return p.fn(dst, src)
+}
+
+// resetPlans drops both plan caches: outer plans bake in nested plans, so a registry change must rebuild them.
+func resetPlans() {
+	globalCache.clear()
+	invalidatePlans()
 }
