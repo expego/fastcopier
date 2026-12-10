@@ -22,6 +22,9 @@ type structPlan struct {
 	dstSlices    []sliceField
 	srcSlices    []sliceField
 	assignWhole  bool
+	freshOK      bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
+	pure         bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
+	dynFresh     bool // freshOK, and dst may be judged fresh at run time from its slice capacities
 	srcDirect    map[string]*fieldMeta
 	srcInherited map[string]*fieldMeta
 	dstDirect    map[string]*fieldMeta
@@ -33,17 +36,66 @@ func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return p.copy(dst, src, ctx)
 	}
 	// The outermost struct checks once which dst arrays are shared; nested copies inherit that.
-	ctx.guardSlices(p, dst, src)
-	err := p.copy(dst, src, ctx)
+	live := ctx.guardSlices(p, dst, src)
+	var err error
+	if live == 0 && p.dynFresh && !sameAddr(dst, src) {
+		err = p.wholeFixup(dst, src, ctx) // no dst array to reuse or guard
+	} else {
+		err = p.copy(dst, src, ctx)
+	}
 	ctx.unguardSlices()
 	return err
+}
+
+// freshCopier is implemented by plans that can exploit a dst known to own no reusable storage.
+type freshCopier interface {
+	copyFresh(dst, src reflect.Value, ctx *Context) error
+}
+
+// copyFresh copies into a dst the caller just zero-allocated, skipping the overlap guard.
+func (p *structPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
+	if !p.freshOK {
+		return p.Copy(dst, src, ctx)
+	}
+	return p.wholeFixup(dst, src, ctx)
+}
+
+func sameAddr(dst, src reflect.Value) bool {
+	return dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr()
+}
+
+// wholeFixup sets dst to src, then replaces every aliased reference field with a deep copy.
+func (p *structPlan) wholeFixup(dst, src reflect.Value, ctx *Context) error {
+	dst.Set(src)
+	return p.fixup(dst, src, ctx)
+}
+
+// fixup deep-copies the reference fields of a dst that already holds a whole copy of src.
+func (p *structPlan) fixup(dst, src reflect.Value, ctx *Context) error {
+	for _, fp := range p.deepFields {
+		if fp.nested == nil {
+			fieldSetZero(dst, fp.dstIndex)
+		}
+	}
+	for _, fp := range p.deepFields {
+		var err error
+		if fp.nested != nil {
+			err = fp.nested.fixup(dst.Field(fp.dstIndex[0]), src.Field(fp.srcIndex[0]), ctx)
+		} else {
+			err = fp.Copy(dst, src, ctx)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 	if p.assignWhole {
 		// Copying a value onto itself is already complete. Clearing deep fields
 		// below would otherwise also clear the source.
-		if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+		if sameAddr(dst, src) {
 			return nil
 		}
 
@@ -85,14 +137,21 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dstSlices = collectSlices(dstType, nil, nil)
 	p.srcSlices = collectSlices(srcType, nil, nil)
 	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
-	p.assignWhole = canAssignWholeStruct(ctx, dstType, srcType, p.tagName) &&
-		(len(p.dstSlices) == 0 || hasUnexported(dstType))
+	whole := canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
+	p.assignWhole = whole && (len(p.dstSlices) == 0 || hasUnexported(dstType))
+	// Tagged types and slices in arrays stay field by field: key shadowing and array-element reuse are not modelled.
+	p.freshOK = p.assignWhole || (whole &&
+		!typeHasTag(dstType, p.tagName, make(map[reflect.Type]bool)) && !hasSliceInArray(dstType, false))
+	p.pure = true
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
 		if err := p.initField(ctx, dstType, srcType, key); err != nil {
 			return err
 		}
 	}
+
+	p.dynFresh = p.freshOK && (p.assignWhole || p.pure)
+	p.pure = p.assignWhole || p.pure
 
 	for _, dm := range mapDstDirect {
 		if !dm.done && dm.required {
@@ -142,14 +201,55 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		return err
 	}
 	p.fields = append(p.fields, fp)
-	if p.assignWhole {
+	if p.freshOK {
 		if field, ok := fp.(*fieldPlan); ok && field.elem != nil {
-			p.deepFields = append(p.deepFields, field)
+			p.addDeepField(field, dm.field.Type)
 		}
 	}
 	dm.markDone()
 	sm.markDone()
 	return nil
+}
+
+// addDeepField records a reference field and notes whether it may be fixed up in place or sees stale dst.
+func (p *structPlan) addDeepField(field *fieldPlan, ft reflect.Type) {
+	p.deepFields = append(p.deepFields, field)
+	if !staleSafe(field.elem, ft) {
+		p.pure = false
+	}
+	if sp, ok := field.elem.(*structPlan); ok && sp.freshOK && len(field.dstIndex) == 1 && len(field.srcIndex) == 1 {
+		field.nested = sp
+	}
+}
+
+// staleSafe reports whether plan overwrites a by-value field of type ft regardless of what dst held before.
+func staleSafe(plan Plan, ft reflect.Type) bool {
+	switch q := plan.(type) {
+	case assignPlan, opaquePlan, chanPlan, *ptrPlan, *mapPlan, *ifaceDstPlan:
+		return true
+	case *slicePlan:
+		return ft.Kind() == reflect.Slice || q.bulkCopy
+	case *structPlan:
+		return q.pure
+	}
+	return false
+}
+
+// hasSliceInArray reports whether t reaches a slice by value through an array.
+func hasSliceInArray(t reflect.Type, inArray bool) bool {
+	switch t.Kind() { //nolint:exhaustive
+	case reflect.Slice:
+		return inArray
+	case reflect.Array:
+		return hasSliceInArray(t.Elem(), true)
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if hasSliceInArray(t.Field(i).Type, inArray) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // canAssignWholeStruct reports whether one whole-struct Set plus deep copies of heap fields is correct.
@@ -287,6 +387,7 @@ func makeFieldPlan(dm, sm *fieldMeta, cp Plan) Plan {
 // fieldPlan copies a single src field to a dst field within their parent structs.
 type fieldPlan struct {
 	elem         Plan
+	nested       *structPlan // by-value struct field a whole Set already copied; only its references need fixing
 	dstIndex     []int
 	dstNilOnZero bool
 	srcIndex     []int

@@ -162,7 +162,8 @@ func computeAggTrack(t reflect.Type) bool {
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
 	elem  Plan
-	share bool // reuse one dst copy per src pointee instead of cycle checks
+	fresh freshCopier // elem, when it can exploit the zero pointee allocated here
+	share bool        // reuse one dst copy per src pointee instead of cycle checks
 }
 
 func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -187,6 +188,9 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 	if dst.IsNil() || !ctx.SkipZeroFields {
 		dst.Set(reflect.New(dst.Type().Elem()))
+		if p.fresh != nil {
+			return p.fresh.copyFresh(dst.Elem(), src, ctx)
+		}
 	}
 	return p.elem.Copy(dst.Elem(), src, ctx)
 }
@@ -208,12 +212,16 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 	v := reflect.New(key.dstType)
 	ctx.remember(key, v)
 	dst.Set(v)
+	if p.fresh != nil {
+		return p.fresh.copyFresh(v.Elem(), src.Elem(), ctx)
+	}
 	return p.elem.Copy(v.Elem(), src.Elem(), ctx)
 }
 
 func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
 	p.share = ctx.sharing()
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem())
+	p.fresh, _ = p.elem.(freshCopier)
 	return
 }
 
@@ -279,15 +287,40 @@ type deferredReal struct {
 }
 
 func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	epoch := planEpoch.Load()
-	if r := p.real.Load(); r != nil && r.epoch == epoch {
-		return r.plan.Copy(dst, src, ctx)
-	}
-	plan, err := resolvePlan(ctx, p.dstType, p.srcType)
+	plan, err := p.target(ctx)
 	if err != nil {
 		return err
 	}
+	return plan.Copy(dst, src, ctx)
+}
+
+func (p *deferredPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
+	plan, err := p.target(ctx)
+	if err != nil {
+		return err
+	}
+	return copyPlanFresh(plan, dst, src, ctx)
+}
+
+// target returns the real plan, resolving it on first use in the current epoch.
+func (p *deferredPlan) target(ctx *Context) (Plan, error) {
+	epoch := planEpoch.Load()
+	if r := p.real.Load(); r != nil && r.epoch == epoch {
+		return r.plan, nil
+	}
+	plan, err := resolvePlan(ctx, p.dstType, p.srcType)
+	if err != nil {
+		return nil, err
+	}
 	p.real.Store(&deferredReal{plan: plan, epoch: epoch})
+	return plan, nil
+}
+
+// copyPlanFresh runs plan on a zero dst, using its fresh-dst path when it has one.
+func copyPlanFresh(plan Plan, dst, src reflect.Value, ctx *Context) error {
+	if fc, ok := plan.(freshCopier); ok {
+		return fc.copyFresh(dst, src, ctx)
+	}
 	return plan.Copy(dst, src, ctx)
 }
 
@@ -335,7 +368,7 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if err != nil {
 		return err
 	}
-	if err = plan.Copy(cloned, src, ctx); err != nil {
+	if err = copyPlanFresh(plan, cloned, src, ctx); err != nil {
 		return err
 	}
 	dst.Set(cloned)

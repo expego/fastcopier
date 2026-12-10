@@ -5,6 +5,7 @@ import "reflect"
 // slicePlan copies a slice or array to a slice or array.
 type slicePlan struct {
 	elem     Plan
+	fresh    freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
 	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer
 	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
@@ -44,8 +45,20 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) error {
-	p.resize(dst, src, srcLen, ctx)
+	if p.resize(dst, src, srcLen, ctx) && p.fresh != nil {
+		return p.copyEachFresh(dst, src, srcLen, ctx)
+	}
 	return p.copyRange(dst, src, srcLen, ctx)
+}
+
+// copyEachFresh copies into elements of a newly allocated array: no reuse, so no guard.
+func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *Context) error {
+	for i := 0; i < n; i++ {
+		if err := p.fresh.copyFresh(dst.Index(i), src.Index(i), ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copyRange copies the first n elements; struct elements get their own slice guard, as at a root.
@@ -72,23 +85,25 @@ func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error 
 
 // resize sets dst to length n, reusing its array when cap allows and no other slice of the call shares it.
 // Grow avoids the header box reflect.MakeSlice allocates; an empty result stays non-nil so JSON keeps `[]`.
-func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
+// It reports whether a new array was allocated, whose elements are all zero.
+func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) (allocated bool) {
 	if n == 0 && dst.IsNil() {
 		dst.Set(p.empty)
-		return
+		return false
 	}
 	if dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst) {
 		dst.SetLen(n)
-		return
+		return false
 	}
 	if n == 0 {
 		dst.Set(p.empty)
-		return
+		return false
 	}
 	dst.SetZero()
 	dst.Grow(n)
 	dst.SetLen(n)
 	dst.SetCap(n)
+	return true
 }
 
 // overlaps reports whether dst's array shares memory with src's, so reusing it would write into src.
@@ -151,5 +166,6 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	}
 	p.track = needsAggTrack(srcElem)
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)
+	p.fresh, _ = p.elem.(freshCopier)
 	return
 }

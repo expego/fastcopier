@@ -75,6 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Plan lookup is a lock-free copy-on-write table, and option-free `Copy` / `Clone` skip the pooled `Context` when the plan never reads it; `Clone` of a flat type returns `src` directly.
 - The slice-overlap guard reads each slice span once and exits early when `dst` has nothing to reuse.
 - `fastcopier-gen` no longer registers copiers for same-type flat, tag-free structs: the engine's direct assignment is faster.
+- A destination that owns no reusable arrays (`Clone`, new pointees, freshly allocated slice elements) is filled with one whole-struct assignment plus a deep copy of its reference fields, instead of field by field.
 - Current timings: see the CI-generated tables in the README.
 
 ---

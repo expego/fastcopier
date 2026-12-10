@@ -147,7 +147,7 @@ type mapEntryPlan struct {
 
 func (e *mapEntryPlan) copy(src reflect.Value, ctx *Context) (reflect.Value, error) {
 	dst := reflect.New(e.dstType).Elem()
-	return dst, e.elem.Copy(dst, src, ctx)
+	return dst, copyPlanFresh(e.elem, dst, src, ctx)
 }
 
 // scratchBuf is a map-iteration buffer kept on a pooled Context.

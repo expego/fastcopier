@@ -178,6 +178,45 @@ func Copy(dst, src any, options ...Option) error {
 	return err
 }
 
+// copyFreshRoot is Copy for a dst known to be a zero value, so no dst storage can be reused.
+func copyFreshRoot(dst, src any, options []Option) error {
+	dstVal, srcVal, dstType, err := validateAndDeref(dst, src)
+	if err != nil {
+		return err
+	}
+
+	if len(options) == 0 {
+		if e := lookupDefault(dstType, srcVal.Type()); e != nil {
+			return runEntryFresh(e, dstVal, srcVal)
+		}
+	}
+	// Mirrors Copy's tail, which stays inline: an extra call costs ~1 ns on flat copies.
+	return copyFreshResolved(dstVal, srcVal, dstType, options)
+}
+
+func copyFreshResolved(dstVal, srcVal reflect.Value, dstType reflect.Type, options []Option) error {
+	ctx := ctxPool.Get().(*Context)
+	for _, opt := range options {
+		opt(ctx)
+	}
+	ctx.prepare()
+	if ctx.sharing() && srcVal.CanAddr() {
+		// A pointer back to the root src must resolve to dst itself.
+		ctx.remember(memoKey{ptr: srcVal.UnsafeAddr(), srcType: srcVal.Type(), dstType: dstType}, dstVal.Addr())
+	}
+
+	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
+	if err != nil {
+		ctx.reset()
+		ctxPool.Put(ctx)
+		return err
+	}
+	err = copyPlanFresh(plan, dstVal, srcVal, ctx)
+	ctx.reset()
+	ctxPool.Put(ctx)
+	return err
+}
+
 // runEntry runs a table hit, taking a Context from the pool only when the plan needs one.
 func runEntry(e *tableEntry, dst, src reflect.Value) error {
 	switch e.mode {
@@ -190,6 +229,19 @@ func runEntry(e *tableEntry, dst, src reflect.Value) error {
 	ctx := ctxPool.Get().(*Context)
 	ctx.prepare()
 	err := e.plan.Copy(dst, src, ctx)
+	ctx.reset()
+	ctxPool.Put(ctx)
+	return err
+}
+
+// runEntryFresh is runEntry for a zero dst: only Context plans have a fresh-dst path.
+func runEntryFresh(e *tableEntry, dst, src reflect.Value) error {
+	if e.mode != modeCtx {
+		return runEntry(e, dst, src)
+	}
+	ctx := ctxPool.Get().(*Context)
+	ctx.prepare()
+	err := copyPlanFresh(e.plan, dst, src, ctx)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -335,7 +387,7 @@ func Clone[T any](src T, options ...Option) (T, error) {
 		}
 	}
 	box := &cloneBox[T]{src: src}
-	err := Copy(&box.dst, &box.src, options...)
+	err := copyFreshRoot(&box.dst, &box.src, options)
 	return box.dst, err
 }
 
