@@ -287,3 +287,73 @@ func TestRegressionUnexportedReferencesAreShared(t *testing.T) {
 		check(t, &dst[0], &src[0])
 	})
 }
+
+// ── Self-copy (Copy(&x, &x)) must leave x intact ─────────────────────────────
+
+type regSelfLeaf struct{ N int }
+
+type regSelfMapHolder struct {
+	M map[string]int
+	S []int // makes the struct non-flat so it is copied field by field
+}
+
+type regSelfPtrHolder struct {
+	P *regSelfLeaf
+	S []int
+}
+
+func TestSelfCopyKeepsMapEntries(t *testing.T) {
+	x := regSelfMapHolder{M: map[string]int{"a": 1}}
+	if err := Copy(&x, &x); err != nil {
+		t.Fatal(err)
+	}
+	if len(x.M) != 1 || x.M["a"] != 1 {
+		t.Fatalf("self-copy lost map entries: %v", x.M)
+	}
+}
+
+func TestSelfCopyKeepsRootMapEntries(t *testing.T) {
+	m := map[string]int{"a": 1, "b": 2}
+	if err := Copy(&m, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 2 || m["a"] != 1 || m["b"] != 2 {
+		t.Fatalf("self-copy lost map entries: %v", m)
+	}
+}
+
+func TestSelfCopyPreserveSharingKeepsPointee(t *testing.T) {
+	x := regSelfPtrHolder{P: &regSelfLeaf{N: 5}}
+	if err := Copy(&x, &x, WithPreserveSharing(true)); err != nil {
+		t.Fatal(err)
+	}
+	if x.P == nil || x.P.N != 5 {
+		t.Fatalf("self-copy lost pointee: %+v", x.P)
+	}
+}
+
+func TestSelfCopyPreserveSharingKeepsRootPointee(t *testing.T) {
+	p := &regSelfLeaf{N: 7}
+	if err := Copy(&p, &p, WithPreserveSharing(true)); err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.N != 7 {
+		t.Fatalf("self-copy lost pointee: %+v", p)
+	}
+}
+
+func TestSelfCopyPreserveSharingKeepsInterfaceSharing(t *testing.T) {
+	type holder struct {
+		P *regSelfLeaf
+		I any
+		S []int
+	}
+	leaf := &regSelfLeaf{N: 3}
+	x := holder{P: leaf, I: leaf}
+	if err := Copy(&x, &x, WithPreserveSharing(true)); err != nil {
+		t.Fatal(err)
+	}
+	if x.I.(*regSelfLeaf) != x.P || x.P.N != 3 {
+		t.Fatalf("self-copy broke sharing: P=%p I=%p", x.P, x.I)
+	}
+}

@@ -193,6 +193,9 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 // copyShared records the dst pointee before recursing so a cycle closes on the in-progress copy.
 func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
+	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+		return nil // copying a pointer onto itself; keeping it also keeps sharing with sibling fields
+	}
 	if src.IsNil() {
 		dst.SetZero()
 		return nil
@@ -312,6 +315,9 @@ type ifaceDstPlan struct{}
 func (p *ifaceDstPlan) init(_ *Context, _, _ reflect.Type) error { return nil }
 
 func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+		return nil // copying an interface onto itself; replacing its value would break sharing with sibling fields
+	}
 	for src.Kind() == reflect.Interface {
 		src = src.Elem()
 		if !src.IsValid() {

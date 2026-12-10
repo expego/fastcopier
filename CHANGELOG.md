@@ -61,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Root module requires Go 1.21 and has no external dependencies.
 - Empty non-nil slices stay empty non-nil (JSON `[]`, not `null`) in both the engine and generated copiers.
 - Recursive container types (`type T map[string]T`, `type L []L`, …) no longer overflow the stack while building the copy plan.
+- `Copy(&x, &x)` no longer empties maps, and under `WithPreserveSharing` no longer zeroes pointees or breaks sharing through interfaces.
 - `Merge` on a type with a registered copier no longer wipes destination fields.
 - Generated copiers no longer ignore `fastcopier:"-"` and renaming tags, and no longer panic on nil embedded pointers.
 - `fastcopier-gen` resolves shadowed and duplicate field keys like the engine (direct beats promoted, tag-renamed beats plain), removes a stale output file when there is nothing to generate, and its copiers follow the caller's options and circular-reference policy instead of overflowing the stack on pointer cycles.

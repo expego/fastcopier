@@ -12,6 +12,9 @@ type mapPlan struct {
 }
 
 func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+		return nil // copying a map onto itself; the fresh dst map would empty src too
+	}
 	if src.IsNil() {
 		dst.Set(reflect.Zero(dst.Type()))
 		return nil
