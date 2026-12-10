@@ -681,10 +681,19 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 		"for k, v := range src.@S@ {",
 	}
 	if complex {
+		key := "k"
+		if !isFlatGoType(m.Key()) {
+			// The engine deep-copies keys that hold references, so dst never shares them with src.
+			key = "dstKey"
+			lines = append(lines,
+				fmt.Sprintf("  var dstKey %s", g.typeStr(m.Key())),
+				"  "+checked(g.engineExpr("&dstKey", "&k")),
+			)
+		}
 		lines = append(lines,
 			fmt.Sprintf("  var dstVal %s", g.typeStr(m.Elem())),
 			"  "+checked(g.engineExpr("&dstVal", "&v")),
-			"  dst.@D@[k] = dstVal",
+			"  dst.@D@["+key+"] = dstVal",
 		)
 	} else {
 		lines = append(lines, "  dst.@D@[k] = v")

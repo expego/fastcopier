@@ -33,6 +33,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=MapKeys -out=copy_mapkeys_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -319,4 +320,10 @@ type PtrKinds struct {
 	M *map[string]*OvLeaf
 	S *[]OvLeaf
 	A *[2]OvLeaf
+}
+
+// MapKeys has a map whose keys are pointers, which the engine deep-copies.
+type MapKeys struct {
+	M map[*OvLeaf]int
+	N map[[2]*int]string
 }
