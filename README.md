@@ -27,52 +27,52 @@ go get github.com/expego/fastcopier
 <!-- BENCHMARK_RESULTS_START -->
 
 FastCopier is compared against 7 libraries; read the notes under each table before comparing rows.  
-Benchmarks run on AMD EPYC 7763 64-Core Processor, go1.27.4, `-benchtime=3s`.
+Benchmarks run on AMD EPYC 9V45 96-Core Processor, go1.27.4, `-benchtime=3s`.
 
 ### Simple Struct (5 primitive fields)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 0.313 | 0 | 0 | 136.3× faster |
-| **FastCopier (with gen)** | 42.7 | 0 | 0 | **—** |
-| FastCopier (pure reflect) | 42.7 | 0 | 0 | on-par |
-| FastCopier.Clone | 17.4 | 0 | 0 | 2.4× faster |
-| huandu/go-clone | 154 | 128 | 2 | 3.6× slower |
-| tiendc/go-deepcopy | 190 | 32 | 1 | 4.5× slower |
-| jinzhu/copier | 2,991 | 496 | 18 | **70.1× slower** |
-| go-viper/mapstructure | 145 | 176 | 3 | 3.4× slower |
-| ulule/deepcopier | 5,358 | 5,712 | 62 | **125.6× slower** |
-| encoding/json | 1,643 | 160 | 2 | **38.5× slower** |
+| Manual (baseline) | 0.232 | 0 | 0 | 100.2× faster |
+| **FastCopier (with gen)** | 23.2 | 0 | 0 | **—** |
+| FastCopier (pure reflect) | 23.8 | 0 | 0 | on-par |
+| FastCopier.Clone | 9.73 | 0 | 0 | 2.4× faster |
+| huandu/go-clone | 85.8 | 128 | 2 | 3.7× slower |
+| tiendc/go-deepcopy | 111 | 32 | 1 | 4.8× slower |
+| jinzhu/copier | 1,584 | 496 | 18 | **68.2× slower** |
+| go-viper/mapstructure | 84.5 | 176 | 3 | 3.6× slower |
+| ulule/deepcopier | 3,040 | 5,712 | 62 | **130.9× slower** |
+| encoding/json | 884 | 160 | 2 | **38.1× slower** |
 
 ### Nested Struct (struct + slices)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 52.9 | 96 | 2 | 1.4× faster |
-| **FastCopier (with gen)** | 73.5 | 0 | 0 | **—** |
-| FastCopier (pure reflect) | 360 | 0 | 0 | 4.9× slower |
-| FastCopier.Clone | 150 | 320 | 3 | 2.0× slower |
-| huandu/go-clone | 477 | 480 | 7 | **6.5× slower** |
-| tiendc/go-deepcopy | 565 | 176 | 5 | **7.7× slower** |
-| jinzhu/copier | 2,542 | 600 | 16 | **34.6× slower** |
-| go-viper/mapstructure | 194 | 288 | 4 | 2.6× slower |
-| ulule/deepcopier | 3,774 | 3,744 | 41 | **51.3× slower** |
-| encoding/json | 3,067 | 400 | 3 | **41.7× slower** |
+| Manual (baseline) | 27.9 | 96 | 2 | 1.5× faster |
+| **FastCopier (with gen)** | 42.4 | 0 | 0 | **—** |
+| FastCopier (pure reflect) | 170 | 0 | 0 | 4.0× slower |
+| FastCopier.Clone | 86.1 | 320 | 3 | 2.0× slower |
+| huandu/go-clone | 241 | 480 | 7 | **5.7× slower** |
+| tiendc/go-deepcopy | 312 | 176 | 5 | **7.4× slower** |
+| jinzhu/copier | 1,349 | 600 | 16 | **31.9× slower** |
+| go-viper/mapstructure | 109 | 288 | 4 | 2.6× slower |
+| ulule/deepcopier | 2,100 | 3,744 | 41 | **49.6× slower** |
+| encoding/json | 1,691 | 400 | 3 | **39.9× slower** |
 
 ### Complex Struct (nested + slice of structs + map)
 
 | Library | ns/op | B/op | allocs/op | vs FastCopier |
 |---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 310 | 568 | 5 | on-par |
-| **FastCopier (with gen)** | 321 | 336 | 2 | **—** |
-| FastCopier (pure reflect) | 1,136 | 336 | 2 | 3.5× slower |
-| FastCopier.Clone | 473 | 920 | 6 | 1.5× slower |
-| huandu/go-clone | 1,893 | 1,568 | 21 | **5.9× slower** |
-| tiendc/go-deepcopy | 1,449 | 432 | 13 | 4.5× slower |
-| jinzhu/copier | 3,132 | 720 | 18 | **9.7× slower** |
-| go-viper/mapstructure | 233 | 352 | 4 | 1.4× faster |
-| ulule/deepcopier | 5,422 | 5,712 | 62 | **16.9× slower** |
-| encoding/json | 8,329 | 1,033 | 19 | **25.9× slower** |
+| Manual (baseline) | 188 | 568 | 5 | on-par |
+| **FastCopier (with gen)** | 176 | 336 | 2 | **—** |
+| FastCopier (pure reflect) | 646 | 336 | 2 | 3.7× slower |
+| FastCopier.Clone | 280 | 920 | 6 | 1.6× slower |
+| huandu/go-clone | 1,065 | 1,568 | 21 | **6.0× slower** |
+| tiendc/go-deepcopy | 812 | 432 | 13 | 4.6× slower |
+| jinzhu/copier | 1,632 | 720 | 18 | **9.3× slower** |
+| go-viper/mapstructure | 120 | 352 | 4 | 1.5× faster |
+| ulule/deepcopier | 3,039 | 5,712 | 62 | **17.2× slower** |
+| encoding/json | 4,339 | 1,033 | 19 | **24.6× slower** |
 
 > `jinzhu/copier`, `ulule/deepcopier` and `go-viper/mapstructure` return a `dst` whose slices and map share memory with `src` (shallow copy), so on Nested and Complex they skip work FastCopier does; mapstructure's Complex lead comes from reusing the map instead of copying it.
 
@@ -80,18 +80,18 @@ Benchmarks run on AMD EPYC 7763 64-Core Processor, go1.27.4, `-benchtime=3s`.
 
 | Library | ns/op | Handles cycles? |
 |---------|------:|:---------------:|
-| Manual (baseline) | 7,358 | ✅ (explicit) |
-| **FastCopier (with gen)** | 52,872 | **✅ detects (error / skip)** |
-| FastCopier (preserve sharing) | 19,412 | ✅ preserves cycles |
-| FastCopier.Clone | 51,493 | ✅ detects (error / skip) |
+| Manual (baseline) | 4,324 | ✅ (explicit) |
+| **FastCopier (with gen)** | 29,965 | **✅ detects (error / skip)** |
+| FastCopier (preserve sharing) | 11,298 | ✅ preserves cycles |
+| FastCopier.Clone | 28,396 | ✅ detects (error / skip) |
 | huandu/go-clone | ❌ stack overflow | ❌ |
 | tiendc/go-deepcopy | ❌ stack overflow | ❌ |
-| jinzhu/copier | 4,279 | ⚠️ shallow ptrs |
+| jinzhu/copier | 2,316 | ⚠️ shallow ptrs |
 | go-viper/mapstructure | ❌ stack overflow | ❌ |
-| ulule/deepcopier | 9,153 | ⚠️ shallow ptrs |
+| ulule/deepcopier | 5,356 | ⚠️ shallow ptrs |
 | encoding/json | ❌ infinite loop | ❌ |
 
-> **FastCopier with generated code is within 4% of manual copy on Complex** (321 vs 310 ns/op).  
+> **FastCopier with generated code beats manual copy on Complex** (176 vs 188 ns/op).  
 > FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  
 > The `FastCopier` Deep row uses `CircularRefSkip` and copies every reference separately (23 heap `Employee`s + 23 `Department`s from 1 + 1 in `src`).  
 > `FastCopier (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src` (1 + 1).  
