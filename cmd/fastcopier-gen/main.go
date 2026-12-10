@@ -85,16 +85,29 @@ func main() {
 		log.Fatalf("fastcopier-gen: generating code: %v", err)
 	}
 
+	outPath := filepath.Join(dir, *outFlag)
+	if err := writeOutput(outPath, out); err != nil {
+		log.Fatalf("fastcopier-gen: %v", err)
+	}
 	if out == nil {
 		fmt.Println("fastcopier-gen: nothing to generate; every type pair is left to reflection")
 		return
 	}
-
-	outPath := filepath.Join(dir, *outFlag)
-	if err := os.WriteFile(outPath, out, 0o644); err != nil {
-		log.Fatalf("fastcopier-gen: writing %s: %v", outPath, err)
-	}
 	fmt.Printf("fastcopier-gen: wrote %s\n", outPath)
+}
+
+// writeOutput writes out to path; nil out removes a stale file so its copiers stop registering.
+func writeOutput(path string, out []byte) error {
+	if out == nil {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("removing stale %s: %w", path, err)
+		}
+		return nil
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	return nil
 }
 
 // ── Package loading ───────────────────────────────────────────────────────────
@@ -199,86 +212,10 @@ var tagName = defaultTag
 // warnOut receives skip warnings.
 var warnOut io.Writer = os.Stderr
 
-// keyedField is an exported field with its tag-resolved matching key.
-type keyedField struct {
-	v   *types.Var
-	key string
-}
-
-// fieldPair matches a destination field with its source counterpart.
-type fieldPair struct {
-	DstField *types.Var
-	SrcField *types.Var
-}
-
 // fieldKey resolves the matching key of a field; ignored is true for `-` tags.
 func fieldKey(f *types.Var, tag string) (key string, ignored bool) {
-	val, ok := reflect.StructTag(tag).Lookup(tagName)
-	if !ok {
-		return f.Name(), false
-	}
-	name, _, _ := strings.Cut(val, ",")
-	switch name {
-	case "-":
-		return "", true
-	case "":
-		return f.Name(), false
-	}
-	return name, false
-}
-
-// matchFields pairs dst and src fields by tag-resolved key, flattening promoted
-// embedded fields like the reflection engine (parseStructFields).
-func matchFields(dst, src *types.Named) []fieldPair {
-	srcByKey := make(map[string]*types.Var)
-	for _, kf := range flattenFields(src) {
-		srcByKey[kf.key] = kf.v
-	}
-	var pairs []fieldPair
-	for _, kf := range flattenFields(dst) {
-		if sf, ok := srcByKey[kf.key]; ok {
-			pairs = append(pairs, fieldPair{DstField: kf.v, SrcField: sf})
-		}
-	}
-	return pairs
-}
-
-// flattenFields returns the exported, non-ignored fields of named in declaration
-// order, including promoted ones; keys declared more than once are dropped.
-func flattenFields(named *types.Named) []keyedField {
-	var all []keyedField
-	collectFields(named.Underlying().(*types.Struct), &all)
-	count := make(map[string]int, len(all))
-	for _, kf := range all {
-		count[kf.key]++
-	}
-	out := all[:0]
-	for _, kf := range all {
-		if count[kf.key] == 1 {
-			out = append(out, kf)
-		}
-	}
-	return out
-}
-
-func collectFields(s *types.Struct, out *[]keyedField) {
-	for i := 0; i < s.NumFields(); i++ {
-		f := s.Field(i)
-		key, ignored := fieldKey(f, s.Tag(i))
-		if ignored {
-			continue
-		}
-		if st := embeddedStruct(f); st != nil {
-			// The engine does not promote through unexported embedded pointers; exported ones never reach here.
-			if _, isPtr := f.Type().(*types.Pointer); !isPtr {
-				collectFields(st, out)
-			}
-			continue
-		}
-		if f.Exported() {
-			*out = append(*out, keyedField{v: f, key: key})
-		}
-	}
+	key, _, ignored = tagKey(f, tag)
+	return key, ignored
 }
 
 // embeddedStruct returns the struct behind an embedded (possibly pointer) field, or nil.
@@ -375,10 +312,9 @@ func classifyType(t types.Type) typeKind {
 // ── Code generation ───────────────────────────────────────────────────────────
 
 type genData struct {
-	PkgName         string
-	Tag             string
-	HasCopyFallback bool // true when any field uses fastcopier.Copy fallback
-	Funcs           []genFunc
+	PkgName string
+	Tag     string
+	Funcs   []genFunc
 }
 
 type genFunc struct {
@@ -386,6 +322,7 @@ type genFunc struct {
 	DstType  string
 	SrcType  string
 	Lines    []string // body lines (without braces)
+	Ctx      bool     // body needs the call's fastcopier.Context (cycle tracking, engine fallbacks)
 }
 
 // generator builds the code for a set of type pairs.
@@ -393,8 +330,29 @@ type generator struct {
 	pkg        *pkgInfo
 	knownTypes map[string]bool   // same-type names with generated copy funcs
 	knownPairs map[string]string // "SrcName->DstName" → generated func name for cross-type pairs
-	needsFC    bool              // set to true when fastcopier fallback is needed
+	ctxFuncs   map[string]bool   // generated funcs (by public name) that take a Context
+	usesCtx    bool              // the func being generated references the Context
 }
+
+// ctxName is the Context-taking implementation behind a public copier.
+func ctxName(fn string) string { return "ctx" + fn }
+
+// callExpr returns a call to generated func fn, threading the Context when fn needs it.
+func (g *generator) callExpr(fn, dst, src string) string {
+	if g.ctxFuncs[fn] {
+		g.usesCtx = true
+		return fmt.Sprintf("%s(%s, %s, c)", ctxName(fn), dst, src)
+	}
+	return fmt.Sprintf("%s(%s, %s)", fn, dst, src)
+}
+
+// engineExpr returns an engine fallback that keeps the caller's options and cycle state.
+func (g *generator) engineExpr(dst, src string) string {
+	g.usesCtx = true
+	return fmt.Sprintf("c.CopyInto(%s, %s)", dst, src)
+}
+
+func checked(call string) string { return "if err := " + call + "; err != nil { return err }" }
 
 // typeStr returns the Go source representation of t, stripping the current
 // package qualifier so that types within the same package are unqualified.
@@ -427,20 +385,20 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 
 	g := &generator{pkg: pkg, knownTypes: known, knownPairs: knownPairs}
 
-	data := genData{
-		PkgName:         pkg.name,
-		Tag:             tagName,
-		HasCopyFallback: false, // set below after all funcs are built
-	}
+	data := genData{PkgName: pkg.name, Tag: tagName}
 
-	for _, pair := range pairs {
-		fn, err := g.genFunc(pair)
+	// Needing a Context spreads to callers, so regenerate until the set stops growing.
+	for {
+		g.ctxFuncs = nextCtxFuncs(g.ctxFuncs, data.Funcs)
+		funcs, err := g.genFuncs(pairs)
 		if err != nil {
 			return nil, err
 		}
-		data.Funcs = append(data.Funcs, fn)
+		data.Funcs = funcs
+		if len(nextCtxFuncs(g.ctxFuncs, funcs)) == len(g.ctxFuncs) {
+			break
+		}
 	}
-	data.HasCopyFallback = g.needsFC
 
 	var buf bytes.Buffer
 	if err := fileTmpl.Execute(&buf, data); err != nil {
@@ -455,7 +413,34 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 	return formatted, nil
 }
 
+func (g *generator) genFuncs(pairs []typePair) ([]genFunc, error) {
+	funcs := make([]genFunc, 0, len(pairs))
+	for _, pair := range pairs {
+		fn, err := g.genFunc(pair)
+		if err != nil {
+			return nil, err
+		}
+		funcs = append(funcs, fn)
+	}
+	return funcs, nil
+}
+
+// nextCtxFuncs adds every func that used the Context to prev.
+func nextCtxFuncs(prev map[string]bool, funcs []genFunc) map[string]bool {
+	next := make(map[string]bool, len(prev)+len(funcs))
+	for k := range prev {
+		next[k] = true
+	}
+	for _, f := range funcs {
+		if f.Ctx {
+			next[f.FuncName] = true
+		}
+	}
+	return next
+}
+
 func (g *generator) genFunc(pair typePair) (genFunc, error) {
+	g.usesCtx = false
 	dstName := pair.Dst.Obj().Name()
 	srcName := pair.Src.Obj().Name()
 
@@ -473,6 +458,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		}
 		fn.Lines = append(fn.Lines, lines...)
 	}
+	fn.Ctx = g.usesCtx
 	return fn, nil
 }
 
@@ -486,7 +472,7 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	} else {
 		lines = g.mismatchLines(st, dt)
 	}
-	r := strings.NewReplacer("@D@", fp.DstField.Name(), "@S@", fp.SrcField.Name())
+	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {
 		lines[i] = r.Replace(l)
 	}
@@ -499,7 +485,7 @@ func (g *generator) mismatchLines(st, dt types.Type) []string {
 		return g.sliceStructLines(st, dt)
 	}
 	if fn, ok := g.knownPairs[typeName(st)+"->"+typeName(dt)]; ok {
-		return []string{fmt.Sprintf("if err := %s(&dst.@D@, &src.@S@); err != nil { return err }", fn)}
+		return []string{checked(g.callExpr(fn, "&dst.@D@", "&src.@S@"))}
 	}
 	return []string{fmt.Sprintf("dst.@D@ = %s(src.@S@)", g.typeStr(dt))}
 }
@@ -522,8 +508,7 @@ func (g *generator) identicalLines(st, dt types.Type) []string {
 	case kindStruct:
 		lines = g.structLines(st)
 	default:
-		g.needsFC = true
-		lines = []string{"if err := fastcopier.Copy(&dst.@D@, &src.@S@); err != nil { return err }"}
+		lines = []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
 	}
 	return lines
 }
@@ -548,12 +533,11 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
 	var copyLine string
 	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
-		copyLine = fmt.Sprintf("  if err := %s(&dst.@D@[i], &src.@S@[i]); err != nil { return err }", fn)
+		copyLine = "  " + checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
 	} else if g.knownTypes[srcElemName] && srcElemName == dstElemName {
-		copyLine = fmt.Sprintf("  if err := Copy%sTo%s(&dst.@D@[i], &src.@S@[i]); err != nil { return err }", srcElemName, srcElemName)
+		copyLine = "  " + checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
 	} else {
-		g.needsFC = true
-		copyLine = "  if err := fastcopier.Copy(&dst.@D@[i], &src.@S@[i]); err != nil { return err }"
+		copyLine = "  " + checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
 	}
 	return []string{
 		"if src.@S@ != nil {",
@@ -578,11 +562,10 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 		"  for k, v := range src.@S@ {",
 	}
 	if complex {
-		g.needsFC = true
 		m := t.Underlying().(*types.Map)
 		lines = append(lines,
 			fmt.Sprintf("    var dstVal %s", g.typeStr(m.Elem())),
-			"    if err := fastcopier.Copy(&dstVal, &v); err != nil { return err }",
+			"    "+checked(g.engineExpr("&dstVal", "&v")),
 			"    dst.@D@[k] = dstVal",
 		)
 	} else {
@@ -594,17 +577,18 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 func (g *generator) pointerLines(t types.Type) []string {
 	pt := t.Underlying().(*types.Pointer)
 	elemName := typeName(pt.Elem())
-	if g.knownTypes[elemName] {
+	known := g.knownTypes[elemName]
+	if known && isFlatGoType(pt.Elem()) {
 		return []string{
 			"if src.@S@ != nil {",
 			fmt.Sprintf("  dst.@D@ = new(%s)", elemName),
-			fmt.Sprintf("  if err := Copy%sTo%s(dst.@D@, src.@S@); err != nil { return err }", elemName, elemName),
+			"  " + checked(g.callExpr("Copy"+elemName+"To"+elemName, "dst.@D@", "src.@S@")),
 			"} else {",
 			"  dst.@D@ = nil",
 			"}",
 		}
 	}
-	if isFlatGoType(pt.Elem()) {
+	if !known && isFlatGoType(pt.Elem()) {
 		return []string{
 			"if src.@S@ != nil {",
 			"  v := *src.@S@",
@@ -614,11 +598,24 @@ func (g *generator) pointerLines(t types.Type) []string {
 			"}",
 		}
 	}
-	g.needsFC = true
+	call := g.engineExpr("dst.@D@", "src.@S@")
+	if known {
+		call = g.callExpr("Copy"+elemName+"To"+elemName, "dst.@D@", "src.@S@")
+	}
+	g.usesCtx = true
+	// Pointers are where cycles close, so they are tracked exactly like the engine's pointer plan.
 	return []string{
 		"if src.@S@ != nil {",
-		fmt.Sprintf("  dst.@D@ = new(%s)", elemName),
-		"  if err := fastcopier.Copy(dst.@D@, src.@S@); err != nil { return err }",
+		"  skip, err := c.EnterPtr(src.@S@)",
+		"  if err != nil { return err }",
+		"  if skip {",
+		"    dst.@D@ = nil",
+		"  } else {",
+		fmt.Sprintf("    dst.@D@ = new(%s)", elemName),
+		"    err = " + call,
+		"    c.LeavePtr(src.@S@)",
+		"    if err != nil { return err }",
+		"  }",
 		"} else {",
 		"  dst.@D@ = nil",
 		"}",
@@ -628,10 +625,9 @@ func (g *generator) pointerLines(t types.Type) []string {
 func (g *generator) structLines(t types.Type) []string {
 	sname := typeName(t)
 	if g.knownTypes[sname] {
-		return []string{fmt.Sprintf("if err := Copy%sTo%s(&dst.@D@, &src.@S@); err != nil { return err }", sname, sname)}
+		return []string{checked(g.callExpr("Copy"+sname+"To"+sname, "&dst.@D@", "&src.@S@"))}
 	}
-	g.needsFC = true
-	return []string{"if err := fastcopier.Copy(&dst.@D@, &src.@S@); err != nil { return err }"}
+	return []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
 }
 
 // ── Type name helpers ─────────────────────────────────────────────────────────
@@ -658,7 +654,8 @@ func typeName(t types.Type) string {
 // ── Templates ─────────────────────────────────────────────────────────────────
 
 var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
-	"join": strings.Join,
+	"join":    strings.Join,
+	"ctxName": ctxName,
 }).Parse(`// Code generated by fastcopier-gen. DO NOT EDIT.
 
 //go:build !fastcopier_no_gen
@@ -671,15 +668,24 @@ import (
 
 func init() {
 {{- range .Funcs}}
-	fastcopier.RegisterTaggedCopier({{.FuncName}}, {{printf "%q" $.Tag}})
+	fastcopier.{{if .Ctx}}RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})
 {{- end}}
 }
 {{range .Funcs}}
 // {{.FuncName}} copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedCopier so that
+// It is auto-registered with fastcopier.{{if .Ctx}}RegisterTaggedContextCopier{{else}}RegisterTaggedCopier{{end}} so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func {{.FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}) error {
+{{- if .Ctx}}
+	c := fastcopier.AcquireContext()
+	err := {{ctxName .FuncName}}(dst, src, c)
+	fastcopier.ReleaseContext(c)
+	return err
+}
+
+func {{ctxName .FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}, c *fastcopier.Context) error {
+{{- end}}
 {{- range .Lines}}
 	{{.}}
 {{- end}}

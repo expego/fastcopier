@@ -19,6 +19,12 @@ import "unsafe"
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PtrValSrc -dst=PtrValDst -out=copy_ptrval_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ValPtrSrc -dst=ValPtrDst -out=copy_valptr_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=SliceSrc -dst=SliceDst -out=copy_slice_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShDirect -out=copy_shdirect_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShDirect -dst=ShFlat -out=copy_shflat_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTagSrc -dst=ShTagDst -out=copy_shtag_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShEmbSrc -dst=ShNamedDst -out=copy_shnamed_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTwo -dst=ShTwoFlat -out=copy_shtwo_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder -out=copy_cyc_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -203,3 +209,66 @@ type ValPtrSrc struct{ N int }
 
 // ValPtrDst cannot receive a plain value.
 type ValPtrDst struct{ N *int }
+
+// ShBase and ShOther are embedded below to exercise key shadowing.
+type ShBase struct {
+	ID   int
+	Name string
+}
+
+// ShOther promotes a Name that collides with ShBase.Name.
+type ShOther struct {
+	Name  string
+	Extra int
+}
+
+// ShDirect declares ID directly, shadowing the promoted ShBase.ID.
+type ShDirect struct {
+	ShBase
+	ID int
+}
+
+// ShFlat has no embedded field, so it receives the promoted fields of ShDirect.
+type ShFlat struct {
+	ID   int
+	Name string
+}
+
+// ShTagSrc holds two fields under key A; the tag-renamed one wins.
+type ShTagSrc struct {
+	A int
+	B int `fastcopier:"A"`
+}
+
+// ShTagDst receives key A.
+type ShTagDst struct{ A int }
+
+// ShEmbSrc embeds ShBase, which is itself the key "ShBase".
+type ShEmbSrc struct{ ShBase }
+
+// ShNamedDst has a plain field named like the embedded type.
+type ShNamedDst struct{ ShBase ShBase }
+
+// ShTwo promotes Name from two embedded structs.
+type ShTwo struct {
+	ShBase
+	ShOther
+}
+
+// ShTwoFlat receives the promoted fields of ShTwo.
+type ShTwoFlat struct {
+	ID    int
+	Name  string
+	Extra int
+}
+
+// CycNode can point back at itself, so copying it needs cycle handling.
+type CycNode struct {
+	Val  int
+	Next *CycNode
+}
+
+// CycHolder reaches CycNode through a map, which the generator copies via the engine.
+type CycHolder struct {
+	Nodes map[string]*CycNode
+}

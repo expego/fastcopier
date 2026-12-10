@@ -802,7 +802,7 @@ type Outer struct {
 	if strings.Contains(code, "CopyReqToReq") {
 		t.Errorf("skipped Req must not be referenced:\n%s", code)
 	}
-	if n := strings.Count(code, "err := fastcopier.Copy("); n != 3 {
+	if n := strings.Count(code, "c.CopyInto("); n != 3 {
 		t.Errorf("want 3 reflection fallbacks for In, Rows, Ptr; got %d:\n%s", n, code)
 	}
 }
@@ -848,8 +848,8 @@ type T struct {
 	for _, fp := range matchFields(tt, tt) {
 		got = append(got, fp.DstField.Name())
 	}
-	if strings.Join(got, ",") != "Name,X" {
-		t.Errorf("matched %v, want [Name X]: engine promotes through unexported value embeds only", got)
+	if strings.Join(got, ",") != "X,Name" {
+		t.Errorf("matched %v, want [X Name]: engine promotes through unexported value embeds only", got)
 	}
 }
 
@@ -882,7 +882,54 @@ func TestGenerate_DefaultTagRecorded(t *testing.T) {
 
 func TestGenerate_ChanAndFuncFieldsStayGenerated(t *testing.T) {
 	code, warn := genWithWarnings(t, "package mypkg\ntype T struct {\n\tC chan int\n\tF func() int\n}", "T")
-	if warn != "" || !strings.Contains(code, "dst.F = src.F") || !strings.Contains(code, "fastcopier.Copy(&dst.C, &src.C)") {
+	if warn != "" || !strings.Contains(code, "dst.F = src.F") || !strings.Contains(code, "c.CopyInto(&dst.C, &src.C)") {
 		t.Errorf("chan/func are copied by reference like reflection; warn=%q\n%s", warn, code)
+	}
+}
+
+func TestWriteOutput_NothingToGenerateRemovesStaleFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stale_gen.go")
+	if err := os.WriteFile(path, []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOutput(path, nil); err != nil {
+		t.Fatalf("writeOutput: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("stale output still on disk (stat err = %v)", err)
+	}
+	if err := writeOutput(path, nil); err != nil {
+		t.Errorf("removing an absent file must not fail: %v", err)
+	}
+}
+
+func TestWriteOutput_WritesCode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out_gen.go")
+	if err := writeOutput(path, []byte("package x\n")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "package x\n" {
+		t.Errorf("read back %q, %v", b, err)
+	}
+}
+
+func TestGenerate_ContextOnlyWhereNeeded(t *testing.T) {
+	code := testGenerate(t, `package mypkg
+type Flat struct{ A int; S []int }
+type Node struct{ Next *Node }
+type Holder struct{ N Node }
+`, "Flat", "Node", "Holder")
+	for _, want := range []string{
+		"RegisterTaggedCopier(CopyFlatToFlat,",
+		"RegisterTaggedContextCopier(ctxCopyNodeToNode,",
+		"RegisterTaggedContextCopier(ctxCopyHolderToHolder,", // calls a Context copier
+		"c.EnterPtr(src.Next)",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("missing %q in:\n%s", want, code)
+		}
+	}
+	if strings.Contains(code, "ctxCopyFlatToFlat") {
+		t.Errorf("acyclic flat copier must not take a Context:\n%s", code)
 	}
 }

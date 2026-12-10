@@ -61,8 +61,9 @@ func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string)
 // to reflect.Value.Interface() when src is not addressable (rare: the caller
 // passed a non-pointer value as src).
 type registeredFuncPlan[Dst, Src any] struct {
-	fn  func(*Dst, *Src) error
-	tag string // generation-time tag key; empty for hand-written copiers
+	fn    func(*Dst, *Src) error
+	ctxFn func(*Dst, *Src, *Context) error // set instead of fn by generated copiers that need the call's Context
+	tag   string                           // generation-time tag key; empty for hand-written copiers
 }
 
 func (p *registeredFuncPlan[Dst, Src]) boundTag() string { return p.tag }
@@ -73,21 +74,26 @@ func registeredPlanApplies(p Plan, ctx *Context) bool {
 	return !ok || b.boundTag() == "" || b.boundTag() == ctx.effectiveTagName()
 }
 
-// Copy implements Plan. ctx is unused because registered functions manage
-// their own copy logic and do not need circular-reference tracking via the
-// fastcopier Context (they are expected to be cycle-free or handle it themselves).
-func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) error {
+// Copy implements Plan; only ctxFn copiers use ctx, plain ones manage their own cycles.
+func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *Context) error {
 	// dst is always addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())
 
 	// src is addressable when the caller passed a pointer (the common case,
 	// because Copy() dereferences the src pointer upfront in fastcopier.go).
 	if src.CanAddr() {
-		return p.fn(dstPtr, (*Src)(src.Addr().UnsafePointer()))
+		return p.call(dstPtr, (*Src)(src.Addr().UnsafePointer()), ctx)
 	}
 
 	// Rare: src was passed as a bare value (not a pointer).
 	// Box it once to get an addressable copy, then call fn.
 	v := src.Interface().(Src)
-	return p.fn(dstPtr, &v)
+	return p.call(dstPtr, &v, ctx)
+}
+
+func (p *registeredFuncPlan[Dst, Src]) call(dst *Dst, src *Src, ctx *Context) error {
+	if p.ctxFn != nil {
+		return p.ctxFn(dst, src, ctx)
+	}
+	return p.fn(dst, src)
 }

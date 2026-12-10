@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `RegisterCopier[Dst, Src]` — registers a zero-reflection copy function for a type pair; `Copy` routes to it automatically.
 - `fastcopier-gen` CLI tool (`cmd/fastcopier-gen`) — generates `RegisterTaggedCopier` calls from Go types via AST analysis; output bypasses reflection entirely. Honours `fastcopier` tags; `-tag` selects the tag key. Scalar field conversions (`int`→`int64`, named→underlying) are generated; type pairs it cannot reproduce exactly (`,required`, `,nilonzero`, exported embedded pointers, `unsafe.Pointer`, mismatched container/pointer field types) are skipped with a warning and left to reflection.
 - `RegisterTaggedCopier[Dst, Src]` — like `RegisterCopier`, but the copier only applies when the call's tag key matches the one it was generated with.
+- `RegisterTaggedContextCopier`, `AcquireContext` / `ReleaseContext` and `Context.CopyInto` / `EnterPtr` / `LeavePtr` — the surface generated copiers use to honour the caller's options and pointer cycles.
 - `WithFields(...string)` option — restricts a copy to named fields only.
 - `WithSkipZeroFields(bool)` option — skips zero-value source fields (PATCH semantics).
 - `WithTagName(string)` option — per-call struct tag key override.
@@ -62,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Recursive container types (`type T map[string]T`, `type L []L`, …) no longer overflow the stack while building the copy plan.
 - `Merge` on a type with a registered copier no longer wipes destination fields.
 - Generated copiers no longer ignore `fastcopier:"-"` and renaming tags, and no longer panic on nil embedded pointers.
+- `fastcopier-gen` resolves shadowed and duplicate field keys like the engine (direct beats promoted, tag-renamed beats plain), removes a stale output file when there is nothing to generate, and its copiers follow the caller's options and circular-reference policy instead of overflowing the stack on pointer cycles.
 
 ### Performance
 - Zero allocations for repeated copies of structs and slices without pointer or map fields.
