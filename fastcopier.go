@@ -88,13 +88,14 @@ type Context struct {
 	acquired atomic.Bool
 
 	// visited tracks pointer addresses for circular-reference detection (lazy-initialised).
-	visited map[uintptr]bool
+	visited map[ptrKey]bool
 
 	// visitedAgg tracks maps and slices on the current copy path (lazy-initialised).
 	visitedAgg map[aggKey]struct{}
 
 	// ptrPath and aggPath hold the first maxPathDepth in-progress pointers and aggregates; deeper ones spill to the maps.
 	ptrPath [maxPathDepth]uintptr
+	ptrTyp  [maxPathDepth]uint32
 	aggPath [maxPathDepth]aggKey
 	nPtr    int
 	nAgg    int

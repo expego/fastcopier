@@ -64,7 +64,9 @@ func (c *Context) EnterPtr(p any) (skip bool, err error) {
 // LeavePtr undoes EnterPtr once p has been copied.
 func (c *Context) LeavePtr(p any) {
 	if v := reflect.ValueOf(p); v.Kind() == reflect.Pointer {
-		delete(c.visited, v.Pointer())
+		if !v.IsNil() {
+			delete(c.visited, ptrKey{v.Pointer(), typeID(v.Type())})
+		}
 	}
 }
 

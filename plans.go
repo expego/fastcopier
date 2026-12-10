@@ -63,20 +63,47 @@ var defaultChanPlan = chanPlan{}
 // maxPathDepth is how many in-progress pointers or aggregates a Context tracks linearly before spilling to a map.
 const maxPathDepth = 16
 
-// checkCircularRef is the map-backed cycle check for external callers (Context.EnterPtr); pair it with delete(ctx.visited, ptr).
+// ptrKey identifies an in-progress pointer by address and type: a struct and its first field share an address.
+type ptrKey struct {
+	ptr uintptr
+	typ uint32 // typeID of the pointer type
+}
+
+var (
+	typeIDs  sync.Map // reflect.Type -> uint32
+	typeIDMu sync.Mutex
+	nextType uint32
+)
+
+// typeID returns a small stable id per type, so path keys compare as integers without pinning interface values.
+func typeID(t reflect.Type) uint32 {
+	if id, ok := typeIDs.Load(t); ok {
+		return id.(uint32)
+	}
+	typeIDMu.Lock()
+	defer typeIDMu.Unlock()
+	if id, ok := typeIDs.Load(t); ok {
+		return id.(uint32)
+	}
+	nextType++
+	typeIDs.Store(t, nextType)
+	return nextType
+}
+
+// checkCircularRef is the map-backed cycle check for external callers (Context.EnterPtr); pair it with delete(ctx.visited, key).
 // It returns skip=true when the caller should zero dst, and an error on a cycle under CircularRefError.
 func checkCircularRef(src reflect.Value, ctx *Context) (skip bool, err error) {
 	if src.IsNil() {
 		return false, nil
 	}
-	ptr := src.Pointer()
-	if ctx.onPath(ptr) || ctx.visited[ptr] {
+	key := ptrKey{src.Pointer(), typeID(src.Type())}
+	if ctx.onPath(key) || ctx.visited[key] {
 		return ctx.cycle()
 	}
 	if ctx.visited == nil {
-		ctx.visited = make(map[uintptr]bool, 4)
+		ctx.visited = make(map[ptrKey]bool, 4)
 	}
-	ctx.visited[ptr] = true
+	ctx.visited[key] = true
 	return false, nil
 }
 
@@ -87,44 +114,45 @@ func (ctx *Context) cycle() (skip bool, err error) {
 	return false, fmt.Errorf("%w: pointer cycle", ErrCircularReference)
 }
 
-func (ctx *Context) onPath(ptr uintptr) bool {
-	for _, p := range ctx.ptrPath[:ctx.nPtr] {
-		if p == ptr {
+func (ctx *Context) onPath(key ptrKey) bool {
+	for i, p := range ctx.ptrPath[:ctx.nPtr] {
+		if p == key.ptr && ctx.ptrTyp[i] == key.typ {
 			return true
 		}
 	}
 	return false
 }
 
-// enterPtr marks a non-nil src pointer as in progress; callers must defer leavePtr(ptr) unless skip or err is set.
-func (ctx *Context) enterPtr(src reflect.Value) (ptr uintptr, skip bool, err error) {
+// enterPtr marks a non-nil src pointer as in progress; callers must defer leavePtr(key) unless skip or err is set.
+func (ctx *Context) enterPtr(src reflect.Value, typ uint32) (key ptrKey, skip bool, err error) {
 	if src.IsNil() {
-		return 0, false, nil
+		return ptrKey{}, false, nil
 	}
-	ptr = src.Pointer()
-	if ctx.onPath(ptr) || ctx.visited[ptr] {
+	key = ptrKey{src.Pointer(), typ}
+	if ctx.onPath(key) || ctx.visited[key] {
 		skip, err = ctx.cycle()
-		return ptr, skip, err
+		return key, skip, err
 	}
 	if ctx.nPtr < maxPathDepth {
-		ctx.ptrPath[ctx.nPtr] = ptr
+		ctx.ptrPath[ctx.nPtr] = key.ptr
+		ctx.ptrTyp[ctx.nPtr] = key.typ
 		ctx.nPtr++
-		return ptr, false, nil
+		return key, false, nil
 	}
 	if ctx.visited == nil {
-		ctx.visited = make(map[uintptr]bool, 4)
+		ctx.visited = make(map[ptrKey]bool, 4)
 	}
-	ctx.visited[ptr] = true
-	return ptr, false, nil
+	ctx.visited[key] = true
+	return key, false, nil
 }
 
 // leavePtr undoes enterPtr; a pointer is on the stack top or, past maxPathDepth, in the map.
-func (ctx *Context) leavePtr(ptr uintptr) {
-	if ctx.nPtr > 0 && ctx.ptrPath[ctx.nPtr-1] == ptr {
+func (ctx *Context) leavePtr(key ptrKey) {
+	if ctx.nPtr > 0 && ctx.ptrPath[ctx.nPtr-1] == key.ptr && ctx.ptrTyp[ctx.nPtr-1] == key.typ {
 		ctx.nPtr--
 		return
 	}
-	delete(ctx.visited, ptr)
+	delete(ctx.visited, key)
 }
 
 // memoKey identifies a src pointee by address and both types: a struct and its first field share an address.
@@ -224,13 +252,14 @@ type ptrPlan struct {
 	elem  Plan
 	fresh freshCopier // elem, when it can exploit the zero pointee allocated here
 	share bool        // reuse one dst copy per src pointee instead of cycle checks
+	src   uint32      // typeID of the src pointer type
 }
 
 func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if p.share {
 		return p.copyShared(dst, src, ctx)
 	}
-	ptr, skip, err := ctx.enterPtr(src)
+	key, skip, err := ctx.enterPtr(src, p.src)
 	if err != nil {
 		return err
 	}
@@ -239,7 +268,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if !src.IsNil() {
-		defer ctx.leavePtr(ptr)
+		defer ctx.leavePtr(key)
 	}
 	src = src.Elem()
 	if !src.IsValid() {
@@ -280,6 +309,7 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 
 func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
 	p.share = ctx.sharing()
+	p.src = typeID(srcType)
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem())
 	p.fresh, _ = p.elem.(freshCopier)
 	return
@@ -288,10 +318,11 @@ func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 // derefPlan copies *T → V (dereferences src pointer).
 type derefPlan struct {
 	elem Plan
+	src  uint32 // typeID of the src pointer type
 }
 
 func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	ptr, skip, err := ctx.enterPtr(src)
+	key, skip, err := ctx.enterPtr(src, p.src)
 	if err != nil {
 		return err
 	}
@@ -300,7 +331,7 @@ func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if !src.IsNil() {
-		defer ctx.leavePtr(ptr)
+		defer ctx.leavePtr(key)
 	}
 	src = src.Elem()
 	if !src.IsValid() {
@@ -311,6 +342,7 @@ func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *derefPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+	p.src = typeID(srcType)
 	p.elem, err = resolvePlan(ctx, dstType, srcType.Elem())
 	return
 }
