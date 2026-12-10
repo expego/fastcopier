@@ -28,7 +28,8 @@ func EnterSlice[S ~[]E, E any](c *Context, s S) (bool, error) { return false, ni
 func LeaveSlice[S ~[]E, E any](c *Context, s S)               {}
 func EnterMap[M ~map[K]V, K comparable, V any](c *Context, m M) (bool, error) { return false, nil }
 func LeaveMap[M ~map[K]V, K comparable, V any](c *Context, m M)               {}
-func SlicesOverlap[A, B any](a []A, b []B) bool { return false }
+func SlicesOverlap[E any](a, b []E) bool { return false }
+func MixedSlicesOverlap[A, B any](a []A, b []B) bool { return false }
 `
 
 // stubImporter serves a fake fastcopier package so generated code can be type-checked offline.

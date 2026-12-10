@@ -3,9 +3,21 @@ package fastcopier
 import "reflect"
 
 // SlicesOverlap reports whether the arrays behind a and b, up to capacity, share memory; for generated code only.
-func SlicesOverlap[A, B any](a []A, b []B) bool {
-	ca, cb := cap(a), cap(b)
-	if ca == 0 || cb == 0 {
+func SlicesOverlap[E any](a, b []E) bool {
+	if cap(a) == 0 || cap(b) == 0 {
+		return false
+	}
+	size := reflect.TypeFor[E]().Size()
+	if size == 0 {
+		return false
+	}
+	pa, pb := reflect.ValueOf(&a[:1][0]).Pointer(), reflect.ValueOf(&b[:1][0]).Pointer()
+	return pa < pb+uintptr(cap(b))*size && pb < pa+uintptr(cap(a))*size
+}
+
+// MixedSlicesOverlap is SlicesOverlap for different element types, for generated code only.
+func MixedSlicesOverlap[A, B any](a []A, b []B) bool {
+	if cap(a) == 0 || cap(b) == 0 {
 		return false
 	}
 	sa, sb := reflect.TypeFor[A]().Size(), reflect.TypeFor[B]().Size()
@@ -14,5 +26,5 @@ func SlicesOverlap[A, B any](a []A, b []B) bool {
 	}
 	// reflect gives the data address without unsafe; ranges are half-open [start, start+cap*size).
 	pa, pb := reflect.ValueOf(&a[:1][0]).Pointer(), reflect.ValueOf(&b[:1][0]).Pointer()
-	return pa < pb+uintptr(cb)*sb && pb < pa+uintptr(ca)*sa
+	return pa < pb+uintptr(cap(b))*sb && pb < pa+uintptr(cap(a))*sa
 }

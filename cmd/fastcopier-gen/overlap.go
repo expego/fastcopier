@@ -70,6 +70,15 @@ func holdsArrayOf(t, elem types.Type) bool {
 	return false
 }
 
+// overlapCall picks the single-type helper when both element types are identical.
+func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
+	fn := "MixedSlicesOverlap"
+	if types.Identical(a.elem, b.elem) {
+		fn = "SlicesOverlap"
+	}
+	return fmt.Sprintf("fastcopier.%s(%s%s, %s%s)", fn, aRoot, a.path, bRoot, b.path)
+}
+
 func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	dp, sp := slicePaths(dst, ""), slicePaths(src, "")
 	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}}
@@ -78,12 +87,12 @@ func newOverlapPlan(dst, src types.Type) *overlapPlan {
 		var parts []string
 		for _, s := range sp {
 			if canAlias(d.elem, s.elem) {
-				parts = append(parts, fmt.Sprintf("fastcopier.SlicesOverlap(dst.%s, src.%s)", d.path, s.path))
+				parts = append(parts, overlapCall(d, s, "dst.", "src."))
 			}
 		}
 		for j, o := range dp {
 			if j != i && canAlias(d.elem, o.elem) {
-				parts = append(parts, fmt.Sprintf("fastcopier.SlicesOverlap(dst.%s, dst.%s)", d.path, o.path))
+				parts = append(parts, overlapCall(d, o, "dst.", "dst."))
 			}
 		}
 		if len(parts) == 0 {

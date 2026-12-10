@@ -2,8 +2,24 @@ package main
 
 import (
 	"go/types"
+	"strings"
 	"testing"
 )
+
+func TestGenerate_MixedTypeOverlapUsesMixedHelper(t *testing.T) {
+	const decls = `package mypkg
+type Rec struct{ A [4]int }
+type Holder struct {
+	Recs []Rec
+	Ints []int
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	if !strings.Contains(string(code), "fastcopier.MixedSlicesOverlap(dst.Recs, src.Ints)") {
+		t.Errorf("want mixed helper for Rec/int pair:\n%s", code)
+	}
+	assertCompiles(t, decls, code)
+}
 
 func TestCanAlias(t *testing.T) {
 	i, s := types.Typ[types.Int], types.Typ[types.String]
