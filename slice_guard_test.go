@@ -9,7 +9,7 @@ import (
 func intSliceStruct(n int) reflect.Type {
 	fields := make([]reflect.StructField, n)
 	for i := range fields {
-		fields[i] = reflect.StructField{Name: fmt.Sprintf("S%d", i), Type: reflect.TypeOf([]int(nil))}
+		fields[i] = reflect.StructField{Name: fmt.Sprintf("S%d", i), Type: reflect.TypeFor[[]int]()}
 	}
 	return reflect.StructOf(fields)
 }
@@ -24,7 +24,7 @@ func TestGuard_SharedBlockedUnsharedReused(t *testing.T) {
 			src, dst := reflect.New(typ).Elem(), reflect.New(typ).Elem()
 			shared := make([]int, 0, 4)
 			own := make([][]int, n)
-			for i := 0; i < n; i++ {
+			for i := range n {
 				src.Field(i).Set(reflect.ValueOf([]int{i, i + 100}))
 				own[i] = make([]int, 0, 4)
 				if i < 2 {
@@ -34,7 +34,7 @@ func TestGuard_SharedBlockedUnsharedReused(t *testing.T) {
 				}
 			}
 			mustCopy(t, dst.Addr().Interface(), src.Addr().Interface())
-			for i := 0; i < n; i++ {
+			for i := range n {
 				assertInts(t, fmt.Sprintf("S%d", i), fieldInts(dst, i), i, i+100)
 			}
 			for i := 2; i < n; i++ {
@@ -52,7 +52,7 @@ func TestGuard_SrcOverlapVariants(t *testing.T) {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			typ := intSliceStruct(n)
 			src, dst := reflect.New(typ).Elem(), reflect.New(typ).Elem()
-			for i := 0; i < n; i++ {
+			for i := range n {
 				src.Field(i).Set(reflect.ValueOf([]int{i, i + 100, i + 200, i + 300}))
 			}
 			last := fieldInts(src, n-1)

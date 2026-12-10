@@ -527,8 +527,8 @@ func fwTouch(v reflect.Value) {
 			v.SetMapIndex(k, e)
 		}
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			fwTouch(v.Field(i))
+		for _, field := range v.Fields() {
+			fwTouch(field)
 		}
 	case reflect.Int:
 		if v.CanSet() {
@@ -543,7 +543,7 @@ func fwTouch(v reflect.Value) {
 
 func TestFreshDst_RandomizedCloneAndCopy(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
-	for i := 0; i < 3000; i++ {
+	for i := range 3000 {
 		src := fwRandValue(r)
 		want, err := Clone(src, WithPreserveSharing(i%2 == 0))
 		if err != nil {

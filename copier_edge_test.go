@@ -78,7 +78,7 @@ func TestCopyEmbeddedStruct(t *testing.T) {
 	}
 
 	src := Source{
-		Base:  Base{ID: 1, Name: "John"},
+		ID: 1, Name: "John",
 		Email: "john@example.com",
 	}
 
@@ -116,7 +116,7 @@ func TestCopyEmbeddedStructBothSides(t *testing.T) {
 	}
 
 	src := Source{
-		Base:  Base{ID: 1, Name: "John"},
+		ID: 1, Name: "John",
 		Email: "john@example.com",
 	}
 
@@ -172,11 +172,11 @@ func TestCopyEmbeddedStructNameCollision(t *testing.T) {
 
 func TestCopyInterfaceField(t *testing.T) {
 	type Source struct {
-		Value interface{}
+		Value any
 	}
 
 	type Destination struct {
-		Value interface{}
+		Value any
 	}
 
 	src := Source{Value: "test string"}
@@ -194,11 +194,11 @@ func TestCopyInterfaceField(t *testing.T) {
 
 func TestCopyNilInterface(t *testing.T) {
 	type Source struct {
-		Value interface{}
+		Value any
 	}
 
 	type Destination struct {
-		Value interface{}
+		Value any
 	}
 
 	src := Source{Value: nil}
@@ -220,11 +220,11 @@ func TestCopyInterfaceWithStruct(t *testing.T) {
 	}
 
 	type Source struct {
-		Value interface{}
+		Value any
 	}
 
 	type Destination struct {
-		Value interface{}
+		Value any
 	}
 
 	src := Source{Value: Inner{Name: "test"}}

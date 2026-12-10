@@ -51,20 +51,18 @@ func TestSetDefaultTagName_ConcurrentWithCopy(t *testing.T) {
 	restoreDefaultTag(t)
 	src := tagSwitchSrc{A: "a", B: "b"}
 	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 500; i++ {
+	for range 4 {
+		wg.Go(func() {
+			for range 500 {
 				var dst tagSwitchDst
 				if err := Copy(&dst, &src); err != nil {
 					t.Error(err)
 					return
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		SetDefaultTagName("copier")
 		SetDefaultTagName("fastcopier")
 	}

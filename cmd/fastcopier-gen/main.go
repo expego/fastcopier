@@ -733,7 +733,7 @@ func {{ctxName .FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}, c *fastcopier.C
 
 func splitComma(s string) []string {
 	var out []string
-	for _, p := range strings.Split(s, ",") {
+	for p := range strings.SplitSeq(s, ",") {
 		if t := strings.TrimSpace(p); t != "" {
 			out = append(out, t)
 		}

@@ -74,7 +74,6 @@ func TestIsFlatGoType(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isFlatGoType(tc.t); got != tc.want {
 				t.Errorf("isFlatGoType(%s) = %v, want %v", tc.name, got, tc.want)
@@ -125,7 +124,6 @@ func TestClassifyType(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			if got := classifyType(tc.t); got != tc.want {
 				t.Errorf("classifyType(%s) = %v, want %v", tc.name, got, tc.want)

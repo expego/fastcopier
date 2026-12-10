@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var strType = reflect.TypeOf((*string)(nil)).Elem()
+var strType = reflect.TypeFor[string]()
 
 // fieldMeta holds copying configuration for a single struct field.
 type fieldMeta struct {
@@ -84,7 +84,7 @@ func parseStructFields(typ reflect.Type, tagName string) (
 	inheritedKeys = make([]string, 0, n)
 	inherited = make(map[string]*fieldMeta, n)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sf := typ.Field(i)
 		m := &fieldMeta{field: &sf, index: []int{i}}
 		applyTag(m, tagName)
@@ -131,7 +131,7 @@ func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string
 	// ambiguous tracks keys that appeared more than once (collision → skip).
 	ambiguous := make(map[string]bool)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sf := typ.Field(i)
 		idx := make([]int, len(index)+1)
 		copy(idx, index)

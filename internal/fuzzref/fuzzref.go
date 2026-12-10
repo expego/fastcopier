@@ -175,7 +175,7 @@ func (d *dumper) slice(v reflect.Value) {
 
 func (d *dumper) elems(v reflect.Value, n int) {
 	d.sb.WriteString("[")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			d.sb.WriteString(" ")
 		}

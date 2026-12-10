@@ -415,7 +415,7 @@ func TestCopyMapPointerKey(t *testing.T) {
 func TestCopyMapNestedBeyondScratchLimit(t *testing.T) {
 	type node struct{ M map[string]node }
 	src := node{M: map[string]node{"leaf": {}}}
-	for i := 0; i < maxScratchBufs; i++ {
+	for range maxScratchBufs {
 		src = node{M: map[string]node{"child": src, "y": {}}}
 	}
 	var dst node
@@ -423,7 +423,7 @@ func TestCopyMapNestedBeyondScratchLimit(t *testing.T) {
 		t.Fatalf("Copy failed: %v", err)
 	}
 	s, d := src, dst
-	for i := 0; i < maxScratchBufs; i++ {
+	for i := range maxScratchBufs {
 		if len(d.M) != len(s.M) {
 			t.Fatalf("level %d length = %d, want %d", i, len(d.M), len(s.M))
 		}

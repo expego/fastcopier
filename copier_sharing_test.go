@@ -94,10 +94,10 @@ func buildShOrg() *shOrg {
 	mgr.Dept = dept
 	dept.Staff = []shEmp{{Name: "staff", Dept: dept, Boss: mgr}}
 	org := &shOrg{Meta: map[string]string{"r": "NA"}}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		org.Depts = append(org.Depts, shDept{Name: "d", Manager: mgr})
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		org.Emps = append(org.Emps, shEmp{
 			Name: "e", Tags: map[string]string{"k": "v"}, Scores: []float64{1, 2},
 			Dept: dept, Boss: mgr,
@@ -213,8 +213,8 @@ func walkChildren(v reflect.Value, fn func(reflect.Value)) {
 			fn(v.Elem())
 		}
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			fn(v.Field(i))
+		for _, field := range v.Fields() {
+			fn(field)
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {
@@ -470,11 +470,9 @@ func TestPreserveSharing_Concurrent(t *testing.T) {
 	const workers, iters = 8, 50
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < iters; i++ {
+	for range workers {
+		wg.Go(func() {
+			for range iters {
 				dst, err := Clone(*src, WithPreserveSharing(true))
 				if err != nil {
 					errs <- err
@@ -485,7 +483,7 @@ func TestPreserveSharing_Concurrent(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

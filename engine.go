@@ -131,8 +131,8 @@ func isFlatType(t reflect.Type) bool {
 func computeFlatType(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Struct:
-		for i := 0; i < t.NumField(); i++ {
-			if !isFlatType(t.Field(i).Type) {
+		for field := range t.Fields() {
+			if !isFlatType(field.Type) {
 				return false
 			}
 		}

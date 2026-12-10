@@ -110,7 +110,7 @@ type slicePool[T any] struct {
 
 func newSlicePool[T any](n, size int, mk func(a, i int) T) *slicePool[T] {
 	p := &slicePool[T]{}
-	for a := 0; a < n; a++ {
+	for a := range n {
 		arr := make([]T, size)
 		for i := range arr {
 			arr[i] = mk(a, i)
@@ -293,7 +293,7 @@ const (
 
 func newWorld(data []byte, preserve bool) *fzWorld {
 	w := &fzWorld{g: &fzGen{b: data, st: map[string]int{}}, preserve: preserve}
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		w.ptrs = append(w.ptrs, &FzLeaf{100 + i, "p"})
 	}
 	w.nodes = []*FzNode{{V: 1}, {V: 2}, {V: 3}}
@@ -432,7 +432,7 @@ func checkAll(t *testing.T, data []byte) map[string]int {
 			st[k] += v
 		}
 	}
-	for m := fzMode(0); m < numModes; m++ {
+	for m := range numModes {
 		merge(checkRoot(t, data, m, false))
 		merge(checkRoot(t, data, m, true))
 	}
@@ -443,7 +443,7 @@ func checkAll(t *testing.T, data []byte) map[string]int {
 func fzSeeds() [][]byte {
 	rng := rand.New(rand.NewSource(1))
 	seeds := [][]byte{{}, {0}, {1}, make([]byte, 64)}
-	for i := 0; i < 24; i++ {
+	for range 24 {
 		b := make([]byte, 40+rng.Intn(200))
 		rng.Read(b)
 		seeds = append(seeds, b)
@@ -462,7 +462,7 @@ func FuzzDifferentialReflect(f *testing.F) {
 func TestDifferentialSweep(t *testing.T) {
 	rng := rand.New(rand.NewSource(42))
 	total := map[string]int{}
-	for i := 0; i < 1500; i++ {
+	for range 1500 {
 		b := make([]byte, 30+rng.Intn(250))
 		rng.Read(b)
 		for k, v := range checkAll(t, b) {
@@ -478,7 +478,7 @@ func TestDifferentialSweep(t *testing.T) {
 
 func TestDifferentialHidden(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		b := make([]byte, 20+rng.Intn(100))
 		rng.Read(b)
 		checkHid(t, b)

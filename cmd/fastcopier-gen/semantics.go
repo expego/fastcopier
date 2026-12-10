@@ -46,8 +46,8 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 }
 
 func hasUnexportedField(st *types.Struct) bool {
-	for i := 0; i < st.NumFields(); i++ {
-		if !st.Field(i).Exported() {
+	for field := range st.Fields() {
+		if !field.Exported() {
 			return true
 		}
 	}
@@ -58,7 +58,7 @@ func hasUnexportedField(st *types.Struct) bool {
 func optionReason(f *types.Var, tag string) string {
 	val, _ := reflect.StructTag(tag).Lookup(tagName)
 	_, opts, _ := strings.Cut(val, ",")
-	for _, o := range strings.Split(opts, ",") {
+	for o := range strings.SplitSeq(opts, ",") {
 		switch {
 		case o == "required":
 			return fmt.Sprintf("field %s uses the required option", f.Name())
@@ -110,8 +110,8 @@ func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Map:
 		return hasNonCopyable(u.Key(), seen) || hasNonCopyable(u.Elem(), seen)
 	case *types.Struct:
-		for i := 0; i < u.NumFields(); i++ {
-			if u.Field(i).Exported() && hasNonCopyable(u.Field(i).Type(), seen) {
+		for field := range u.Fields() {
+			if field.Exported() && hasNonCopyable(field.Type(), seen) {
 				return true
 			}
 		}

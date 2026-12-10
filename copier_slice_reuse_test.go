@@ -311,7 +311,7 @@ func TestCopy_DstSharingAnotherSliceIsNotWrittenThrough(t *testing.T) {
 		{"more shared dst arrays than the guard tracks", func(t *testing.T) {
 			fields := make([]reflect.StructField, maxBlockedSpans+2)
 			for i := range fields {
-				fields[i] = reflect.StructField{Name: fmt.Sprintf("S%d", i), Type: reflect.TypeOf([]int(nil))}
+				fields[i] = reflect.StructField{Name: fmt.Sprintf("S%d", i), Type: reflect.TypeFor[[]int]()}
 			}
 			typ := reflect.StructOf(fields)
 			src, dst := reflect.New(typ), reflect.New(typ)

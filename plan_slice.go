@@ -53,7 +53,7 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 
 // copyEachFresh copies into elements of a newly allocated array: no reuse, so no guard.
 func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *Context) error {
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if err := p.fresh.copyFresh(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error
 }
 
 func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error {
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if err := p.elem.Copy(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
 		}
@@ -133,10 +133,7 @@ func memRange(v reflect.Value) (memSpan, bool) {
 // copyToArray copies up to min(srcLen, dstLen) elements and zeroes the rest.
 func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
 	srcLen, dstLen := src.Len(), dst.Len()
-	copyLen := srcLen
-	if dstLen < copyLen {
-		copyLen = dstLen
-	}
+	copyLen := min(dstLen, srcLen)
 	if err := p.copyRange(dst, src, copyLen, ctx); err != nil {
 		return err
 	}

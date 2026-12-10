@@ -19,7 +19,7 @@ func TestRegisterTaggedContextCopierReceivesContext(t *testing.T) {
 		sawSkip = c.CircularRef == CircularRefSkip
 		return c.CopyInto(&dst.N, &src.N)
 	}, DefaultTagName)
-	defer customRegistry.Delete(customKey{dstType: reflect.TypeOf(ctxDst{}), srcType: reflect.TypeOf(ctxSrc{})})
+	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[ctxDst](), srcType: reflect.TypeFor[ctxSrc]()})
 
 	a, b := &ctxNode{V: 1}, &ctxNode{V: 2}
 	a.Next, b.Next = b, a

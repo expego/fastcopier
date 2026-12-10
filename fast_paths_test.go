@@ -46,7 +46,7 @@ func TestCloneFlat(t *testing.T) {
 
 func TestCloneFlatSkipTagStaysZero(t *testing.T) {
 	src := fpFlatSkip{A: 1, Skip: 9, B: "b"}
-	for i := 0; i < 3; i++ { // later rounds run on cached plans
+	for i := range 3 { // later rounds run on cached plans
 		got, err := Clone(src)
 		if err != nil || got.Skip != 0 || got.A != 1 || got.B != "b" {
 			t.Fatalf("round %d: Clone = %+v, %v; skipped field must stay zero", i, got, err)
@@ -194,7 +194,7 @@ func TestCopyContextFreePlans(t *testing.T) {
 func TestCopyRegisteredNoCtx(t *testing.T) {
 	defer customRegistry.Delete(ptRegKey())
 	RegisterCopier(func(dst *ptRegDst, src *ptRegSrc) error { dst.V = src.V * 2; return nil })
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		var d ptRegDst
 		if err := Copy(&d, &ptRegSrc{V: 4}); err != nil || d.V != 8 {
 			t.Fatalf("registered copy: %+v, %v", d, err)

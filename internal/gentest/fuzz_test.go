@@ -60,8 +60,8 @@ func nested(g *fzGen) gentest.Nested {
 }
 
 func complexVal(g *fzGen) gentest.Complex {
-	c := gentest.Complex{ID: g.n(50), Name: fmt.Sprint("c", g.n(9)), Nested: nested(g)}
-	c.Items = slice(g, func(i int) gentest.Simple { return gentest.Simple{Name: "i", Age: i} })
+	c := gentest.Complex{ID: g.n(50), Name: fmt.Sprint("c", g.n(9)), Nested: nested(g),
+		Items: slice(g, func(i int) gentest.Simple { return gentest.Simple{Name: "i", Age: i} })}
 	switch g.n(3) {
 	case 1:
 		c.Metadata = map[string]string{}
@@ -91,7 +91,7 @@ var routes = []copyRoute{
 func checkComplex(t *testing.T, data []byte) {
 	t.Helper()
 	for _, r := range routes {
-		for prepop := 0; prepop < 2; prepop++ {
+		for prepop := range 2 {
 			g := &fzGen{b: data}
 			src := complexVal(g)
 			var dst gentest.Complex
@@ -153,7 +153,7 @@ func checkDirect(t *testing.T, data []byte) {
 func fzSeeds() [][]byte {
 	rng := rand.New(rand.NewSource(1))
 	seeds := [][]byte{{}, {0}, make([]byte, 64)}
-	for i := 0; i < 24; i++ {
+	for range 24 {
 		b := make([]byte, 20+rng.Intn(120))
 		rng.Read(b)
 		seeds = append(seeds, b)
@@ -174,7 +174,7 @@ func FuzzDifferentialGenerated(f *testing.F) {
 // TestDifferentialSweep runs the same checks over a fixed pseudo-random corpus.
 func TestDifferentialSweep(t *testing.T) {
 	rng := rand.New(rand.NewSource(42))
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		b := make([]byte, 10+rng.Intn(150))
 		rng.Read(b)
 		checkComplex(t, b)

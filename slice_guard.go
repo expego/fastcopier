@@ -68,7 +68,7 @@ func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int
 		return 1
 	}
 	var dspans, sspans [guardSlicesMax]memSpan
-	for i := 0; i < nd; i++ {
+	for i := range nd {
 		dspans[i] = p.dstSlices[i].span(dst)
 		if dspans[i].start != 0 {
 			live++
@@ -78,10 +78,10 @@ func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int
 	if live == 0 || (live == 1 && ns == 0) {
 		return live
 	}
-	for j := 0; j < ns; j++ {
+	for j := range ns {
 		sspans[j] = p.srcSlices[j].span(src)
 	}
-	for i := 0; i < nd; i++ {
+	for i := range nd {
 		d := dspans[i]
 		if d.start == 0 || !sharesSpan(&dspans, nd, i, &sspans, ns) {
 			continue
@@ -98,12 +98,12 @@ func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int
 
 func sharesSpan(dspans *[guardSlicesMax]memSpan, nd, i int, sspans *[guardSlicesMax]memSpan, ns int) bool {
 	d := dspans[i]
-	for j := 0; j < nd; j++ {
+	for j := range nd {
 		if j != i && d.overlaps(dspans[j]) {
 			return true
 		}
 	}
-	for j := 0; j < ns; j++ {
+	for j := range ns {
 		if d.overlaps(sspans[j]) {
 			return true
 		}

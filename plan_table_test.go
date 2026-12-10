@@ -43,14 +43,14 @@ func resolveDefault(t *testing.T, dst, src reflect.Type) Plan {
 }
 
 func TestPlanTable_ClearCacheRebuildsPlans(t *testing.T) {
-	typ := reflect.TypeOf(ptSrc{})
+	typ := reflect.TypeFor[ptSrc]()
 	ptCopy(t)
-	before := resolveDefault(t, reflect.TypeOf(ptDst{}), typ)
-	if again := resolveDefault(t, reflect.TypeOf(ptDst{}), typ); again != before {
+	before := resolveDefault(t, reflect.TypeFor[ptDst](), typ)
+	if again := resolveDefault(t, reflect.TypeFor[ptDst](), typ); again != before {
 		t.Fatal("repeated lookups must return the cached plan")
 	}
 	ClearCache()
-	after := resolveDefault(t, reflect.TypeOf(ptDst{}), typ)
+	after := resolveDefault(t, reflect.TypeFor[ptDst](), typ)
 	if after == before {
 		t.Error("ClearCache must drop the plan held by the lookup table")
 	}
@@ -61,7 +61,7 @@ func TestPlanTable_ClearCacheRebuildsPlans(t *testing.T) {
 
 func TestPlanTable_SetDefaultTagNameSwitchesPlans(t *testing.T) {
 	defer SetDefaultTagName(DefaultTagName)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if d := ptCopy(t); d.Skip != 9 {
 			t.Fatalf("round %d default tag: Skip = %d, want copied (9)", i, d.Skip)
 		}
@@ -98,7 +98,7 @@ func ptRegCopy(t *testing.T) ptRegDst {
 
 func TestPlanTable_RegistrationWinsAfterCaching(t *testing.T) {
 	defer customRegistry.Delete(ptRegKey())
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if d := ptRegCopy(t); d.V != 1 {
 			t.Fatalf("round %d before registration: V = %d", i, d.V)
 		}
@@ -190,7 +190,7 @@ func TestPlanTable_DeferredPlanSeesRegistration(t *testing.T) {
 		}
 		return
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if d := copyList(); count(d.N) != 3 || d.N.Next.Next.V != 3 {
 			t.Fatalf("round %d: recursive copy broken", i)
 		}
@@ -227,12 +227,10 @@ func TestPlanTable_ConcurrentFirstUse(t *testing.T) {
 	const workers = 32
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			<-start
-			for i := 0; i < 200; i++ {
+			for i := range 200 {
 				src := ptConcB{X: i, Y: -i, Rows: []ptConcA{{ID: i, Items: []string{"a"}, Meta: map[string]int{"k": i}, Child: ptList()}}}
 				var dst ptConcB
 				if err := Copy(&dst, &src); err != nil {
@@ -248,7 +246,7 @@ func TestPlanTable_ConcurrentFirstUse(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -263,10 +261,8 @@ func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 	var registered atomic.Bool
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for w := 0; w < 16; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 16 {
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -284,15 +280,15 @@ func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < 50; i++ { // let the table fill with the reflection plan first
+	for range 50 { // let the table fill with the reflection plan first
 		var d dst
 		_ = Copy(&d, &src{V: 1})
 	}
 	RegisterCopier(func(d *dst, s *src) error { d.V = 42; return nil })
 	registered.Store(true)
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		var d dst
 		if err := Copy(&d, &src{V: 1}); err != nil || d.V != 42 {
 			t.Fatalf("main goroutine: err=%v V=%d", err, d.V)
@@ -305,10 +301,8 @@ func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 func TestPlanTable_ConcurrentInvalidation(t *testing.T) {
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
-	for w := 0; w < 8; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -321,9 +315,9 @@ func TestPlanTable_ConcurrentInvalidation(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		ClearCache()
 		if i%10 == 0 {
 			SetDefaultTagName(fmt.Sprintf("fastcopier%d", i%20))

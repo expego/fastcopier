@@ -2,6 +2,7 @@ package benchmarks
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 
 	fastcopier "github.com/expego/fastcopier"
@@ -377,9 +378,7 @@ func BenchmarkManual_Complex(b *testing.B) {
 		dst.Items = make([]BenchSimple, len(src.Items))
 		copy(dst.Items, src.Items)
 		dst.Metadata = make(map[string]string, len(src.Metadata))
-		for k, v := range src.Metadata {
-			dst.Metadata[k] = v
-		}
+		maps.Copy(dst.Metadata, src.Metadata)
 	}
 	_ = dst
 }
@@ -626,9 +625,7 @@ func BenchmarkManual_Deep(b *testing.B) {
 		dst.Founded = src.Founded
 		dst.HeadOffice = src.HeadOffice
 		dst.Metadata = make(map[string]string, len(src.Metadata))
-		for k, v := range src.Metadata {
-			dst.Metadata[k] = v
-		}
+		maps.Copy(dst.Metadata, src.Metadata)
 		dst.Departments = make([]Department, len(src.Departments))
 		for i, d := range src.Departments {
 			dst.Departments[i] = Department{

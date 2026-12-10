@@ -14,15 +14,15 @@ func TestIsFlatType_Scalars(t *testing.T) {
 		want bool
 	}{
 		{"bool", reflect.TypeOf(false), true},
-		{"int", reflect.TypeOf(0), true},
-		{"int8", reflect.TypeOf(int8(0)), true},
-		{"int32", reflect.TypeOf(int32(0)), true},
-		{"int64", reflect.TypeOf(int64(0)), true},
-		{"uint", reflect.TypeOf(uint(0)), true},
-		{"float32", reflect.TypeOf(float32(0)), true},
-		{"float64", reflect.TypeOf(float64(0)), true},
-		{"string", reflect.TypeOf(""), true},
-		{"complex128", reflect.TypeOf(complex128(0)), true},
+		{"int", reflect.TypeFor[int](), true},
+		{"int8", reflect.TypeFor[int8](), true},
+		{"int32", reflect.TypeFor[int32](), true},
+		{"int64", reflect.TypeFor[int64](), true},
+		{"uint", reflect.TypeFor[uint](), true},
+		{"float32", reflect.TypeFor[float32](), true},
+		{"float64", reflect.TypeFor[float64](), true},
+		{"string", reflect.TypeFor[string](), true},
+		{"complex128", reflect.TypeFor[complex128](), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,14 +44,14 @@ func TestIsFlatType_NonFlat(t *testing.T) {
 		name string
 		typ  reflect.Type
 	}{
-		{"[]int", reflect.TypeOf([]int{})},
-		{"map[string]int", reflect.TypeOf(map[string]int{})},
-		{"*int", reflect.TypeOf((*int)(nil))},
-		{"struct with slice", reflect.TypeOf(withSlice{})},
-		{"struct with map", reflect.TypeOf(withMap{})},
-		{"struct with ptr", reflect.TypeOf(withPtr{})},
-		{"struct with iface", reflect.TypeOf(withIface{})},
-		{"struct with chan", reflect.TypeOf(withChan{})},
+		{"[]int", reflect.TypeFor[[]int]()},
+		{"map[string]int", reflect.TypeFor[map[string]int]()},
+		{"*int", reflect.TypeFor[*int]()},
+		{"struct with slice", reflect.TypeFor[withSlice]()},
+		{"struct with map", reflect.TypeFor[withMap]()},
+		{"struct with ptr", reflect.TypeFor[withPtr]()},
+		{"struct with iface", reflect.TypeFor[withIface]()},
+		{"struct with chan", reflect.TypeFor[withChan]()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,10 +82,10 @@ func TestIsFlatType_FlatStructs(t *testing.T) {
 		typ  reflect.Type
 		want bool
 	}{
-		{"all scalars", reflect.TypeOf(allScalars{}), true},
-		{"nested flat structs", reflect.TypeOf(nested{}), true},
-		{"array of float64", reflect.TypeOf([3]float64{}), true},
-		{"struct with flat array", reflect.TypeOf(arrayField{}), true},
+		{"all scalars", reflect.TypeFor[allScalars](), true},
+		{"nested flat structs", reflect.TypeFor[nested](), true},
+		{"array of float64", reflect.TypeFor[[3]float64](), true},
+		{"struct with flat array", reflect.TypeFor[arrayField](), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

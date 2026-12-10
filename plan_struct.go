@@ -243,8 +243,8 @@ func hasSliceInArray(t reflect.Type, inArray bool) bool {
 	case reflect.Array:
 		return hasSliceInArray(t.Elem(), true)
 	case reflect.Struct:
-		for i := 0; i < t.NumField(); i++ {
-			if hasSliceInArray(t.Field(i).Type, inArray) {
+		for field := range t.Fields() {
+			if hasSliceInArray(field.Type, inArray) {
 				return true
 			}
 		}
@@ -265,8 +265,8 @@ func canAssignWholeStruct(ctx *Context, dstType, srcType reflect.Type, tagName s
 
 // hasUnexported reports whether t has an unexported field, which only a whole-struct Set copies.
 func hasUnexported(t reflect.Type) bool {
-	for i := 0; i < t.NumField(); i++ {
-		if !t.Field(i).IsExported() {
+	for field := range t.Fields() {
+		if !field.IsExported() {
 			return true
 		}
 	}
@@ -278,8 +278,8 @@ func isOpaqueStruct(t reflect.Type) bool {
 	if t.NumField() == 0 {
 		return false
 	}
-	for i := 0; i < t.NumField(); i++ {
-		if t.Field(i).IsExported() {
+	for field := range t.Fields() {
+		if field.IsExported() {
 			return false
 		}
 	}
@@ -306,8 +306,7 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect
 	visiting[t] = true
 	defer delete(visiting, t)
 
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	for field := range t.Fields() {
 		if v, ok := field.Tag.Lookup(tagName); ok && (!skipOnly || strings.Split(v, ",")[0] == "-") {
 			return true
 		}
@@ -340,8 +339,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 		}
 		// Wrap with field-level context, preserving the original error sentinel.
 		// Use errors.As to extract the underlying sentinel if it's already a CopyError.
-		var ce *CopyError
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*CopyError](err); ok {
 			return nil, newFieldCopyError(ce.Err, srcStructType, dstStructType, sf.Name, df.Name)
 		}
 		return nil, newFieldCopyError(err, srcStructType, dstStructType, sf.Name, df.Name)

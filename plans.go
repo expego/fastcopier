@@ -148,8 +148,8 @@ func computeAggTrack(t reflect.Type) bool {
 	case reflect.Array:
 		return needsAggTrack(t.Elem())
 	case reflect.Struct:
-		for i := 0; i < t.NumField(); i++ {
-			if needsAggTrack(t.Field(i).Type) {
+		for field := range t.Fields() {
+			if needsAggTrack(field.Type) {
 				return true
 			}
 		}
