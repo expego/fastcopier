@@ -2,7 +2,11 @@
 // This package is intentionally simple so it can be used as generator input.
 package gentest
 
-import "unsafe"
+import (
+	"net/url"
+	"time"
+	"unsafe"
+)
 
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Simple,Nested,Complex -out=copy_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=UserEntity -dst=UserDTO -out=copy_user_gen.go
@@ -28,6 +32,7 @@ import "unsafe"
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -305,4 +310,13 @@ type OvSlices struct {
 	F  []int
 	G  []int
 	Ls []OvLeaf
+}
+
+// PtrKinds holds pointers to package-qualified and unnamed pointee types.
+type PtrKinds struct {
+	T *time.Time
+	U *url.URL
+	M *map[string]*OvLeaf
+	S *[]OvLeaf
+	A *[2]OvLeaf
 }

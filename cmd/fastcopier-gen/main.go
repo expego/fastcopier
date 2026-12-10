@@ -26,8 +26,11 @@ import (
 	"io"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -315,6 +318,7 @@ type genData struct {
 	PkgName string
 	Tag     string
 	Funcs   []genFunc
+	Imports []string // extra import specs for packages named in generated type expressions
 }
 
 type genFunc struct {
@@ -367,6 +371,16 @@ type generator struct {
 	ctxFuncs   map[string]bool   // generated funcs (by public name) that take a Context
 	usesCtx    bool              // the func being generated references the Context
 	ov         *overlapPlan      // overlap checks of the func being generated
+	imports    map[string]string // import path -> package name used by typeStr
+}
+
+// isKnown reports whether t is a type of this package that has a generated same-type copier.
+func (g *generator) isKnown(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	if !ok || (n.Obj().Pkg() != nil && n.Obj().Pkg().Path() != g.pkg.path) {
+		return false
+	}
+	return g.knownTypes[n.Obj().Name()]
 }
 
 // ctxName is the Context-taking implementation behind a public copier.
@@ -396,8 +410,27 @@ func (g *generator) typeStr(t types.Type) string {
 		if p.Path() == g.pkg.path {
 			return "" // same package — no qualifier needed
 		}
+		g.imports[p.Path()] = p.Name()
 		return p.Name()
 	})
+}
+
+// importSpecs renders import lines sorted by path, aliasing a package whose name differs from its path's last element.
+func importSpecs(imports map[string]string) []string {
+	paths := make([]string, 0, len(imports))
+	for p := range imports {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	specs := make([]string, len(paths))
+	for i, p := range paths {
+		if path.Base(p) == imports[p] {
+			specs[i] = strconv.Quote(p)
+		} else {
+			specs[i] = imports[p] + " " + strconv.Quote(p)
+		}
+	}
+	return specs
 }
 
 // generate returns nil source when every pair was skipped.
@@ -425,11 +458,13 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 	// Needing a Context spreads to callers, so regenerate until the set stops growing.
 	for {
 		g.ctxFuncs = nextCtxFuncs(g.ctxFuncs, data.Funcs)
+		g.imports = map[string]string{}
 		funcs, err := g.genFuncs(pairs)
 		if err != nil {
 			return nil, err
 		}
 		data.Funcs = funcs
+		data.Imports = importSpecs(g.imports)
 		if len(nextCtxFuncs(g.ctxFuncs, funcs)) == len(g.ctxFuncs) {
 			break
 		}
@@ -575,7 +610,7 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 	var copyLine string
 	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
 		copyLine = checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
-	} else if g.knownTypes[srcElemName] && srcElemName == dstElemName {
+	} else if g.isKnown(srcType.Underlying().(*types.Slice).Elem()) && srcElemName == dstElemName {
 		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
 	} else {
 		copyLine = checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
@@ -660,11 +695,11 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 func (g *generator) pointerLines(t types.Type) []string {
 	pt := t.Underlying().(*types.Pointer)
 	elemName := typeName(pt.Elem())
-	known := g.knownTypes[elemName]
+	known := g.isKnown(pt.Elem())
 	if known && isFlatGoType(pt.Elem()) {
 		return []string{
 			"if src.@S@ != nil {",
-			fmt.Sprintf("  dst.@D@ = new(%s)", elemName),
+			fmt.Sprintf("  dst.@D@ = new(%s)", g.typeStr(pt.Elem())),
 			"  " + checked(g.callExpr("Copy"+elemName+"To"+elemName, "dst.@D@", "src.@S@")),
 			"} else {",
 			"  dst.@D@ = nil",
@@ -694,7 +729,7 @@ func (g *generator) pointerLines(t types.Type) []string {
 		"  if skip {",
 		"    dst.@D@ = nil",
 		"  } else {",
-		fmt.Sprintf("    dst.@D@ = new(%s)", elemName),
+		fmt.Sprintf("    dst.@D@ = new(%s)", g.typeStr(pt.Elem())),
 		"    err = " + call,
 		"    c.LeavePtr(src.@S@)",
 		"    if err != nil { return err }",
@@ -707,7 +742,7 @@ func (g *generator) pointerLines(t types.Type) []string {
 
 func (g *generator) structLines(t types.Type) []string {
 	sname := typeName(t)
-	if g.knownTypes[sname] {
+	if g.isKnown(t) {
 		return []string{checked(g.callExpr("Copy"+sname+"To"+sname, "&dst.@D@", "&src.@S@"))}
 	}
 	return []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
@@ -745,10 +780,15 @@ var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 
 package {{.PkgName}}
 
-{{if .NeedsRuntime}}import (
+{{if or .NeedsRuntime .Imports}}import (
+{{- if .NeedsRuntime}}
 	fastcopier "github.com/expego/fastcopier"
+{{- end}}
+{{- range .Imports}}
+	{{.}}
+{{- end}}
 )
-
+{{end}}{{if .NeedsRuntime}}
 func init() {
 {{- range .Funcs}}{{if not .Skip}}
 	fastcopier.{{if .Ctx}}RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})

@@ -31,6 +31,7 @@ type Holder struct {
 			t.Errorf("missing %q in:\n%s", want, src)
 		}
 	}
+	assertCompiles(t, decls, code)
 }
 
 func TestNewOverlapPlan_TooManyChecksNeverReuses(t *testing.T) {

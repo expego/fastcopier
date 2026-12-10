@@ -11,46 +11,39 @@ import (
 	"testing"
 )
 
+// stubFastcopier mirrors the generated-code API of the root package so output can be type-checked offline.
+const stubFastcopier = `package fastcopier
+
+type Context struct{}
+
+func (c *Context) CopyInto(dst, src any) error       { return nil }
+func (c *Context) EnterPtr(p any) (bool, error)      { return false, nil }
+func (c *Context) LeavePtr(p any)                    {}
+func AcquireContext() *Context                       { return nil }
+func ReleaseContext(c *Context)                      {}
+func Copy(dst, src any) error                        { return nil }
+func RegisterTaggedCopier(fn any, tag string)        {}
+func RegisterTaggedContextCopier(fn any, tag string) {}
+func EnterSlice[S ~[]E, E any](c *Context, s S) (bool, error) { return false, nil }
+func LeaveSlice[S ~[]E, E any](c *Context, s S)               {}
+func EnterMap[M ~map[K]V, K comparable, V any](c *Context, m M) (bool, error) { return false, nil }
+func LeaveMap[M ~map[K]V, K comparable, V any](c *Context, m M)               {}
+func SlicesOverlap[A, B any](a []A, b []B) bool { return false }
+`
+
 // stubImporter serves a fake fastcopier package so generated code can be type-checked offline.
 type stubImporter struct{}
 
 func (stubImporter) Import(path string) (*types.Package, error) {
 	if path != "github.com/expego/fastcopier" {
-		return importer.Default().Import(path)
+		return importer.ForCompiler(token.NewFileSet(), "source", nil).Import(path)
 	}
-	pkg := types.NewPackage(path, "fastcopier")
-	anyT := types.Universe.Lookup("any").Type()
-	errT := types.Universe.Lookup("error").Type()
-	str := types.Typ[types.String]
-	param := func(ts ...types.Type) *types.Tuple {
-		vs := make([]*types.Var, len(ts))
-		for i, t := range ts {
-			vs[i] = types.NewVar(token.NoPos, pkg, "", t)
-		}
-		return types.NewTuple(vs...)
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "stub.go", stubFastcopier, 0)
+	if err != nil {
+		return nil, err
 	}
-	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "Copy",
-		types.NewSignatureType(nil, nil, nil, param(anyT, anyT), param(errT), false)))
-	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "RegisterTaggedCopier",
-		types.NewSignatureType(nil, nil, nil, param(anyT, str), nil, false)))
-	pkg.Scope().Insert(slicesOverlapStub(pkg))
-	pkg.MarkComplete()
-	return pkg, nil
-}
-
-// slicesOverlapStub declares func SlicesOverlap[A, B any](a []A, b []B) bool.
-func slicesOverlapStub(pkg *types.Package) *types.Func {
-	anyT := types.Universe.Lookup("any").Type()
-	tp := func(name string) *types.TypeParam {
-		return types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, name, nil), anyT)
-	}
-	a, b := tp("A"), tp("B")
-	params := types.NewTuple(
-		types.NewVar(token.NoPos, pkg, "a", types.NewSlice(a)),
-		types.NewVar(token.NoPos, pkg, "b", types.NewSlice(b)))
-	res := types.NewTuple(types.NewVar(token.NoPos, pkg, "", types.Typ[types.Bool]))
-	return types.NewFunc(token.NoPos, pkg, "SlicesOverlap",
-		types.NewSignatureType(nil, nil, []*types.TypeParam{a, b}, params, res, false))
+	return (&types.Config{Importer: importer.ForCompiler(token.NewFileSet(), "source", nil)}).Check(path, fset, []*ast.File{f}, nil)
 }
 
 // assertCompiles type-checks src together with the generated code.
