@@ -403,49 +403,6 @@ type reuseSecret struct {
 	Tags   []string
 }
 
-func TestCopy_OntoItselfKeepsData(t *testing.T) {
-	tests := []struct {
-		name  string
-		check func(t *testing.T)
-	}{
-		{"top-level slice", func(t *testing.T) {
-			s := []int{1, 2, 3}
-			mustCopy(t, &s, &s)
-			assertInts(t, "s", s, 1, 2, 3)
-		}},
-		{"tagged struct (field-by-field path)", func(t *testing.T) {
-			x := reuseTagged{Tags: []string{"a", "b"}, N: 1}
-			mustCopy(t, &x, &x)
-			if fmt.Sprint(x.Tags) != "[a b]" || x.N != 1 {
-				t.Errorf("x = %+v", x)
-			}
-		}},
-		{"same-type struct with slices", func(t *testing.T) {
-			x := newReuseOuter()
-			mustCopy(t, &x, &x)
-			if fmt.Sprint(x) != fmt.Sprint(newReuseOuter()) {
-				t.Errorf("x = %+v", x)
-			}
-		}},
-		{"slice of structs with slices", func(t *testing.T) {
-			s := []reusePair{{A: []int{1}, B: []int{2}}}
-			mustCopy(t, &s, &s)
-			assertInts(t, "s[0].A", s[0].A, 1)
-			assertInts(t, "s[0].B", s[0].B, 2)
-		}},
-		{"Merge onto itself", func(t *testing.T) {
-			x := reusePair{A: []int{1}, B: []int{2}}
-			if err := Merge(&x, &x); err != nil {
-				t.Fatal(err)
-			}
-			assertInts(t, "x.A", x.A, 1)
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, tt.check)
-	}
-}
-
 func TestCopy_UnexportedScalarsNextToSlicesStillCopied(t *testing.T) {
 	var dst reuseSecret
 	mustCopy(t, &dst, &reuseSecret{Name: "n", secret: 7, Tags: []string{"a"}})

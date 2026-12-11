@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -302,58 +303,56 @@ type regSelfPtrHolder struct {
 	S []int
 }
 
-func TestSelfCopyKeepsMapEntries(t *testing.T) {
-	x := regSelfMapHolder{M: map[string]int{"a": 1}}
-	if err := Copy(&x, &x); err != nil {
-		t.Fatal(err)
-	}
-	if len(x.M) != 1 || x.M["a"] != 1 {
-		t.Fatalf("self-copy lost map entries: %v", x.M)
-	}
-}
-
-func TestSelfCopyKeepsRootMapEntries(t *testing.T) {
-	m := map[string]int{"a": 1, "b": 2}
-	if err := Copy(&m, &m); err != nil {
-		t.Fatal(err)
-	}
-	if len(m) != 2 || m["a"] != 1 || m["b"] != 2 {
-		t.Fatalf("self-copy lost map entries: %v", m)
-	}
-}
-
-func TestSelfCopyPreserveSharingKeepsPointee(t *testing.T) {
-	x := regSelfPtrHolder{P: &regSelfLeaf{N: 5}}
-	if err := Copy(&x, &x, WithPreserveSharing(true)); err != nil {
-		t.Fatal(err)
-	}
-	if x.P == nil || x.P.N != 5 {
-		t.Fatalf("self-copy lost pointee: %+v", x.P)
-	}
-}
-
-func TestSelfCopyPreserveSharingKeepsRootPointee(t *testing.T) {
-	p := &regSelfLeaf{N: 7}
-	if err := Copy(&p, &p, WithPreserveSharing(true)); err != nil {
-		t.Fatal(err)
-	}
-	if p == nil || p.N != 7 {
-		t.Fatalf("self-copy lost pointee: %+v", p)
-	}
-}
-
-func TestSelfCopyPreserveSharingKeepsInterfaceSharing(t *testing.T) {
-	type holder struct {
+func TestSelfCopyKeepsData(t *testing.T) {
+	type ifaceHolder struct {
 		P *regSelfLeaf
 		I any
 		S []int
 	}
-	leaf := &regSelfLeaf{N: 3}
-	x := holder{P: leaf, I: leaf}
-	if err := Copy(&x, &x, WithPreserveSharing(true)); err != nil {
-		t.Fatal(err)
+	keep := WithPreserveSharing(true)
+	cases := []struct {
+		name string
+		run  func() (any, error)
+		want string
+	}{
+		{"root slice", func() (any, error) { s := []int{1, 2, 3}; return s, Copy(&s, &s) }, "[1 2 3]"},
+		{"tagged struct", func() (any, error) {
+			x := reuseTagged{Tags: []string{"a", "b"}, N: 1}
+			return x, Copy(&x, &x)
+		}, "{[a b] 1}"},
+		{"struct with slices", func() (any, error) { x := newReuseOuter(); return x, Copy(&x, &x) }, fmt.Sprint(newReuseOuter())},
+		{"slice of structs", func() (any, error) {
+			s := []reusePair{{A: []int{1}, B: []int{2}}}
+			return s, Copy(&s, &s)
+		}, "[{[1] [2]}]"},
+		{"merge", func() (any, error) { x := reusePair{A: []int{1}, B: []int{2}}; return x, Merge(&x, &x) }, "{[1] [2]}"},
+		{"struct map", func() (any, error) {
+			x := regSelfMapHolder{M: map[string]int{"a": 1}}
+			return x, Copy(&x, &x)
+		}, "{map[a:1] []}"},
+		{"root map", func() (any, error) { m := map[string]int{"a": 1, "b": 2}; return m, Copy(&m, &m) }, "map[a:1 b:2]"},
+		{"preserve struct pointee", func() (any, error) {
+			x := regSelfPtrHolder{P: &regSelfLeaf{N: 5}}
+			err := Copy(&x, &x, keep)
+			return *x.P, err
+		}, "{5}"},
+		{"preserve root pointee", func() (any, error) { p := &regSelfLeaf{N: 7}; err := Copy(&p, &p, keep); return *p, err }, "{7}"},
+		{"preserve interface sharing", func() (any, error) {
+			leaf := &regSelfLeaf{N: 3}
+			x := ifaceHolder{P: leaf, I: leaf}
+			err := Copy(&x, &x, keep)
+			return x.I == any(x.P) && x.P.N == 3, err
+		}, "true"},
 	}
-	if x.I.(*regSelfLeaf) != x.P || x.P.N != 3 {
-		t.Fatalf("self-copy broke sharing: P=%p I=%p", x.P, x.I)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.run()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(got) != tc.want {
+				t.Fatalf("got %v, want %s", got, tc.want)
+			}
+		})
 	}
 }

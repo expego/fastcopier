@@ -52,7 +52,7 @@ func TestGeneratedAcyclic(t *testing.T) {
 	var dt gentest.CycTree
 	for _, err := range []error{
 		fastcopier.Copy(&dn, node), gentest.CopyCycNodeToCycNode(&dn2, node),
-		fastcopier.Copy(&dk, &kid), fastcopier.Copy(&dt, &tree),
+		fastcopier.Copy(&dk, &kid), fastcopier.Copy(&dk, &kid), fastcopier.Copy(&dt, &tree),
 	} {
 		if err != nil {
 			t.Fatal(err)

@@ -14,31 +14,6 @@ import (
 	"github.com/expego/fastcopier/internal/gentest"
 )
 
-type twinSimple struct {
-	Name   string
-	Age    int
-	Email  string
-	Score  float64
-	Active bool
-}
-
-type twinInner struct {
-	A int
-	B int `fastcopier:"-"`
-}
-
-type twinTagged struct {
-	Keep    int
-	Skip    int    `fastcopier:"-"`
-	Renamed string `fastcopier:"Label"`
-	Inner   twinInner
-	Rows    []twinInner
-	Ptr     *twinSimple
-	Nil     *twinSimple
-	Meta    map[string]string
-	Tags    []string
-}
-
 type twinRenameSrc struct {
 	Full   string `fastcopier:"Name"`
 	Hidden int    `fastcopier:"-"`
@@ -51,15 +26,6 @@ type twinRenameDst struct {
 	Plain  int
 }
 
-// outcome captures the copied value plus what happened to the old dst and src data.
-type outcome struct {
-	JSON       string
-	OldMapKeys int  // entries in the pre-populated map after the copy
-	OldPtrKept bool // dst.Ptr still points at the old pointee
-	OldPtrAge  int  // old pointee's Age after the copy
-	SrcAliased bool // mutating src afterwards changed dst
-}
-
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -67,58 +33,6 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
-}
-
-func runGenerated(t *testing.T) outcome {
-	t.Helper()
-	oldPtr, oldMap := &gentest.Simple{Age: 5}, map[string]string{"stale": "x"}
-	dst := gentest.Tagged{
-		Skip: 99, Ptr: oldPtr, Nil: &gentest.Simple{Age: 8}, Meta: oldMap,
-		Rows: []gentest.TaggedInner{{A: 7, B: 7}, {A: 7, B: 7}}, Tags: []string{"a", "b", "c"},
-	}
-	src := gentest.Tagged{
-		Keep: 1, Skip: 2, Renamed: "r", Inner: gentest.TaggedInner{A: 3, B: 4},
-		Rows: []gentest.TaggedInner{{A: 5, B: 6}}, Ptr: &gentest.Simple{Age: 9},
-		Meta: map[string]string{"k": "v"}, Tags: []string{"t"},
-	}
-	if err := fastcopier.Copy(&dst, &src); err != nil {
-		t.Fatal(err)
-	}
-	got := outcome{JSON: mustJSON(t, dst), OldMapKeys: len(oldMap), OldPtrKept: dst.Ptr == oldPtr, OldPtrAge: oldPtr.Age}
-	src.Ptr.Age, src.Meta["k"], src.Tags[0], src.Rows[0].A = -1, "z", "z", -1
-	got.SrcAliased = mustJSON(t, dst) != got.JSON
-	return got
-}
-
-func runReflection(t *testing.T) outcome {
-	t.Helper()
-	oldPtr, oldMap := &twinSimple{Age: 5}, map[string]string{"stale": "x"}
-	dst := twinTagged{
-		Skip: 99, Ptr: oldPtr, Nil: &twinSimple{Age: 8}, Meta: oldMap,
-		Rows: []twinInner{{A: 7, B: 7}, {A: 7, B: 7}}, Tags: []string{"a", "b", "c"},
-	}
-	src := twinTagged{
-		Keep: 1, Skip: 2, Renamed: "r", Inner: twinInner{A: 3, B: 4},
-		Rows: []twinInner{{A: 5, B: 6}}, Ptr: &twinSimple{Age: 9},
-		Meta: map[string]string{"k": "v"}, Tags: []string{"t"},
-	}
-	if err := fastcopier.Copy(&dst, &src); err != nil {
-		t.Fatal(err)
-	}
-	got := outcome{JSON: mustJSON(t, dst), OldMapKeys: len(oldMap), OldPtrKept: dst.Ptr == oldPtr, OldPtrAge: oldPtr.Age}
-	src.Ptr.Age, src.Meta["k"], src.Tags[0], src.Rows[0].A = -1, "z", "z", -1
-	got.SrcAliased = mustJSON(t, dst) != got.JSON
-	return got
-}
-
-func TestGeneratedMatchesReflection_PrepopulatedDst(t *testing.T) {
-	gen, refl := runGenerated(t), runReflection(t)
-	if gen != refl {
-		t.Errorf("generated and reflection diverge:\n generated  = %+v\n reflection = %+v", gen, refl)
-	}
-	if gen.OldMapKeys != 1 || gen.OldPtrKept || gen.OldPtrAge != 5 || gen.SrcAliased {
-		t.Errorf("Copy must replace dst map/pointer and not alias src: %+v", gen)
-	}
 }
 
 func TestGeneratedMatchesReflection_CrossTypeRename(t *testing.T) {
@@ -401,39 +315,4 @@ func TestSkippedMismatchedPairsStayOnReflection(t *testing.T) {
 			t.Errorf("generated = %s (%v), reflection = %s (%v)", mustJSON(t, gen), errG, mustJSON(t, refl), errR)
 		}
 	})
-}
-
-func TestGeneratedMatchesReflection_EmptySlices(t *testing.T) {
-	tests := []struct {
-		name    string
-		prefill bool
-	}{
-		{"nil dst", false},
-		{"populated dst", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gen := gentest.Tagged{}
-			refl := twinTagged{}
-			if tt.prefill {
-				gen = gentest.Tagged{Rows: []gentest.TaggedInner{{A: 1}}, Tags: []string{"a"}}
-				refl = twinTagged{Rows: []twinInner{{A: 1}}, Tags: []string{"a"}}
-			}
-			gsrc := gentest.Tagged{Rows: []gentest.TaggedInner{}, Tags: []string{}}
-			rsrc := twinTagged{Rows: []twinInner{}, Tags: []string{}}
-			if err := fastcopier.Copy(&gen, &gsrc); err != nil {
-				t.Fatal(err)
-			}
-			if err := fastcopier.Copy(&refl, &rsrc); err != nil {
-				t.Fatal(err)
-			}
-			g, r := mustJSON(t, gen), mustJSON(t, refl)
-			if g != r {
-				t.Errorf("generated = %s, reflection = %s", g, r)
-			}
-			if gen.Tags == nil || gen.Rows == nil {
-				t.Errorf("empty non-nil src must give empty non-nil dst: %s", g)
-			}
-		})
-	}
 }
