@@ -325,3 +325,139 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 		t.Fatalf("got %+v, %v", dst, err)
 	}
 }
+
+type (
+	s2mKey   string
+	S2mEmbed struct{ Deep int }
+	s2mInner struct{ N int }
+)
+
+func TestCopy_StructMapConversionTable(t *testing.T) {
+	type Dst struct {
+		I64    int64
+		S      string
+		In     s2mInner
+		NZ     *s2mInner `fastcopier:",nilonzero"`
+		Req    string    `fastcopier:",required"`
+		Unused chan int
+		*S2mEmbed
+	}
+	type Src struct {
+		A    int
+		B    string
+		In   s2mInner
+		Ch   chan int
+		Nest *S2mEmbed
+		*S2mEmbed
+	}
+	type ReqChan struct {
+		Ch chan int `fastcopier:",required"`
+	}
+
+	tests := []struct {
+		name  string
+		run   func() (any, error)
+		want  any
+		wantE error
+	}{
+		{"map->struct scalar, convert, nested, unknown key", func() (any, error) {
+			d := Dst{}
+			err := Copy(&d, map[string]any{"I64": 7, "S": "s", "In": s2mInner{3}, "Nope": 1, "Req": "r"})
+			return [3]any{d.I64, d.S, d.In}, err
+		}, [3]any{int64(7), "s", s2mInner{3}}, nil},
+		{"map->struct nested from map value", func() (any, error) {
+			d := Dst{}
+			err := Copy(&d, map[string]any{"In": map[string]any{"N": 4}, "Req": "r"})
+			return d.In, err
+		}, s2mInner{4}, nil},
+		{"map->struct incompatible optional is skipped", func() (any, error) {
+			d := Dst{S: "keep"}
+			err := Copy(&d, map[string]any{"S": make(chan int), "Req": "r"})
+			return d.S, err
+		}, "keep", nil},
+		{"map->struct incompatible required errors", func() (any, error) {
+			return nil, Copy(&Dst{}, map[string]any{"Req": make(chan int)})
+		}, nil, ErrTypeNonCopyable},
+		{"map->struct required, non-copyable, ignored still errors", func() (any, error) {
+			return nil, Copy(&ReqChan{}, map[string]int{"Ch": 5}, WithIgnoreNonCopyableTypes(true))
+		}, nil, ErrFieldRequireCopying},
+		{"map->struct non-string key ignored when allowed", func() (any, error) {
+			d := Dst{S: "keep"}
+			err := Copy(&d, map[int]string{1: "x"}, WithIgnoreNonCopyableTypes(true))
+			return d.S, err
+		}, "keep", nil},
+		{"map->struct nil map is a no-op", func() (any, error) {
+			d := Dst{S: "keep"}
+			err := Copy(&d, map[string]any(nil))
+			return d.S, err
+		}, "keep", nil},
+		{"map->struct promoted embedded field allocates", func() (any, error) {
+			d := Dst{}
+			err := Copy(&d, map[string]any{"Deep": 9, "Req": "r"})
+			return d.S2mEmbed != nil && d.Deep == 9, err
+		}, true, nil},
+		{"map->struct Merge skips zero values", func() (any, error) {
+			d := Dst{S: "keep"}
+			err := Merge(&d, map[string]string{"S": "", "Req": "r"})
+			return d.S, err
+		}, "keep", nil},
+		{"map->struct nilonzero", func() (any, error) {
+			d := Dst{NZ: &s2mInner{1}}
+			err := Copy(&d, map[string]any{"NZ": s2mInner{}, "Req": "r"})
+			return d.NZ == nil, err
+		}, true, nil},
+
+		{"struct->map named key type and conversion", func() (any, error) {
+			m := map[s2mKey]any{}
+			err := Copy(&m, &Src{A: 2, B: "b"})
+			return [2]any{m["A"], m["B"]}, err
+		}, [2]any{2, "b"}, nil},
+		{"struct->map convertible value type", func() (any, error) {
+			m := map[string]float64{}
+			err := Copy(&m, &struct{ A int }{3})
+			return m["A"], err
+		}, 3.0, nil},
+		{"struct->map nested struct value is deep copied", func() (any, error) {
+			m := map[string]any{}
+			err := Copy(&m, &Src{In: s2mInner{8}})
+			return m["In"], err
+		}, s2mInner{8}, nil},
+		{"struct->map nil embedded pointer is skipped", func() (any, error) {
+			m := map[string]any{}
+			err := Copy(&m, &Src{})
+			_, has := m["Deep"]
+			return has, err
+		}, false, nil},
+		{"struct->map Merge keeps existing entries and skips zero", func() (any, error) {
+			m := map[string]any{"B": "keep", "X": 1}
+			err := Merge(&m, &Src{A: 5})
+			return [3]any{m["A"], m["B"], m["X"]}, err
+		}, [3]any{5, "keep", 1}, nil},
+		{"struct->map incompatible field errors", func() (any, error) {
+			return nil, Copy(&map[string]string{}, &struct{ Ch chan int }{})
+		}, nil, ErrTypeNonCopyable},
+		{"struct->map required non-copyable, ignored still errors", func() (any, error) {
+			return nil, Copy(&map[string]string{}, &ReqChan{}, WithIgnoreNonCopyableTypes(true))
+		}, nil, ErrFieldRequireCopying},
+		{"struct->map non-string key ignored when allowed", func() (any, error) {
+			m := map[int]any{}
+			err := Copy(&m, &Src{A: 1}, WithIgnoreNonCopyableTypes(true))
+			return len(m), err
+		}, 0, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ClearCache()
+			got, err := tt.run()
+			if tt.wantE != nil {
+				if !errors.Is(err, tt.wantE) {
+					t.Fatalf("got err %v, want %v", err, tt.wantE)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %#v, %v; want %#v", got, err, tt.want)
+			}
+		})
+	}
+}
