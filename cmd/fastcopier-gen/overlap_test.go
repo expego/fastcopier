@@ -48,6 +48,31 @@ func TestNewOverlapPlan_TooManyChecksNeverReuses(t *testing.T) {
 	assertCompiles(t, b.String(), code)
 }
 
+func TestGenerate_NestedStructSlicesDroppedOnOuterOverlap(t *testing.T) {
+	const decls = `package mypkg
+type Inner struct{ H []int; S []string }
+type Holder struct {
+	F  []int
+	In Inner
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	src := string(code)
+	// Only the checks against slices outside In: Inner's own copy checks In.H against src.In.H.
+	for _, want := range []string{
+		"ovn0 := cap(dst.In.H) > 0 && (genrt.SlicesOverlap(dst.In.H, src.F) || genrt.SlicesOverlap(dst.In.H, dst.F))",
+		"if ovn0 {\n\t\tdst.In.H = nil\n\t}",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %q in:\n%s", want, src)
+		}
+	}
+	if strings.Contains(src, "dst.In.S = nil") {
+		t.Errorf("In.S cannot share an array with a slice outside In, but is dropped:\n%s", src)
+	}
+	assertCompiles(t, decls, code)
+}
+
 func TestGenerate_SameTypeSelfCopyGuard(t *testing.T) {
 	const decls = `package mypkg
 type Holder struct {

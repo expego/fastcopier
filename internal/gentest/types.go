@@ -32,6 +32,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvNestInner,OvNestOuter,OvNestEngine -out=copy_ovnest_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=MapKeys -out=copy_mapkeys_gen.go
 
@@ -311,6 +312,28 @@ type OvSlices struct {
 	F  []int
 	G  []int
 	Ls []OvLeaf
+}
+
+// OvNestInner is a struct value nested in OvNestOuter; it has its own generated copier.
+type OvNestInner struct {
+	G []int
+}
+
+// OvNestPlain has no generated copier, so OvNestEngine copies it through the engine.
+type OvNestPlain struct {
+	G []int
+}
+
+// OvNestOuter has a slice beside a nested struct value with a slice, for overlap across that boundary.
+type OvNestOuter struct {
+	F  []int
+	In OvNestInner
+}
+
+// OvNestEngine is OvNestOuter with a nested struct that only the engine copies.
+type OvNestEngine struct {
+	F  []int
+	In OvNestPlain
 }
 
 // PtrKinds holds pointers to package-qualified and unnamed pointee types.

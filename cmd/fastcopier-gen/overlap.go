@@ -16,6 +16,9 @@ type overlapPlan struct {
 	order  []string          // dst paths in declaration order
 	used   map[string]bool
 	never  bool // too many checks: never reuse
+	dst    []sliceRef
+	src    []sliceRef
+	nested []string // declarations of the checks nestedResets emitted
 }
 
 // sliceRef is a slice field reachable by value, with its element type.
@@ -81,7 +84,7 @@ func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
 
 func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	dp, sp := slicePaths(dst, ""), slicePaths(src, "")
-	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}}
+	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}, dst: dp, src: sp}
 	total := 0
 	for i, d := range dp {
 		var parts []string
@@ -120,6 +123,40 @@ func (p *overlapPlan) expr(dstPath string) string {
 	return v
 }
 
+// nestedResets returns statements that drop, before the struct value at dstPrefix is copied from srcPrefix by
+// another copier, every dst slice inside it whose array may be shared with a slice outside that struct: the
+// other copier checks only its own struct's slices, so without this it would reuse the array and could write
+// into src. Its own checks are left to it.
+func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string) []string {
+	var out []string
+	for _, d := range p.dst {
+		if !strings.HasPrefix(d.path, dstPrefix+".") {
+			continue
+		}
+		cond := "true"
+		if !p.never {
+			var parts []string
+			for _, s := range p.src {
+				if !strings.HasPrefix(s.path, srcPrefix+".") && canAlias(d.elem, s.elem) {
+					parts = append(parts, overlapCall(d, s, "dst.", "src."))
+				}
+			}
+			for _, o := range p.dst {
+				if !strings.HasPrefix(o.path, dstPrefix+".") && canAlias(d.elem, o.elem) {
+					parts = append(parts, overlapCall(d, o, "dst.", "dst."))
+				}
+			}
+			if len(parts) == 0 {
+				continue
+			}
+			cond = fmt.Sprintf("ovn%d", len(p.nested))
+			p.nested = append(p.nested, fmt.Sprintf("%s := cap(dst.%s) > 0 && (%s)", cond, d.path, strings.Join(parts, " || ")))
+		}
+		out = append(out, fmt.Sprintf("if %s {", cond), fmt.Sprintf("\tdst.%s = nil", d.path), "}")
+	}
+	return out
+}
+
 // prelude declares the variables the copy lines used, computed before any dst slice is rewritten.
 func (p *overlapPlan) prelude() []string {
 	var out []string
@@ -128,5 +165,5 @@ func (p *overlapPlan) prelude() []string {
 			out = append(out, fmt.Sprintf("%s := %s", p.vars[d], p.checks[d]))
 		}
 	}
-	return out
+	return append(out, p.nested...)
 }
