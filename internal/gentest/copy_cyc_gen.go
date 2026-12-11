@@ -26,6 +26,9 @@ func CopyCycNodeToCycNode(dst *CycNode, src *CycNode) error {
 }
 
 func ctxCopyCycNodeToCycNode(dst *CycNode, src *CycNode, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	dst.Val = src.Val
 	if src.Next != nil {
 		skip, err := genrt.EnterPtr(c, src.Next)
@@ -60,6 +63,9 @@ func CopyCycHolderToCycHolder(dst *CycHolder, src *CycHolder) error {
 }
 
 func ctxCopyCycHolderToCycHolder(dst *CycHolder, src *CycHolder, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	if src.Nodes != nil {
 		dst.Nodes = make(map[string]*CycNode, len(src.Nodes))
 		for k, v := range src.Nodes {

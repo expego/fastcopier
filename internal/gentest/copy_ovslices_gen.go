@@ -19,6 +19,9 @@ func init() {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyOvLeafToOvLeaf(dst *OvLeaf, src *OvLeaf) error {
+	if dst == src {
+		return nil
+	}
 	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
 	dst.V = src.V
 	if src.Tags != nil {
@@ -46,6 +49,9 @@ func CopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices) error {
 }
 
 func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	ov0 := cap(dst.F) > 0 && (genrt.SlicesOverlap(dst.F, src.F) || genrt.SlicesOverlap(dst.F, src.G) || genrt.SlicesOverlap(dst.F, dst.G))
 	ov1 := cap(dst.G) > 0 && (genrt.SlicesOverlap(dst.G, src.F) || genrt.SlicesOverlap(dst.G, src.G) || genrt.SlicesOverlap(dst.G, dst.F))
 	ov2 := cap(dst.Ls) > 0 && (genrt.SlicesOverlap(dst.Ls, src.Ls))

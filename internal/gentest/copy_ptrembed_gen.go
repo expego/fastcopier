@@ -8,6 +8,9 @@ package gentest
 // It is not registered: fastcopier.Copy already assigns this flat type directly.
 // You may also call it directly for the lowest possible overhead.
 func CopyEmbBaseToEmbBase(dst *EmbBase, src *EmbBase) error {
+	if dst == src {
+		return nil
+	}
 	dst.ID = src.ID
 	dst.Name = src.Name
 	return nil

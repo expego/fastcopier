@@ -116,6 +116,7 @@ func checkComplex(t *testing.T, data []byte) {
 				t.Fatalf("%s prepop=%d: mutating dst changed src\ninput %v", r.name, prepop, data)
 			}
 		}
+		checkSelfCopy(t, r.name, data, func(x *gentest.Complex) error { return fastcopier.Copy(x, x, r.opts...) })
 		g := &fzGen{b: data}
 		src := complexVal(g)
 		before := fuzzref.Dump(&src, fuzzref.Opts{Cap: true})
@@ -131,6 +132,19 @@ func checkComplex(t *testing.T, data []byte) {
 		if got := fuzzref.Dump(&src, fuzzref.Opts{Cap: true}); got != before {
 			t.Fatalf("%s: mutating Clone changed src\ninput %v", r.name, data)
 		}
+	}
+}
+
+// checkSelfCopy runs Copy(&x, &x) and requires x to be unchanged, arrays and capacities included.
+func checkSelfCopy(t *testing.T, name string, data []byte, self func(x *gentest.Complex) error) {
+	t.Helper()
+	x := complexVal(&fzGen{b: data})
+	before := fuzzref.Dump(&x, fuzzref.Opts{Cap: true})
+	if err := self(&x); err != nil {
+		t.Fatalf("%s self-copy: %v", name, err)
+	}
+	if got := fuzzref.Dump(&x, fuzzref.Opts{Cap: true}); got != before {
+		t.Fatalf("%s: Copy(&x, &x) changed x\nbefore %s\nafter  %s\ninput %v", name, before, got, data)
 	}
 }
 

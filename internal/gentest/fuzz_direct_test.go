@@ -25,4 +25,5 @@ func checkDirect(t *testing.T, data []byte) {
 	if got := fuzzref.Dump(&src, fuzzref.Opts{Cap: true}); got != before {
 		t.Fatalf("direct: src changed\ninput %v", data)
 	}
+	checkSelfCopy(t, "direct", data, func(x *gentest.Complex) error { return gentest.CopyComplexToComplex(x, x) })
 }

@@ -47,3 +47,25 @@ func TestNewOverlapPlan_TooManyChecksNeverReuses(t *testing.T) {
 	}
 	assertCompiles(t, b.String(), code)
 }
+
+func TestGenerate_SameTypeSelfCopyGuard(t *testing.T) {
+	const decls = `package mypkg
+type Holder struct {
+	F []int
+	M map[string]int
+	P *int
+}
+type Other struct {
+	F []int
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	if !strings.Contains(string(code), "{\n\tif dst == src {\n\t\treturn nil\n\t}") {
+		t.Errorf("same-type copier has no dst == src guard:\n%s", code)
+	}
+	assertCompiles(t, decls, code)
+	cross, _ := genCross(t, decls, "Other", "Holder")
+	if strings.Contains(string(cross), "dst == src") {
+		t.Errorf("cross-type copier must not compare dst and src:\n%s", cross)
+	}
+}

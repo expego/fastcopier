@@ -25,6 +25,9 @@ func CopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys) error {
 }
 
 func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	if src.M != nil {
 		dst.M = make(map[*OvLeaf]int, len(src.M))
 		for k, v := range src.M {

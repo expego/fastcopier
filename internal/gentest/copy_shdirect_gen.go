@@ -8,6 +8,9 @@ package gentest
 // It is not registered: fastcopier.Copy already assigns this flat type directly.
 // You may also call it directly for the lowest possible overhead.
 func CopyShDirectToShDirect(dst *ShDirect, src *ShDirect) error {
+	if dst == src {
+		return nil
+	}
 	dst.ShBase = src.ShBase
 	dst.ID = src.ID
 	return nil
