@@ -346,8 +346,8 @@ func WithCircularReferencePolicy(p CircularRefPolicy) Option {
 // When not set, the global defaultTagName ("fastcopier") is used.
 // Using a custom tag name bypasses the global plan cache to avoid cross-contamination.
 func WithTagName(tag string) Option {
+	tag = strings.TrimSpace(tag) // once, here: the returned Option may be shared across goroutines
 	return func(ctx *Context) {
-		tag = strings.TrimSpace(tag)
 		if tag != "" {
 			ctx.TagName = tag
 			ctx.UseGlobalCache = false

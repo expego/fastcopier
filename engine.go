@@ -201,7 +201,8 @@ func defaultCtx() *Context {
 func (ctx *Context) prepare() {
 	ts := defaultTagState.Load()
 	ctx.defTag, ctx.tagGen = ts.name, ts.gen
-	if ctx.UseGlobalCache {
+	// Plans built under a per-call tag key must not land in the global cache, which is not keyed by it.
+	if ctx.UseGlobalCache && ctx.TagName == "" {
 		ctx.cache = globalCache
 	} else {
 		ctx.cache = make(simpleCache, 8)
