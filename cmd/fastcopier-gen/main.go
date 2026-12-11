@@ -61,26 +61,9 @@ func main() {
 		log.Fatalf("fastcopier-gen: loading package: %v", err)
 	}
 
-	// Collect type pairs to generate.
-	var pairs []typePair
-	if *typesFlag != "" {
-		for _, name := range splitComma(*typesFlag) {
-			t := lookupStruct(pkg.scope, name)
-			if t == nil {
-				log.Fatalf("fastcopier-gen: type %q not found in package", name)
-			}
-			pairs = append(pairs, typePair{Dst: t, Src: t, SameType: true})
-		}
-	} else {
-		srcTyp := lookupStruct(pkg.scope, *srcFlag)
-		if srcTyp == nil {
-			log.Fatalf("fastcopier-gen: src type %q not found in package", *srcFlag)
-		}
-		dstTyp := lookupStruct(pkg.scope, *dstFlag)
-		if dstTyp == nil {
-			log.Fatalf("fastcopier-gen: dst type %q not found in package", *dstFlag)
-		}
-		pairs = append(pairs, typePair{Dst: dstTyp, Src: srcTyp, SameType: false})
+	pairs, err := collectPairs(pkg, *typesFlag, *srcFlag, *dstFlag)
+	if err != nil {
+		log.Fatalf("fastcopier-gen: %v", err)
 	}
 
 	out, err := generate(pkg, pairs)
@@ -97,6 +80,30 @@ func main() {
 		return
 	}
 	fmt.Printf("fastcopier-gen: wrote %s\n", outPath)
+}
+
+// collectPairs resolves -types into same-type pairs, or -src/-dst into one cross-type pair.
+func collectPairs(pkg *pkgInfo, types, src, dst string) ([]typePair, error) {
+	if types != "" {
+		var pairs []typePair
+		for _, name := range splitComma(types) {
+			t := lookupStruct(pkg.scope, name)
+			if t == nil {
+				return nil, fmt.Errorf("type %q not found in package", name)
+			}
+			pairs = append(pairs, typePair{Dst: t, Src: t, SameType: true})
+		}
+		return pairs, nil
+	}
+	srcTyp := lookupStruct(pkg.scope, src)
+	if srcTyp == nil {
+		return nil, fmt.Errorf("src type %q not found in package", src)
+	}
+	dstTyp := lookupStruct(pkg.scope, dst)
+	if dstTyp == nil {
+		return nil, fmt.Errorf("dst type %q not found in package", dst)
+	}
+	return []typePair{{Dst: dstTyp, Src: srcTyp}}, nil
 }
 
 // writeOutput writes out to path; nil out removes a stale file so its copiers stop registering.

@@ -59,15 +59,16 @@ func (f *sliceField) span(v reflect.Value) memSpan {
 const guardSlicesMax = 16
 
 // guardSlices blocks reuse of every dst array that overlaps another dst slice or any src slice.
-// It returns the number of dst slices holding capacity; the slow path reports 1, as it does not count.
+// It returns the number of dst slices holding capacity; structs beyond the stack arrays report 1, as they do not count.
 func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int) {
 	ctx.guard.active = true
 	nd, ns := len(p.dstSlices), len(p.srcSlices)
-	if nd > guardSlicesMax || ns > guardSlicesMax {
-		ctx.guardSlicesSlow(p, dst, src)
-		return 1
+	var dbuf, sbuf [guardSlicesMax]memSpan
+	dspans, sspans := dbuf[:min(nd, guardSlicesMax)], sbuf[:min(ns, guardSlicesMax)]
+	big := nd > guardSlicesMax || ns > guardSlicesMax
+	if big {
+		dspans, sspans = make([]memSpan, nd), make([]memSpan, ns)
 	}
-	var dspans, sspans [guardSlicesMax]memSpan
 	for i := range nd {
 		dspans[i] = p.dstSlices[i].span(dst)
 		if dspans[i].start != 0 {
@@ -75,66 +76,38 @@ func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int
 		}
 	}
 	// Nothing to reuse, or a lone dst array with no src slice to collide with.
-	if live == 0 || (live == 1 && ns == 0) {
+	if !big && (live == 0 || (live == 1 && ns == 0)) {
 		return live
 	}
 	for j := range ns {
 		sspans[j] = p.srcSlices[j].span(src)
 	}
-	for i := range nd {
-		d := dspans[i]
-		if d.start == 0 || !sharesSpan(&dspans, nd, i, &sspans, ns) {
+	for i, d := range dspans {
+		if d.start == 0 || !sharesSpan(dspans, i, sspans) {
 			continue
 		}
 		if ctx.guard.n == maxBlockedSpans {
 			ctx.guard.blockAll = true
-			return live
+			break
 		}
 		ctx.guard.spans[ctx.guard.n] = d
 		ctx.guard.n++
+	}
+	if big {
+		return 1
 	}
 	return live
 }
 
-func sharesSpan(dspans *[guardSlicesMax]memSpan, nd, i int, sspans *[guardSlicesMax]memSpan, ns int) bool {
+func sharesSpan(dspans []memSpan, i int, sspans []memSpan) bool {
 	d := dspans[i]
-	for j := range nd {
-		if j != i && d.overlaps(dspans[j]) {
+	for j, o := range dspans {
+		if j != i && d.overlaps(o) {
 			return true
 		}
 	}
-	for j := range ns {
-		if d.overlaps(sspans[j]) {
-			return true
-		}
-	}
-	return false
-}
-
-// guardSlicesSlow handles structs with more slices than the stack arrays hold.
-func (ctx *Context) guardSlicesSlow(p *structPlan, dst, src reflect.Value) {
-	for i := range p.dstSlices {
-		d := p.dstSlices[i].span(dst)
-		if d.start == 0 || !p.sharesMemory(dst, src, i, d) {
-			continue
-		}
-		if ctx.guard.n == maxBlockedSpans {
-			ctx.guard.blockAll = true
-			return
-		}
-		ctx.guard.spans[ctx.guard.n] = d
-		ctx.guard.n++
-	}
-}
-
-func (p *structPlan) sharesMemory(dst, src reflect.Value, i int, d memSpan) bool {
-	for j := range p.dstSlices {
-		if j != i && d.overlaps(p.dstSlices[j].span(dst)) {
-			return true
-		}
-	}
-	for j := range p.srcSlices {
-		if d.overlaps(p.srcSlices[j].span(src)) {
+	for _, o := range sspans {
+		if d.overlaps(o) {
 			return true
 		}
 	}

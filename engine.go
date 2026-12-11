@@ -258,14 +258,22 @@ func (ctx *Context) tableEligible() bool {
 	return ctx.fieldMask == nil && ctx.TagName == "" && ctx.cache == planCache(globalCache)
 }
 
+// registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
+// Merge, WithFields and sharing cannot be honoured by registered functions, so they skip it.
+func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (Plan, bool) {
+	if ctx.SkipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
+		return nil, false
+	}
+	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
+	if !ok || !registeredPlanApplies(p.(Plan), ctx) {
+		return nil, false
+	}
+	return p.(Plan), true
+}
+
 func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
-	// ① User-registered zero-reflection copier — highest priority.
-	// Registered functions bypass the plan cache and the entire reflection engine,
-	// so Merge, WithFields and sharing (which they cannot honour) take the reflection path.
-	if !ctx.SkipZeroFields && ctx.fieldMask == nil && !ctx.sharing() {
-		if p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType}); ok && registeredPlanApplies(p.(Plan), ctx) {
-			return p.(Plan), nil
-		}
+	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
+		return p, nil
 	}
 
 	key := ctx.keyFor(dstType, srcType)

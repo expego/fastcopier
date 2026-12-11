@@ -248,7 +248,7 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 		srcName := fieldNameByIndex(srcType, fp.srcIndex)
 		coveredSrcNames[srcName] = struct{}{}
 
-		action := classifyPlan(fp.elem, srcField.Type, dstField.Type)
+		action := classifyPlan(fp.elem, srcField.Type)
 
 		ip.Fields = append(ip.Fields, FieldMapping{
 			SrcField: fp.srcKey,
@@ -297,7 +297,7 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 }
 
 // classifyPlan returns a human-readable action string for a field-level Plan.
-func classifyPlan(p Plan, srcType, dstType reflect.Type) string {
+func classifyPlan(p Plan, srcType reflect.Type) string {
 	if p == nil {
 		// nil elem in fieldPlan means a direct Set (same type, flat).
 		// Struct fields report "deep-copy" even when implemented as a single Set,
