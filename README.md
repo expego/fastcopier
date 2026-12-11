@@ -167,7 +167,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy (including
   nested struct values); nested copiers do not see the outer struct's slices.
 - **`unsafe`** appears in two places only: `engine.go` reads a `reflect.Type`'s data pointer to hash it for the plan
-  cache, and `register.go` casts addressable `reflect.Value`s to typed pointers to call registered copiers without boxing.
+  cache, and `register.go` (with its twin in `genrt/register.go` for generated copiers) casts addressable `reflect.Value`s to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
 - **Channels and funcs are copied by reference.**
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
