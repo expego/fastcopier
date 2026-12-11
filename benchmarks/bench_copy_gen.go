@@ -6,17 +6,16 @@ package benchmarks
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
-	fastcopier.RegisterCopier(CopyBenchSimpleToBenchSimple)
-	fastcopier.RegisterCopier(CopyBenchNestedToBenchNested)
-	fastcopier.RegisterCopier(CopyBenchComplexToBenchComplex)
+	fastcopier.RegisterTaggedCopier(CopyBenchNestedToBenchNested, "fastcopier")
+	fastcopier.RegisterTaggedCopier(CopyBenchComplexToBenchComplex, "fastcopier")
 }
 
 // CopyBenchSimpleToBenchSimple copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
-// fastcopier.Copy(&dst, &src) routes here automatically.
+// It is not registered: fastcopier.Copy already assigns this flat type directly.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchSimpleToBenchSimple(dst *BenchSimple, src *BenchSimple) error {
 	dst.Name = src.Name
@@ -28,14 +27,16 @@ func CopyBenchSimpleToBenchSimple(dst *BenchSimple, src *BenchSimple) error {
 }
 
 // CopyBenchNestedToBenchNested copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
+	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
+	ov1 := cap(dst.Scores) > 0 && (genrt.SlicesOverlap(dst.Scores, src.Scores))
 	dst.ID = src.ID
 	dst.Profile = src.Profile
 	if src.Tags != nil {
-		if cap(dst.Tags) >= len(src.Tags) {
+		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
 		} else {
 			dst.Tags = make([]string, len(src.Tags))
@@ -45,7 +46,7 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 		dst.Tags = nil
 	}
 	if src.Scores != nil {
-		if cap(dst.Scores) >= len(src.Scores) {
+		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) && !ov1 {
 			dst.Scores = dst.Scores[:len(src.Scores)]
 		} else {
 			dst.Scores = make([]int, len(src.Scores))
@@ -58,17 +59,18 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 }
 
 // CopyBenchComplexToBenchComplex copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchComplexToBenchComplex(dst *BenchComplex, src *BenchComplex) error {
+	ov2 := cap(dst.Items) > 0 && (genrt.SlicesOverlap(dst.Items, src.Items))
 	dst.ID = src.ID
 	dst.Name = src.Name
 	if err := CopyBenchNestedToBenchNested(&dst.Nested, &src.Nested); err != nil {
 		return err
 	}
 	if src.Items != nil {
-		if cap(dst.Items) >= len(src.Items) {
+		if dst.Items != nil && cap(dst.Items) >= len(src.Items) && !ov2 {
 			dst.Items = dst.Items[:len(src.Items)]
 		} else {
 			dst.Items = make([]BenchSimple, len(src.Items))

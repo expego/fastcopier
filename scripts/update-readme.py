@@ -9,6 +9,14 @@ Usage:
     bench_nogen.txt  — output of: go test -bench='BenchmarkManual|BenchmarkFastCopier|BenchmarkClone'
                                        -tags fastcopier_no_gen -benchmem -benchtime=3s
 
+Tables are grouped by what the call does, so unlike things are not ranked together:
+    - copy into an existing dst (deep)   FastCopier.Copy vs tiendc/go-deepcopy, encoding/json, manual
+    - clone / new value (deep)           FastCopier.Clone vs huandu/go-clone
+    - shallow libraries                  jinzhu/copier, ulule/deepcopier, mapstructure share slices
+                                         and maps with src, so they are listed apart
+    - upstream suite                     same/different-type struct, adds mohae/deepcopy,
+                                         barkimedes/go-deepcopy and mitchellh/copystructure
+
 The script replaces the content between:
     <!-- BENCHMARK_RESULTS_START -->
     ...
@@ -28,34 +36,48 @@ class BenchResult:
     allocs_op: int = 0
 
 
-# Maps benchmark function name suffix → (display label, sort order)
-# Order within each group determines the row order in the table.
+# lib key -> (display label, sort order, group).
+# Groups: "into" = deep copy into an existing dst, "clone" = deep copy returning a new value,
+# "shallow" = shares slices/maps with src (not a deep copy).
 BENCH_META = {
-    "Manual":                 ("Manual (baseline)",          0),
-    "FastCopier":             ("**FastCopier (with gen)**",  1),
+    "Manual":                 ("Manual (baseline)",                  0, "into"),
+    "FastCopier":             ("**FastCopier.Copy (with gen)**",     1, "into"),
     # "FastCopierReflect" is a synthetic key injected from the no-gen results
-    "FastCopierReflect":      ("FastCopier (pure reflect)",  2),
-    "Clone":                  ("FastCopier.Clone",           3),
-    "HuanduGoClone":          ("huandu/go-clone",            4),
-    "GoDeepCopy":             ("tiendc/go-deepcopy",         5),
-    "JinzhuCopier":           ("jinzhu/copier",              6),
-    "Mapstructure":           ("go-viper/mapstructure",       7),
-    "Deepcopier":             ("ulule/deepcopier",           8),
-    "JSONRoundTrip":          ("encoding/json",              9),
+    "FastCopierReflect":      ("FastCopier.Copy (pure reflect)",     2, "into"),
+    # "FastCopierShared" is a synthetic key injected from BenchmarkFastCopier_DeepShared
+    "FastCopierShared":       ("FastCopier.Copy (preserve sharing)", 3, "into"),
+    "GoDeepCopy":             ("tiendc/go-deepcopy",                 4, "into"),
+    "JSONRoundTrip":          ("encoding/json round trip",           5, "into"),
+    "Clone":                  ("**FastCopier.Clone**",               6, "clone"),
+    "HuanduGoClone":          ("huandu/go-clone",                    7, "clone"),
+    "JinzhuCopier":           ("jinzhu/copier (shallow)",            8, "shallow"),
+    "Mapstructure":           ("go-viper/mapstructure (shallow)",    9, "shallow"),
+    "Deepcopier":             ("ulule/deepcopier (shallow)",        10, "shallow"),
 }
 
-# Which libraries to show in each scenario (allows hiding irrelevant rows per scenario).
-# None means "show all".
-SCENARIO_LIBS = {
-    "Simple":  None,
-    "Nested":  None,
-    "Complex": None,
-    # Deep: show all libs (crashes shown via KNOWN_OMISSIONS); order follows BENCH_META.
-    "Deep": [
-        "Manual", "FastCopier", "Clone",
-        "HuanduGoClone", "GoDeepCopy", "JinzhuCopier",
-        "Mapstructure", "Deepcopier", "JSONRoundTrip",
-    ],
+GROUPS = [
+    ("into", "Copy into an existing dst (deep copy)"),
+    ("clone", "Clone / new value (deep copy)"),
+    ("shallow", "Shallow libraries (slices and maps shared with src; not comparable)"),
+]
+
+# Deep scenario rows, in display order.
+DEEP_LIBS = [
+    "Manual", "FastCopier", "FastCopierShared", "Clone",
+    "HuanduGoClone", "GoDeepCopy", "JinzhuCopier",
+    "Mapstructure", "Deepcopier", "JSONRoundTrip",
+]
+
+# Upstream suite sub-benchmark -> (label, mode, depth), in display order.
+UPSTREAM_LIBS = {
+    "ManualCopy":              ("Manual (baseline)",       "into dst", "deep"),
+    "FastCopier":              ("**FastCopier.Copy**",     "into dst", "deep"),
+    "Go-DeepCopy":             ("tiendc/go-deepcopy",      "into dst", "deep"),
+    "mohae/deepcopy":          ("mohae/deepcopy",          "clone",    "deep"),
+    "barkimedes/deepcopy":     ("barkimedes/go-deepcopy",  "clone",    "deep"),
+    "mitchellh/copystructure": ("mitchellh/copystructure", "clone",    "deep"),
+    "JinzhuCopier":            ("jinzhu/copier",           "into dst", "**shallow**"),
+    "ulule/deepcopier":        ("ulule/deepcopier",        "into dst", "**shallow**"),
 }
 
 # Known failures: (lib_key, scenario) → display string for the ns/op cell.
@@ -71,8 +93,9 @@ KNOWN_OMISSIONS = {
 # Cycle-safety label for the Deep table's extra column.
 CYCLE_BEHAVIOR = {
     "Manual":                 "✅ (explicit)",
-    "FastCopier":             "**✅**",
-    "Clone":                  "✅",
+    "FastCopier":             "**✅ detects (error / skip)**",
+    "FastCopierShared":       "✅ preserves cycles",
+    "Clone":                  "✅ detects (error / skip)",
     "JinzhuCopier":           "⚠️ shallow ptrs",
     "Deepcopier":             "⚠️ shallow ptrs",
     "GoDeepCopy":             "❌",
@@ -87,6 +110,7 @@ SCENARIOS = [
     ("Complex", "Complex Struct (nested + slice of structs + map)"),
     ("Deep",    "Deep Struct (Organisation: 10 employees, circular references)"),
 ]
+STD_SCENARIOS = [("Simple", "Simple"), ("Nested", "Nested"), ("Complex", "Complex")]
 
 
 # ── Parsing ───────────────────────────────────────────────────────────────────
@@ -159,37 +183,27 @@ def vs_label(competitor_ns: float, baseline_ns: float) -> str:
 
 # ── Table builders ────────────────────────────────────────────────────────────
 
-def build_std_table(
-    scenario_key: str,
-    results: dict[tuple[str, str], BenchResult],
-) -> str:
-    """Standard table (Simple / Nested / Complex): ns/op, B/op, allocs/op, vs FastCopier."""
-    header = (
-        "| Library | ns/op | B/op | allocs/op | vs FastCopier |\n"
-        "|---------|------:|-----:|----------:|:-------------:|"
-    )
-    baseline = results.get(("FastCopier", scenario_key))
-    baseline_ns = baseline.ns_op if baseline else 0.0
+def cell(r: Optional[BenchResult]) -> str:
+    if r is None:
+        return "—"
+    return f"{fmt_ns(r.ns_op)} ns · {fmt_int(r.b_op)} B · {fmt_int(r.allocs_op)} allocs"
 
-    allowed = SCENARIO_LIBS.get(scenario_key)  # None = show all
+
+def build_group_table(group: str, results: dict[tuple[str, str], BenchResult]) -> str:
+    """One row per library of the group, one column per Simple/Nested/Complex scenario."""
+    names = [title for _, title in STD_SCENARIOS]
+    header = (
+        "| Library | " + " | ".join(names) + " |\n"
+        "|---------|" + "|".join(["------:"] * len(names)) + "|"
+    )
     rows = []
-    for lib_key, (label, _) in sorted(BENCH_META.items(), key=lambda x: x[1][1]):
-        if allowed is not None and lib_key not in allowed:
+    for lib_key, (label, _, grp) in sorted(BENCH_META.items(), key=lambda x: x[1][1]):
+        if grp != group:
             continue
-        omission = KNOWN_OMISSIONS.get((lib_key, scenario_key))
-        result = results.get((lib_key, scenario_key))
-        if omission:
-            rows.append(f"| {label} | {omission} | — | — | — |")
-        elif result:
-            ns = fmt_ns(result.ns_op)
-            b = fmt_int(result.b_op)
-            a = fmt_int(result.allocs_op)
-            if lib_key == "FastCopier":
-                vs = "**—**"
-            else:
-                vs = vs_label(result.ns_op, baseline_ns)
-            rows.append(f"| {label} | {ns} | {b} | {a} | {vs} |")
-    return header + "\n" + "\n".join(rows)
+        cells = [results.get((lib_key, key)) for key, _ in STD_SCENARIOS]
+        if any(cells):
+            rows.append(f"| {label} | " + " | ".join(cell(c) for c in cells) + " |")
+    return header + "\n" + "\n".join(rows) if rows else ""
 
 
 def build_deep_table(results: dict[tuple[str, str], BenchResult]) -> str:
@@ -198,54 +212,145 @@ def build_deep_table(results: dict[tuple[str, str], BenchResult]) -> str:
         "| Library | ns/op | Handles cycles? |\n"
         "|---------|------:|:---------------:|"
     )
-    allowed = SCENARIO_LIBS["Deep"]
     rows = []
-    for lib_key, (label, _) in sorted(BENCH_META.items(), key=lambda x: x[1][1]):
-        if allowed is not None and lib_key not in allowed:
-            continue
+    for lib_key in DEEP_LIBS:
+        label = BENCH_META[lib_key][0]
         omission = KNOWN_OMISSIONS.get((lib_key, "Deep"))
         result = results.get((lib_key, "Deep"))
         cycle = CYCLE_BEHAVIOR.get(lib_key, "—")
         if omission:
             rows.append(f"| {label} | {omission} | {cycle} |")
         elif result:
-            ns = fmt_ns(result.ns_op)
-            rows.append(f"| {label} | {ns} | {cycle} |")
+            rows.append(f"| {label} | {fmt_ns(result.ns_op)} | {cycle} |")
     return header + "\n" + "\n".join(rows)
+
+
+def parse_upstream(path: str) -> dict[tuple[str, str], BenchResult]:
+    """Return {(variant, sub-benchmark): BenchResult} for BenchmarkUpstream{SameType,DifferentTypes}/*."""
+    pattern = re.compile(
+        r"^BenchmarkUpstream(SameType|DifferentTypes)/(\S+?)(?:-\d+)?\s+"
+        r"\d+\s+([\d.]+)\s+ns/op"
+        r"(?:\s+([\d.]+)\s+B/op)?"
+        r"(?:\s+(\d+)\s+allocs/op)?",
+        re.MULTILINE,
+    )
+    with open(path) as f:
+        text = f.read()
+    out: dict[tuple[str, str], BenchResult] = {}
+    for m in pattern.finditer(text):
+        variant, name, ns, b_op, allocs = m.groups()
+        out[(variant, name)] = BenchResult(
+            ns_op=float(ns),
+            b_op=int(float(b_op)) if b_op else 0,
+            allocs_op=int(allocs) if allocs else 0,
+        )
+    return out
+
+
+def build_upstream_table(upstream: dict[tuple[str, str], BenchResult]) -> str:
+    header = (
+        "| Library | Mode | Copy depth | Same type | Different types |\n"
+        "|---------|------|:----------:|----------:|----------------:|"
+    )
+    rows = []
+    for name, (label, mode, depth) in UPSTREAM_LIBS.items():
+        same = upstream.get(("SameType", name))
+        diff = upstream.get(("DifferentTypes", name))
+        if same or diff:
+            rows.append(f"| {label} | {mode} | {depth} | {cell(same)} | {cell(diff)} |")
+    return header + "\n" + "\n".join(rows) if rows else ""
+
+
+SHALLOW_NOTE = (
+    "> `jinzhu/copier`, `ulule/deepcopier` and `go-viper/mapstructure` return a `dst` whose slices and maps "
+    "share memory with `src`, so on Nested and Complex they skip work the deep copiers do. "
+    "Their numbers say nothing about deep-copy speed."
+)
+
+UPSTREAM_NOTE = (
+    "> The `clone` libraries take no `dst`, so on *Different types* they clone the source type without converting it; "
+    "FastCopier and go-deepcopy convert into a fresh destination struct."
+)
+
+
+def gen_vs_manual_note(results: dict[tuple[str, str], BenchResult], scenario_key: str) -> Optional[str]:
+    """Footer line comparing the codegen path with manual copy, computed from the results."""
+    manual = results.get(("Manual", scenario_key))
+    gen = results.get(("FastCopier", scenario_key))
+    if not manual or not gen or manual.ns_op <= 0:
+        return None
+    ratio = gen.ns_op / manual.ns_op
+    if ratio < 1.0:
+        verdict = "beats manual copy"
+    elif ratio == 1.0:
+        verdict = "is as fast as manual copy"
+    elif ratio < 2.0:
+        verdict = f"is within {(ratio - 1) * 100:.0f}% of manual copy"
+    else:
+        verdict = f"is {ratio:.1f}× slower than manual copy"
+    return (
+        f"> **FastCopier with generated code {verdict} on {scenario_key}** "
+        f"({fmt_ns(gen.ns_op)} vs {fmt_ns(manual.ns_op)} ns/op)."
+    )
 
 
 # ── Section builder ───────────────────────────────────────────────────────────
 
 def build_performance_section(
     results: dict[tuple[str, str], BenchResult],
+    upstream: dict[tuple[str, str], BenchResult],
     cpu: str,
     go_ver: str,
 ) -> str:
     parts = [
-        "FastCopier beats every reflection-based competitor in fair benchmarks across 7 libraries.  ",
+        "Libraries are grouped by what the call does: *copy into an existing dst* and *clone / new value* are "
+        "compared within their own group, and shallow libraries are listed apart because they share slices and "
+        "maps with `src`.  ",
         f"Benchmarks run on {cpu}, {go_ver}, `-benchtime=3s`.\n",
+        "### Simple, Nested and Complex structs\n",
+        "Simple: 5 primitive fields. Nested: struct + slices. Complex: nested struct + slice of structs + map. "
+        "Each cell is ns/op · B/op · allocs/op.\n",
     ]
 
-    for scenario_key, scenario_title in SCENARIOS:
-        parts.append(f"### {scenario_title}\n")
-        if scenario_key == "Deep":
-            parts.append(build_deep_table(results))
-        else:
-            parts.append(build_std_table(scenario_key, results))
-        parts.append("")
+    for group, title in GROUPS:
+        table = build_group_table(group, results)
+        if not table:
+            continue
+        parts += [f"#### {title}\n", table, ""]
+        if group == "shallow":
+            parts += [SHALLOW_NOTE, ""]
 
-    # Footer notes
+    gen_note = gen_vs_manual_note(results, "Complex")
+    if gen_note:
+        parts += [gen_note, ""]
+
+    parts += [f"### {dict(SCENARIOS)['Deep']}\n", build_deep_table(results), ""]
     parts += [
-        "> **FastCopier with generated code matches manual copy on Complex.**",
-        "> FastCopier is the **only** library that both completes the deep copy correctly **and** handles pointer cycles.  ",
+        "> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  ",
+        "> The `FastCopier.Copy` and `Clone` Deep rows use `CircularRefSkip` and copy every reference separately, so shared pointers become independent copies.  ",
+        "> `FastCopier.Copy (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src`.  ",
+        "> That row is the one comparable to `Manual`, which also copies the shared manager once (but each `Department` reference separately).  ",
         "> `⚠️ shallow ptrs` = pointer fields are copied as-is (same address), not recursively cloned.",
         "",
+    ]
+
+    table = build_upstream_table(upstream)
+    if table:
+        parts += [
+            "### Upstream go-deepcopy suite (small struct with a slice and a nested struct)\n",
+            table,
+            "",
+            UPSTREAM_NOTE,
+            "",
+        ]
+
+    parts += [
         "**Allocation notes:**",
-        "- **Structs and slices:** zero allocations on repeated calls (`sync.Pool` + slice capacity reuse)",
+        "- **Structs and slices:** zero allocations on repeated calls into a reused `dst` when they hold no pointers or maps; pointer fields get a fresh pointee on every call",
         "- **Maps:** unavoidable allocation per call (new map required every time)",
-        "- **First call:** allocates the copy plan; all subsequent calls reuse it from the sharded cache",
+        "- **First call:** builds the copy plan; later calls reuse it from the plan cache",
         "",
-        "See [BENCHMARKS.md](BENCHMARKS.md) for the full comparison including the "
+        "See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including the "
         "code-generation tier and safety matrix.",
     ]
 
@@ -301,6 +406,11 @@ def main() -> None:
 
     results = parse_benchmarks(bench_gen)
 
+    # The preserve-sharing Deep run is shown as its own row in the Deep table.
+    shared = results.get(("FastCopier", "DeepShared"))
+    if shared:
+        results[("FastCopierShared", "Deep")] = shared
+
     # Inject pure-reflection FastCopier rows from the no-gen pass (if provided).
     # The no-gen file contains BenchmarkFastCopier_* without codegen registered,
     # so those numbers reflect the pure reflection engine.
@@ -312,7 +422,7 @@ def main() -> None:
                 results[("FastCopierReflect", scenario_key)] = nogen[key]
 
     cpu, go_ver = extract_env(bench_gen)
-    section = build_performance_section(results, cpu, go_ver)
+    section = build_performance_section(results, parse_upstream(bench_gen), cpu, go_ver)
     update_readme(readme, section)
 
 

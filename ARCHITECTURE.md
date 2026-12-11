@@ -24,7 +24,8 @@ validateAndDeref()
 ctxPool.Get()  ←──────────────────────────────────────────────┐
   └── ctx.prepare()                                            │
         ├── ctx.flags  (bitmask: CopyBetweenPtrAndValue,       │
-        │               IgnoreNonCopyableTypes, SkipZeroFields) │
+        │               IgnoreNonCopyableTypes, SkipZeroFields,│
+        │               PreserveSharing)                       │
         └── ctx.cache  (globalCache or per-call simpleCache)    │
               │                                                 │
               ▼                                                 │
@@ -64,7 +65,7 @@ resolvePlan(dstType, srcType)
 │   └── at copy time: unwrap, dispatch to concrete plan
 │
 ├── src/dst is Pointer
-│   ├── *T → *T   ────────────────────────► ptrPlan  (alloc dst if nil, cycle check)
+│   ├── *T → *T   ────────────────────────► ptrPlan  (fresh dst pointee, cycle check)
 │   ├── *T → V    ─── CopyBetweenPtr? ───► derefPlan
 │   └── V  → *T   ─── CopyBetweenPtr? ───► addrPlan (alloc *T, copy V in)
 │
@@ -127,9 +128,9 @@ parseStructFields(srcType)          parseStructFields(dstType)
 | `convertPlan` | T → U | No | `src.Convert(dstType)` |
 | `chanPlan` | chan → chan | No | Shared reference |
 | `skipPlan` | any → any | No | No-op |
-| `ptrPlan` | \*T → \*T | On nil dst | Circular-ref guard |
+| `ptrPlan` | \*T → \*T | Every call (Merge: only if nil; sharing: once per src pointee) | Circular-ref guard, or memo with `WithPreserveSharing` |
 | `derefPlan` | \*T → V | No | Dereferences src |
-| `addrPlan` | V → \*T | Yes (once) | Allocates \*T |
+| `addrPlan` | V → \*T | Every call (Merge: only if nil) | Allocates \*T |
 | `deferredPlan` | T → T | No | Breaks build-time cycles |
 | `ifaceSrcPlan` | iface → T | No | Runtime dispatch |
 | `ifaceDstPlan` | T → iface | Clone alloc | Clones concrete value |
@@ -221,6 +222,15 @@ checkCircularRef(src, ctx)
 ```
 
 `visited` is **lazily allocated** — the map is only created when the first pointer is encountered, not on every `Copy` call.
+
+### Sharing preservation (`WithPreserveSharing`)
+
+With the option on, `prepare` sets `flagBitPreserveSharing`, so these plans are cached apart from plain ones
+and `resolvePlan` skips registered copiers. `ptrPlan` then skips `visited` and uses `ctx.memo`, keyed by
+`(src address, src type, dst type)`: a hit reuses the dst pointer; a miss allocates the dst pointee and records
+it *before* recursing, so a cycle closes on the in-progress copy. `Copy` seeds the memo with `&src → &dst`
+when `src` is passed by pointer. `reset` clears the memo (or drops it above `maxPooledMemo` entries).
+Merge (`SkipZeroFields`) never sets the flag.
 
 ---
 

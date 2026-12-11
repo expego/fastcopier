@@ -1,233 +1,143 @@
 # Benchmark Results
 
+> Dated snapshot (2026-12-11). The tables in the [README](../README.md#performance) are regenerated
+> by CI and are the current numbers; use this file for method, caveats and the safety matrix.
+
 ## Test Environment
 
-- **CPU**: Apple M4
-- **OS**: darwin/arm64
-- **Go Version**: 1.26.2
-- **Benchmark Time**: 3 seconds per test (`-benchtime=3s`)
-- **Method**: All libraries copy the same fully-populated source struct into a zero-value
-  destination — same direction, same data.
+- **CPU**: Apple M4, darwin/arm64, go1.27
+- **Run**: `go test -run='^$' -bench=. -benchmem -benchtime=300ms -count=3` in `benchmarks/`, median of 3.
+  The machine was shared with other jobs, so treat differences under ~15% as noise.
+- **Method**: every library copies the same fully-populated source struct; the *Mode* column says
+  whether it writes into an existing `dst` or returns a new value.
 
 ## Libraries Under Test
 
-| Library | Version | Stars | Notes |
-|---------|---------|-------|-------|
-| **FastCopier** | (this repo) | — | Reflection + plan cache + optional codegen |
-| huandu/go-clone | v1.7.3 | ~900 | Unsafe-accelerated deep clone |
-| tiendc/go-deepcopy | v1.2.1 | ~600 | Reflection-based deep copy |
-| go-viper/mapstructure | v2.5.0 | ~8k | Struct/map decoder (Viper's mapper) |
-| jinzhu/copier | v0.4.0 | ~5.5k | Reflection-based struct mapper |
-| ulule/deepcopier | v0.0.0 | ~1k | Tag-driven struct mapper |
-| encoding/json | stdlib | — | JSON marshal+unmarshal round-trip (common naive pattern) |
+Versions are pinned in [`benchmarks/go.mod`](../benchmarks/go.mod); CI bumps them to latest weekly.
 
-Two FastCopier modes are shown:
+| Library | Mode | Copy depth |
+|---------|------|------------|
+| FastCopier `Copy` | into dst | deep |
+| FastCopier `Clone` | new value | deep |
+| tiendc/go-deepcopy | into dst | deep |
+| huandu/go-clone, mohae/deepcopy, barkimedes/go-deepcopy, mitchellh/copystructure | new value | deep |
+| encoding/json round trip | into dst | deep (via serialization) |
+| jinzhu/copier, ulule/deepcopier, go-viper/mapstructure | into dst | **shallow**: slices and maps are shared with `src` |
 
-| Mode | Description | Build |
-|------|-------------|-------|
-| **FastCopier** | `RegisterCopier` called at `init()` from generated code | *(default)* |
-| **FastCopier (reflect)** | Generated code excluded | `-tags fastcopier_no_gen` |
+Shallow libraries skip the allocation work a deep copy must do, so their rows are not comparable
+with the deep ones.
 
----
+FastCopier `Copy` is measured in two modes: default (generated copiers registered, where the
+generator emits one) and `-tags fastcopier_no_gen` (pure reflection).
 
-## Results
+## Results (ns/op, B/op, allocs/op)
 
-### Simple Struct (5 primitive fields)
+### Copy into an existing dst (deep)
 
-```go
-type BenchSimple struct {
-    Name   string
-    Age    int
-    Email  string
-    Score  float64
-    Active bool
-}
-```
+| Library | Simple | Nested | Complex |
+|---------|-------:|-------:|--------:|
+| Manual (baseline) | 0.253 / 0 / 0 | 18.4 / 96 / 2 | 159 / 568 / 5 |
+| **FastCopier.Copy (with gen)** | 20.4 / 0 / 0 | 34.2 / 0 / 0 | 169 / 336 / 2 |
+| FastCopier.Copy (pure reflect) | 19.4 / 0 / 0 | 156 / 0 / 0 | 384 / 336 / 2 |
+| tiendc/go-deepcopy | 98.7 / 32 / 1 | 291 / 176 / 5 | 669 / 432 / 13 |
+| encoding/json round trip | 553 / 160 / 2 | 1,231 / 400 / 3 | 3,441 / 1,034 / 19 |
 
-| Library | ns/op | B/op | allocs/op | vs FastCopier |
-|---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 0.26 | 0 | 0 | 196× faster |
-| **FastCopier (with gen)** | **51.0** | **0** | **0** | **—** |
-| FastCopier (pure reflect) | 91.5 | 0 | 0 | 1.8× slower |
-| FastCopier.Clone | 76.8 | 128 | 2 | 1.5× slower |
-| huandu/go-clone | 71.7 | 128 | 2 | 1.4× slower |
-| go-viper/mapstructure | 73.5 | 176 | 3 | 1.4× slower |
-| tiendc/go-deepcopy | 99.8 | 32 | 1 | 2.0× slower |
-| encoding/json | 748.9 | 336 | 7 | **15× slower** |
-| jinzhu/copier | 1,254 | 496 | 18 | **25× slower** |
-| ulule/deepcopier | 2,543 | 5,712 | 62 | **50× slower** |
+### Clone / new value (deep)
 
-### Nested Struct (struct + slices)
+| Library | Simple | Nested | Complex |
+|---------|-------:|-------:|--------:|
+| **FastCopier.Clone** | 8.03 / 0 / 0 | 65.2 / 320 / 3 | 244 / 920 / 6 |
+| FastCopier.Clone (pure reflect) | 7.96 / 0 / 0 | 154 / 320 / 3 | 391 / 920 / 6 |
+| huandu/go-clone | 68.7 / 128 / 2 | 182 / 480 / 7 | 768 / 1,568 / 21 |
 
-```go
-type BenchNested struct {
-    ID      int
-    Profile BenchSimple
-    Tags    []string   // 3 elements
-    Scores  []int      // 5 elements
-}
-```
+### Shallow libraries (not comparable)
 
-| Library | ns/op | B/op | allocs/op | vs FastCopier |
-|---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 24.3 | 96 | 2 | 2.4× faster |
-| **FastCopier (with gen)** | **57.3** | **0** | **0** | **—** |
-| FastCopier (pure reflect) | 156.4 | 0 | 0 | 2.7× slower |
-| go-viper/mapstructure | 94.8 | 288 | 4 | 1.7× slower |
-| FastCopier.Clone | 115.6 | 320 | 4 | 2.0× slower |
-| huandu/go-clone | 194.3 | 480 | 7 | 3.4× slower |
-| tiendc/go-deepcopy | 266.0 | 176 | 5 | 4.6× slower |
-| jinzhu/copier | 1,057 | 600 | 16 | **18× slower** |
-| encoding/json | 1,732 | 608 | 13 | **30× slower** |
-| ulule/deepcopier | 1,820 | 3,744 | 41 | **32× slower** |
+| Library | Simple | Nested | Complex |
+|---------|-------:|-------:|--------:|
+| go-viper/mapstructure | 66.9 / 176 / 3 | 91.9 / 288 / 4 | 104 / 352 / 4 |
+| jinzhu/copier | 1,174 / 496 / 18 | 994 / 600 / 16 | 1,237 / 720 / 18 |
+| ulule/deepcopier | 2,481 / 5,712 / 62 | 1,748 / 3,744 / 41 | 2,517 / 5,712 / 62 |
 
-### Complex Struct (nested + slice of structs + map)
+mapstructure leads on Complex only because it reuses the `map[string]string` instead of copying it.
+FastCopier with generated code is at parity with the hand-written copy on Complex; its 2 allocs are
+the new map.
 
-```go
-type BenchComplex struct {
-    ID       int
-    Name     string
-    Nested   BenchNested
-    Items    []BenchSimple     // 3 elements
-    Metadata map[string]string // 3 entries
-}
-```
+Struct shapes (`benchmarks/bench_types.go`): Simple is 5 scalar fields; Nested adds a `Simple`, a
+3-element `[]string` and a 5-element `[]int`; Complex adds a `[]Simple` (3), a `map[string]string`
+(3) and a Nested.
 
-| Library | ns/op | B/op | allocs/op | vs FastCopier |
-|---------|------:|-----:|----------:|:-------------:|
-| Manual (baseline) | 158.5 | 568 | 5 | on-par |
-| **FastCopier (with gen)** | **169.3** | **336** | **2** | **—** |
-| go-viper/mapstructure¹ | 107.7 | 352 | 4 | 1.6× faster |
-| FastCopier (pure reflect) | 393.6 | 96 | 6 | 2.3× slower |
-| FastCopier.Clone | 275.9 | 920 | 7 | 1.6× slower |
-| tiendc/go-deepcopy | 683.4 | 432 | 13 | 4.0× slower |
-| huandu/go-clone | 815.7 | 1,568 | 21 | 4.8× slower |
-| jinzhu/copier | 1,288 | 720 | 18 | **7.6× slower** |
-| ulule/deepcopier | 2,583 | 5,712 | 62 | **15× slower** |
-| encoding/json | 4,626 | 1,432 | 35 | **27× slower** |
-
-> ¹ `go-viper/mapstructure` appears faster here because it **shares** the `map[string]string`
-> reference instead of deep-copying it. FastCopier allocates and populates a new map, which
-> is the correct behaviour for a deep copy. When correctness matters, mapstructure's speed
-> advantage disappears.
-
-> **FastCopier with generated code (169 ns) is statistically at parity with manual copy (158 ns).**  
-> The 2 allocs come from `map[string]string` creation — unavoidable without map reuse.
-
-### Deep Struct (Organisation: 10 employees, nested pointers, maps, circular refs)
-
-```go
-type Organisation struct {
-    ID          int
-    Name        string
-    Founded     int
-    Departments []Department      // 3 entries; each Department.Manager *Employee
-    Employees   []Employee        // 10 entries; each Employee.ReportsTo *Employee (cycle!)
-    Metadata    map[string]string
-    HeadOffice  Address
-}
-```
+### Deep (Organisation: 10 employees, nested pointers, maps, pointer cycles)
 
 | Library | ns/op | B/op | allocs/op | Handles cycles? |
-|---------|------:|-----:|----------:|:-----------:|
-| Manual (baseline) | 827.4 | 4,936 | 20 | ✅ (explicit) |
-| **FastCopier** | **991.3** | **1,104** | **18** | **✅** |
-| FastCopier.Clone | 1,053 | 1,425 | 20 | ✅ |
-| jinzhu/copier | 1,887 | 704 | 22 | ⚠️ shallow ptrs |
-| ulule/deepcopier | 4,428 | 10,496 | 114 | ⚠️ shallow ptrs |
-| tiendc/go-deepcopy | ❌ stack overflow | — | — | ❌ |
-| go-viper/mapstructure | ❌ stack overflow | — | — | ❌ |
-| huandu/go-clone | ❌ stack overflow | — | — | ❌ |
-| encoding/json | ❌ infinite loop | — | — | ❌ |
+|---------|------:|-----:|----------:|:---------------:|
+| Manual (baseline) | 3,121 | 14,552 | 104 | explicit |
+| FastCopier.Copy (`CircularRefSkip`, reused dst) | 15,496 | 21,001 | 183 | detects (error / skip) |
+| FastCopier.Clone (`CircularRefSkip`) | 14,863 | 25,819 | 226 | detects (error / skip) |
+| FastCopier.Copy (`WithPreserveSharing`, reused dst) | 6,772 | 4,450 | 29 | rebuilds cycles |
+| FastCopier.Clone (`WithPreserveSharing`) | 5,669 | 9,268 | 72 | rebuilds cycles |
+| jinzhu/copier (shallow) | 1,714 | 704 | 22 | shallow pointers |
+| ulule/deepcopier (shallow) | 4,175 | 10,496 | 114 | shallow pointers |
+| tiendc/go-deepcopy, huandu/go-clone, go-viper/mapstructure | stack overflow | | | no guard |
+| encoding/json | infinite loop | | | no guard |
 
-> **Cycle column notes:**
-> - ✅ **True deep copy** with cycle detection — pointer targets are recursively copied; revisited pointers reuse the already-copied target.
-> - ⚠️ **Shallow pointers** — pointer fields are copied as raw pointer values (same address). The pointed-to data is shared, not cloned. These libraries "succeed" because they never recurse into the pointed-to struct.
-> - ❌ **Crash / hang** — no cycle guard; stack overflows or infinite loops on the `Employee.ReportsTo *Employee` cycle.
->
-> FastCopier is the **only** library that both completes the deep copy correctly *and* handles pointer cycles.
+The default copy expands every reference separately, so shared pointers become independent copies;
+`Manual` copies the shared manager once but each `Department` reference separately. The
+`WithPreserveSharing` rows reproduce the source graph exactly and are the ones to compare with
+`Manual`. Shallow libraries "succeed" only because they never recurse into the pointed-to structs.
+go-deepcopy and go-clone were re-checked against their pinned versions and still overflow the stack.
+
+### Upstream go-deepcopy suite (small struct with a slice and a nested struct)
+
+| Library | Mode | Depth | Same type | Different types |
+|---------|------|:-----:|----------:|----------------:|
+| Manual (baseline) | into dst | deep | 19.5 / 80 / 1 | 23.3 / 80 / 1 |
+| **FastCopier.Copy** | into dst | deep | 119 / 192 / 2 | 457 / 288 / 2 |
+| tiendc/go-deepcopy | into dst | deep | 309 / 248 / 4 | 487 / 344 / 4 |
+| mohae/deepcopy | new value | deep | 721 / 640 / 26 | 1,299 / 1,216 / 43 |
+| barkimedes/go-deepcopy | new value | deep | 900 / 888 / 13 | 1,520 / 1,464 / 15 |
+| mitchellh/copystructure | new value | deep | 3,574 / 4,552 / 116 | 6,467 / 7,784 / 196 |
+| jinzhu/copier | into dst | shallow | 4,128 / 824 / 39 | 8,173 / 1,456 / 73 |
+| ulule/deepcopier | into dst | shallow | 15,785 / 44,720 / 484 | 17,441 / 50,704 / 548 |
+
+Each iteration copies into a fresh zero `dst`, so FastCopier allocates its slice here; the
+"new value" libraries clone the source type without converting it, even on *Different types*.
 
 ---
 
 ## Code-Generation Tier (FastCopier-specific)
 
-Running the generated copy functions directly (bypassing the `fastcopier.Copy` dispatch):
-
 | Benchmark | ns/op | B/op | allocs/op |
 |-----------|------:|-----:|----------:|
-| GeneratedDirect_Simple | 0.25 | 0 | 0 |
-| Generated_Via_Copy_Simple | 49.4 | 0 | 0 |
-| GeneratedDirect_Nested | 5.03 | 0 | 0 |
-| Generated_Via_Copy_Nested | 54.9 | 0 | 0 |
-| GeneratedDirect_Complex | 116.4 | 336 | 2 |
-| Generated_Via_Copy_Complex | 165.7 | 336 | 2 |
+| GeneratedDirect_Simple | 0.252 | 0 | 0 |
+| Generated_Via_Copy_Simple | 19.8 | 0 | 0 |
+| GeneratedDirect_Nested | 5.09 | 0 | 0 |
+| Generated_Via_Copy_Nested | 34.3 | 0 | 0 |
+| GeneratedDirect_Complex | 114 | 336 | 2 |
+| Generated_Via_Copy_Complex | 157 | 336 | 2 |
 
-The `~50 ns` overhead in `Via_Copy` vs `Direct` is the cost of the `sync.Map` registry lookup in `resolvePlan`. Callers who need sub-nanosecond copies can call the generated `CopyXtoY` function directly.
+The gap between `Direct` and `Via_Copy` is plan lookup and dispatch inside `Copy`. Calling the
+generated `CopyXToY` function (or the helpers in package `genrt`) directly skips it.
+`fastcopier-gen` registers no copier for same-type flat, tag-free structs, because the engine's
+whole-value assignment is already faster.
 
 ---
 
 ## Key Optimizations
 
-### 1. Flat struct fast path
-
-Structs whose every field is a scalar (no slices, maps, pointers, interfaces, or channels)
-are detected once at plan-build time and classified as *flat*. Their copy reduces to a
-**single `reflect.Value.Set` call** instead of N per-field calls:
-
-```go
-if dstType == srcType && isFlatType(srcType) {
-    return defaultAssignPlan, nil  // one Set() replaces N field plans
-}
-```
-
-The same check applies inside `buildFieldPlan`: a flat struct field (e.g. `Profile BenchSimple`
-inside `BenchNested`) also uses a direct `Set` with no inner-plan dispatch.
-
-### 2. Flat-struct-slice bulk copy
-
-Slices whose element type is flat (including `[]FlatStruct`, `[]string`, `[]int`, etc.) are
-bulk-copied with a single `reflect.Copy` call — equivalent to the built-in `copy` — instead
-of element-by-element iteration:
-
-```go
-if dstElem == srcElem && isFlatType(srcElem) {
-    p.bulkCopy = true   // uses reflect.Copy for the entire slice
-}
-```
-
-### 3. `sync.Pool` for Context (eliminates alloc/call)
-
-```go
-var ctxPool = sync.Pool{New: func() any { return &Context{...} }}
-```
-
-### 4. Lazy circular-reference map (eliminates alloc/call for non-pointer structs)
-
-```go
-if c.ctx.visited == nil {
-    c.ctx.visited = make(map[uintptr]bool, 4)
-}
-```
-
-### 5. In-place slice resize (eliminates alloc on repeated copies)
-
-```go
-if dst.Cap() >= srcLen {
-    dst.SetLen(srcLen)
-    reflect.Copy(dst, src)
-    return nil
-}
-```
-
-### 6. `RegisterCopier` / code generation (optional, maximum performance)
-
-```go
-fastcopier.RegisterCopier(func(dst, src *BenchSimple) error { *dst = *src; return nil })
-```
-
-`fastcopier-gen` generates these registrations automatically from Go source types.
-`fastcopier.Copy` checks the registry first (one `sync.Map` lookup) and dispatches to the
-registered function, bypassing the reflection engine entirely.
+- **Flat types**: structs and slices of scalars (and flat structs) are detected once at plan-build
+  time; a same-type, tag-free flat struct is assigned whole, and `Clone` of one returns the value.
+  Slices of flat elements are bulk-copied.
+- **Lock-free plan table**: the plan cache is a copy-on-write table, so lookups take no lock.
+- **Context-free fast paths**: option-free `Copy` / `Clone` skip the pooled `Context` when the plan
+  never reads it.
+- **Slice reuse**: a `dst` slice with enough capacity is overwritten in place, guarded by a single-pass
+  overlap check against `src` and sibling `dst` slices.
+- **Fresh-dst assignment**: a destination that owns no reusable arrays gets one whole-struct assignment
+  plus a deep copy of its reference fields.
+- **Cycle tracking**: in-progress pointers live in a small fixed path stack and spill to a map only
+  for deeper graphs.
+- **Generated copiers**: `fastcopier-gen` emits plain field assignments registered at `init()`;
+  `Copy` dispatches to them when the tag key matches.
 
 ---
 
@@ -235,11 +145,10 @@ registered function, bypassing the reflection engine entirely.
 
 | Feature | FastCopier | go-deepcopy | go-clone | mapstructure | jinzhu/copier | ulule |
 |---------|:----------:|:-----------:|:--------:|:------------:|:-------------:|:-----:|
-| Circular reference detection | ✅ | ❌ crash | ❌ crash | ❌ crash | ⚠️ shallow | ⚠️ shallow |
-| True deep copy of pointers | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Zero allocations (no maps) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Flat struct fast path | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Embedded struct promotion | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Struct tag support | ✅ | ✅ | — | ✅ | ✅ | ✅ |
-| No code generation needed | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Optional code generation | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Circular reference detection | detects (error / skip) | crash | crash | crash | shallow | shallow |
+| True deep copy of pointers | yes | yes | yes | no | no | no |
+| Zero allocations (no maps) | yes | no | no | no | no | no |
+| Flat struct fast path | yes | no | no | no | no | no |
+| Embedded struct promotion | yes | yes | yes | yes | yes | yes |
+| Struct tag support | yes | yes | — | yes | yes | yes |
+| Optional code generation | yes | no | no | no | no | no |

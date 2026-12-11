@@ -1,3 +1,5 @@
+//go:build !fastcopier_no_gen
+
 package gentest_test
 
 // Tests for the generated copy functions in copy_gen.go and copy_user_gen.go.

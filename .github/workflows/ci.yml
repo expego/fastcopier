@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    # Benchmark-only README refreshes don't need tests.
+    paths-ignore: [README.md]
+  pull_request:
+    branches: [master]
+    paths-ignore: [README.md]
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    name: Library (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest supported (go.mod floor) and latest stable.
+        go: ["1.27.x", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (race)
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -1
+
+      - name: Test (reflection engine only)
+        run: go test -tags fastcopier_no_gen -count=1 ./...
+
+  generator:
+    name: fastcopier-gen
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cmd/fastcopier-gen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/fastcopier-gen/go.mod
+          cache-dependency-path: cmd/fastcopier-gen/go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...

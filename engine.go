@@ -11,6 +11,7 @@ type planKey struct {
 	dstType reflect.Type
 	srcType reflect.Type
 	flags   uint8
+	tagGen  uint32 // default-tag generation; see SetDefaultTagName
 }
 
 // planCache is the interface satisfied by both shardedCache (global, concurrent-safe)
@@ -130,8 +131,8 @@ func isFlatType(t reflect.Type) bool {
 func computeFlatType(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Struct:
-		for i := 0; i < t.NumField(); i++ {
-			if !isFlatType(t.Field(i).Type) {
+		for field := range t.Fields() {
+			if !isFlatType(field.Type) {
 				return false
 			}
 		}
@@ -179,13 +180,16 @@ const (
 	//   3 — IgnoreNonCopyableTypes
 	//   4 — unused (reserved)
 	//   5 — SkipZeroFields
-	//   6,7 — unused (reserved)
+	//   6 — unused (reserved)
+	//   7 — PreserveSharing
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
 	// regular Copy plans.  The flat-struct fast path must be skipped when this flag
 	// is set so that per-field zero checks are evaluated at runtime.
 	flagBitSkipZeroFields = 5
+	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
+	flagBitPreserveSharing = 7
 )
 
 func defaultCtx() *Context {
@@ -195,6 +199,8 @@ func defaultCtx() *Context {
 }
 
 func (ctx *Context) prepare() {
+	ts := defaultTagState.Load()
+	ctx.defTag, ctx.tagGen = ts.name, ts.gen
 	if ctx.UseGlobalCache {
 		ctx.cache = globalCache
 	} else {
@@ -211,20 +217,63 @@ func (ctx *Context) prepare() {
 	if ctx.SkipZeroFields {
 		ctx.flags |= 1 << flagBitSkipZeroFields
 	}
+	if ctx.PreserveSharing && !ctx.SkipZeroFields {
+		ctx.flags |= 1 << flagBitPreserveSharing
+	}
 }
 
+// sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
+func (ctx *Context) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
+
 func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
-	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags}
+	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags, tagGen: ctx.tagGen}
 }
 
 // resolvePlan selects or builds the appropriate Plan for (dstType, srcType).
 // It delegates to focused sub-functions for each source kind to keep each
 // decision path short and independently readable.
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
-	// ① User-registered zero-reflection copier — highest priority.
-	// Registered functions bypass the plan cache and the entire reflection engine.
-	if p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType}); ok {
-		return p.(Plan), nil
+	if !ctx.tableEligible() {
+		return resolvePlanSlow(ctx, dstType, srcType)
+	}
+	if e := tableGet(dstType, srcType, ctx.flags, ctx.tagGen); e != nil {
+		return e.plan, nil
+	}
+	epoch := planEpoch.Load()
+	top := ctx.resolveDepth == 0
+	ctx.resolveDepth++
+	p, err := resolvePlanSlow(ctx, dstType, srcType)
+	ctx.resolveDepth--
+	// Only outermost results are stored: nested builds would turn first use into repeated table copies.
+	if err == nil && top && len(ctx.building) == 0 {
+		if _, deferred := p.(*deferredPlan); !deferred {
+			tableInsert(epoch, dstType, srcType, ctx.flags, ctx.tagGen, p)
+		}
+	}
+	return p, err
+}
+
+// tableEligible reports whether ctx's plans are fully described by the table key.
+func (ctx *Context) tableEligible() bool {
+	return ctx.fieldMask == nil && ctx.TagName == "" && ctx.cache == planCache(globalCache)
+}
+
+// registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
+// Merge, WithFields and sharing cannot be honoured by registered functions, so they skip it.
+func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (Plan, bool) {
+	if ctx.SkipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
+		return nil, false
+	}
+	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
+	if !ok || !registeredPlanApplies(p.(Plan), ctx) {
+		return nil, false
+	}
+	return p.(Plan), true
+}
+
+func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
+		return p, nil
 	}
 
 	key := ctx.keyFor(dstType, srcType)
@@ -253,6 +302,15 @@ func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
 		return resolveIfaceSrcPlan(ctx, key, dstType, srcType)
 	}
 
+	// Pointer/slice/array/map plans can recurse through their own element type.
+	if buildsAggregate(srcKind, dstKind) {
+		if ctx.isBuilding(key) {
+			return &deferredPlan{dstType: dstType, srcType: srcType}, nil
+		}
+		ctx.markBuilding(key)
+		defer ctx.unmarkBuilding(key)
+	}
+
 	// Pointer kinds.
 	if srcKind == reflect.Pointer || dstKind == reflect.Pointer {
 		return resolvePointerPlan(ctx, key, dstType, srcType, dstKind, srcKind)
@@ -275,6 +333,28 @@ func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
 
 	return nonCopyable(ctx, dstType, srcType)
 }
+
+func buildsAggregate(srcKind, dstKind reflect.Kind) bool {
+	switch srcKind { //nolint:exhaustive
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return true
+	}
+	return dstKind == reflect.Pointer
+}
+
+func (ctx *Context) isBuilding(key planKey) bool {
+	_, busy := ctx.building[key]
+	return busy
+}
+
+func (ctx *Context) markBuilding(key planKey) {
+	if ctx.building == nil {
+		ctx.building = make(map[planKey]struct{}, 4)
+	}
+	ctx.building[key] = struct{}{}
+}
+
+func (ctx *Context) unmarkBuilding(key planKey) { delete(ctx.building, key) }
 
 // resolveScalarPlan handles scalar and func source types.
 func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
@@ -356,6 +436,11 @@ func resolveSlicePlan(ctx *Context, key planKey, dstType, srcType reflect.Type, 
 // resolveStructSrcPlan handles a struct source type copying to a struct or map dst.
 func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind, found bool) (Plan, error) {
 	if dstKind == reflect.Struct {
+		// Reflection cannot set unexported fields one by one, so all-unexported types are copied whole.
+		if dstType == srcType && isOpaqueStruct(srcType) {
+			ctx.cache.set(key, defaultOpaquePlan)
+			return defaultOpaquePlan, nil
+		}
 		// Fast path: same type, every field is flat → a single Set is a correct deep copy.
 		// Flat types have no heap-allocated fields (no slices, maps, pointers, interfaces,
 		// channels), so Set is equivalent to a manual field-by-field assignment and avoids
@@ -366,7 +451,8 @@ func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Ty
 		//   • fieldMask (WithFields) needs to skip fields not in the mask.
 		if dstType == srcType && isFlatType(srcType) &&
 			ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
-			ctx.fieldMask == nil {
+			ctx.fieldMask == nil &&
+			!typeHasTag(srcType, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
 			ctx.cache.set(key, defaultAssignPlan)
 			return defaultAssignPlan, nil
 		}

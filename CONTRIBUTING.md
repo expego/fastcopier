@@ -9,8 +9,11 @@ Thank you for considering a contribution! This document describes how to set up 
 ```
 fastcopier/
 ├── fastcopier.go         # Public API: Copy, Clone, Map, Merge, Inspect, MustRegister
-├── engine.go             # Plan cache (64-shard), isFlatType, resolvePlan
-├── plans.go              # Leaf plans: assign, convert, skip, ptr, iface, deferred
+├── engine.go             # Plan resolution, isFlatType, plan-cache keys
+├── plan_table.go         # Lock-free copy-on-write plan table
+├── plans.go              # Leaf plans, cycle tracking (path stack + map)
+├── plan_typed.go         # Typed plans for flat slices and maps
+├── slice_guard.go        # Overlap guard for dst slice reuse
 ├── plan_struct.go        # structPlan — struct→struct field-by-field copy
 ├── plan_slice.go         # slicePlan — slice/array copy with bulk-copy fast path
 ├── plan_map.go           # mapPlan — map→map copy
@@ -19,18 +22,22 @@ fastcopier/
 ├── fields.go             # Struct field parsing, tag application, embedded struct support
 ├── inspect.go            # Inspect / InspectPlan — audit copy plans without executing
 ├── register.go           # RegisterCopier — zero-reflection custom copy registration
+├── bridge.go             # Hooks that hand the unexported engine to genrt
 ├── errors.go             # Sentinel errors and CopyError
+├── genrt/                # Runtime for generated code (context, cycle tracking, overlap checks)
 ├── cmd/fastcopier-gen/   # Optional CLI code generator (separate Go module)
 ├── benchmarks/           # Competitor benchmarks (separate Go module)
-└── internal/gentest/     # Types used to validate code generator output
+├── internal/genbridge/   # Hook variables linking package fastcopier to genrt
+├── internal/gentest/     # Generated-code fixtures and parity tests
+└── internal/fuzzref/     # Reference deep copy for differential fuzzing
 ```
 
 ---
 
 ## Requirements
 
-- Go 1.21 or later
-- No external dependencies (the core library is pure stdlib)
+- Go 1.27 or later (all three modules; older toolchains are not supported)
+- No external dependencies in the root module (pure stdlib)
 
 ---
 
@@ -58,22 +65,35 @@ go test -cover ./...
 
 # Race detector
 go test -race ./...
+
+# Reflection engine only (generated copiers excluded)
+go test -tags fastcopier_no_gen ./...
+
+# Code generator (separate module)
+cd cmd/fastcopier-gen && go test ./...
 ```
+
+Tests under `internal/gentest` that call generated functions carry `//go:build !fastcopier_no_gen`;
+keep new engine-only tests buildable under the tag.
 
 ## Running Benchmarks
 
-The core library has a single registered-copier benchmark:
+The root module has one registered-copier benchmark:
 
 ```bash
 go test -bench=. -benchmem -benchtime=3s -run='^$'
 ```
 
-For the full competitor comparison suite (requires a separate module):
+For the competitor comparison suite (separate module; also run with `-tags fastcopier_no_gen`
+to measure the pure reflection engine):
 
 ```bash
 cd benchmarks
 go test -bench=. -benchmem -benchtime=3s -count=1
 ```
+
+README tables are regenerated from this output by CI (`scripts/update-readme.py`); do not edit
+them by hand. `docs/BENCHMARKS.md` is a dated snapshot.
 
 ## Running go vet
 
@@ -99,7 +119,8 @@ go vet ./...
 - Tests that exercise the public API live in `*_test.go` files with `package fastcopier_test`.
 - Internal/white-box tests live in files with `package fastcopier`.
 - Example tests (`Example*`) serve as both documentation and correctness checks.
-- Target: maintain or improve the current statement coverage (currently ~85%).
+- Core logic keeps at least 80% statement coverage (`go test -cover ./...`).
+- Behaviour that generated copiers share with the engine needs a parity test in `internal/gentest`.
 
 ### Plans and the Plan interface
 
@@ -112,10 +133,13 @@ When adding support for a new type pair:
 
 ### Performance
 
-If your change touches the hot path (struct copy of the same type pair), run the benchmarks before and after and include the results in your PR description.
+If your change touches a hot path (struct or slice copy, plan lookup, cycle checks), run the
+benchmarks before and after, with and without `-tags fastcopier_no_gen`, and include both in your PR
+description.
 
 ```bash
-go test -bench=BenchmarkRegisteredCopier -benchmem -benchtime=3s -count=5
+cd benchmarks
+go test -run='^$' -bench='BenchmarkFastCopier|BenchmarkClone' -benchmem -benchtime=1s -count=5
 ```
 
 ---
@@ -124,7 +148,7 @@ go test -bench=BenchmarkRegisteredCopier -benchmem -benchtime=3s -count=5
 
 1. Fork the repository and create a branch from `master`.
 2. Make your changes.
-3. Run `go test ./...` and `go vet ./...` — both must pass.
+3. Run `go vet ./...`, `go test ./...`, `go test -tags fastcopier_no_gen ./...` and, if you touched the generator, `cd cmd/fastcopier-gen && go test ./...` — all must pass.
 4. Open a pull request with a clear description of what the change does and why.
 
 ---

@@ -42,7 +42,9 @@ func BenchmarkGenerated_Via_Copy_Simple(b *testing.B) {
 	var dst BenchSimple
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -53,7 +55,9 @@ func BenchmarkGeneratedDirect_Simple(b *testing.B) {
 	var dst BenchSimple
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = CopyBenchSimpleToBenchSimple(&dst, &src)
+		if err := CopyBenchSimpleToBenchSimple(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -71,7 +75,9 @@ func BenchmarkGenerated_Via_Copy_Nested(b *testing.B) {
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -86,7 +92,9 @@ func BenchmarkGeneratedDirect_Nested(b *testing.B) {
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = CopyBenchNestedToBenchNested(&dst, &src)
+		if err := CopyBenchNestedToBenchNested(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -110,7 +118,9 @@ func BenchmarkGenerated_Via_Copy_Complex(b *testing.B) {
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = fastcopier.Copy(&dst, &src)
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -133,6 +143,8 @@ func BenchmarkGeneratedDirect_Complex(b *testing.B) {
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = CopyBenchComplexToBenchComplex(&dst, &src)
+		if err := CopyBenchComplexToBenchComplex(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
