@@ -317,6 +317,11 @@ func TestSelfCopyKeepsData(t *testing.T) {
 			s := []reusePair{{A: []int{1}, B: []int{2}}}
 			return s, Copy(&s, &s)
 		}, "[{[1] [2]}]"},
+		{"nested map, pointer and slices", func() (any, error) {
+			x := fwNewPlain()
+			err := Copy(&x, &x)
+			return reflect.DeepEqual(x, fwNewPlain()), err
+		}, "true"},
 		{"merge", func() (any, error) { x := reusePair{A: []int{1}, B: []int{2}}; return x, Merge(&x, &x) }, "{[1] [2]}"},
 		{"struct map", func() (any, error) {
 			x := regSelfMapHolder{M: map[string]int{"a": 1}}
