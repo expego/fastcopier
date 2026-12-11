@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-type revTG struct {
-	A int
-	B int `fastcopier:"-"`
-}
-
-type revHasArr struct{ Arr [2]revTG }
-
 type revUbase struct {
 	S []int
 	n int
@@ -20,39 +13,6 @@ type revUbase struct {
 type revEUP struct {
 	*revUbase
 	X int
-}
-
-func TestReviewTagsInsideArrays(t *testing.T) {
-	t.Run("struct with array field", func(t *testing.T) {
-		src := revHasArr{Arr: [2]revTG{{1, 2}, {3, 4}}}
-		var dst revHasArr
-		if err := Copy(&dst, &src); err != nil {
-			t.Fatal(err)
-		}
-		if want := (revHasArr{Arr: [2]revTG{{1, 0}, {3, 0}}}); dst != want {
-			t.Fatalf("dst = %+v, want %+v", dst, want)
-		}
-	})
-	t.Run("slice of arrays", func(t *testing.T) {
-		src := [][2]revTG{{{1, 2}, {3, 4}}}
-		var dst [][2]revTG
-		if err := Copy(&dst, &src); err != nil {
-			t.Fatal(err)
-		}
-		if want := [2]revTG{{1, 0}, {3, 0}}; len(dst) != 1 || dst[0] != want {
-			t.Fatalf("dst = %+v, want %+v", dst, want)
-		}
-	})
-	t.Run("array of arrays top level", func(t *testing.T) {
-		src := [][1][2]revTG{{[2]revTG{{1, 2}, {3, 4}}}}
-		var dst [][1][2]revTG
-		if err := Copy(&dst, &src); err != nil {
-			t.Fatal(err)
-		}
-		if dst[0][0][1].B != 0 || dst[0][0][1].A != 3 {
-			t.Fatalf("dst = %+v", dst)
-		}
-	})
 }
 
 func TestReviewUnexportedEmbeddedPointer(t *testing.T) {

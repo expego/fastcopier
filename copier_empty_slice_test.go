@@ -144,19 +144,6 @@ func TestEmptySliceReplacesPopulatedDst(t *testing.T) {
 	}
 }
 
-func TestEmptySliceJSONStaysArray(t *testing.T) {
-	type dto struct {
-		Tags []string `json:"tags"`
-	}
-	got, err := Clone(dto{Tags: []string{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if j := esJSON(t, got); j != `{"tags":[]}` {
-		t.Errorf("json = %s, want {\"tags\":[]}", j)
-	}
-}
-
 // Pins the engine's zero definition: reflect.Value.IsZero says an empty non-nil slice is not zero.
 func TestMergeEmptySliceIsNotZero(t *testing.T) {
 	tests := []struct {

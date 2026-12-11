@@ -206,6 +206,8 @@ func TestRegressionContainersOfFlatStructHonourIgnoreTag(t *testing.T) {
 		{"map of arrays", func() (any, error) {
 			return copyOf(map[string][1]regFlatTagged{"k": {a(1, 2)}})
 		}, map[string][1]regFlatTagged{"k": {a(1, 0)}}},
+		{"array of arrays", func() (any, error) { return copyOf([][1][2]regFlatTagged{{{a(1, 2), a(3, 4)}}}) },
+			[][1][2]regFlatTagged{{{a(1, 0), a(3, 0)}}}},
 		{"pointer field", func() (any, error) {
 			return copyOf(struct{ P *regFlatTagged }{&regFlatTagged{1, 2}})
 		}, struct{ P *regFlatTagged }{&regFlatTagged{1, 0}}},

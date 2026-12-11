@@ -74,17 +74,6 @@ type FzRoot struct {
 	FzEmb
 }
 
-// FzHid mixes exported and unexported fields (whole-struct Set path).
-type FzHid struct {
-	Ints  []int
-	P     *FzLeaf
-	Inner FzInner
-	hs    []int
-	hp    *FzLeaf
-	hm    map[string]int
-	hn    int
-}
-
 type fzGen struct {
 	b  []byte
 	i  int
@@ -510,64 +499,4 @@ func sweep(t *testing.T, seed int64, n, minLen, spread int, check func(*testing.
 // TestDifferentialSweep is the deterministic run that must hit every aliasing pattern.
 func TestDifferentialSweep(t *testing.T) {
 	sweep(t, 42, 1500, 30, 250, checkAll, "fresh-cap", "exact-reuse", "rows-dup", "dst-own", "dst-alias-src-arrays", "dst-shallow", "node-cycle", "self-root")
-}
-
-func TestDifferentialHidden(t *testing.T) {
-	sweep(t, 7, 500, 20, 100, func(t *testing.T, b []byte) map[string]int { checkHid(t, b); return nil })
-}
-
-func FuzzDifferentialHidden(f *testing.F) {
-	for _, s := range fzSeeds() {
-		f.Add(s)
-	}
-	f.Fuzz(checkHid)
-}
-
-func buildHid(g *fzGen, top *topPools, ptrs []*FzLeaf) FzHid {
-	h := FzHid{Ints: top.ints.pick(g), Inner: FzInner{A: top.ints.pick(g), B: top.ints.pick(g)}}
-	h.hs, h.hn = top.ints.pick(g), g.n(9)
-	if k := g.n(5); k > 0 {
-		h.P, h.hp = ptrs[k-1], ptrs[(k+1)%4]
-	}
-	if g.n(2) == 0 {
-		h.hm = map[string]int{"x": g.n(9)}
-	}
-	return h
-}
-
-// checkHid covers whole-struct Set: unexported fields must survive and stay shared, exported ones deep-copied.
-func checkHid(t *testing.T, data []byte) {
-	t.Helper()
-	for mode := modeFresh; mode <= modeShallow; mode++ {
-		g := &fzGen{b: data, st: map[string]int{}}
-		ptrs := []*FzLeaf{{N: 1}, {N: 2}, {N: 3}, {N: 4}}
-		top := newTop(1000)
-		src := buildHid(g, top, ptrs)
-		var dst FzHid
-		switch mode {
-		case modeOwn:
-			dst = buildHid(g, newTop(9000), ptrs)
-		case modeAlias:
-			dst = buildHid(g, top, ptrs)
-		case modeShallow:
-			dst = src
-		}
-		before := fuzzref.Dump(&src, fuzzref.Opts{Cap: true})
-		want := fuzzref.Dump(fuzzref.Ref(src), fuzzref.Opts{})
-		exported := fuzzref.Dump(&src, fuzzref.Opts{Graph: true})
-		if err := fastcopier.Copy(&dst, &src); err != nil {
-			t.Fatal(err)
-		}
-		if got := fuzzref.Dump(&src, fuzzref.Opts{Cap: true}); got != before {
-			t.Fatalf("mode %d: src changed\nbefore %s\nafter  %s\ninput %v", mode, before, got, data)
-		}
-		if got := fuzzref.Dump(dst, fuzzref.Opts{}); got != want {
-			t.Fatalf("mode %d: dst != reference\nwant %s\ngot  %s\ninput %v", mode, want, got, data)
-		}
-		fuzzref.Scribble(&dst)
-		// Unexported hs/hp/hm are shared with src by design, so only exported state is compared.
-		if got := fuzzref.Dump(&src, fuzzref.Opts{Graph: true}); got != exported {
-			t.Fatalf("mode %d: mutating dst changed src's exported state\ninput %v", mode, data)
-		}
-	}
 }

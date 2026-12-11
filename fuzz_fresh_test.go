@@ -34,6 +34,7 @@ type FzFreshHid struct {
 	hs []int
 	hp *FzLeaf
 	hn int
+	hm map[string]int
 }
 
 // fzModeCap0 is a dst with scalars, pointers and maps set but every slice at cap 0.
@@ -124,6 +125,9 @@ var (
 		fill: func(w *fzWorld, r *FzFreshHid, top *topPools, isSrc bool) {
 			w.fillFresh(&r.FzFresh, top, isSrc)
 			r.hs, r.hn, r.hp = top.ints.pick(w.g), w.g.n(9), w.ptr()
+			if w.g.n(2) == 0 {
+				r.hm = map[string]int{"x": w.g.n(9)}
+			}
 		},
 		setSelf:   func(r *FzFreshHid) { r.Self = &r.FzFresh },
 		clearSelf: func(r *FzFreshHid) { r.Self = nil },
@@ -153,4 +157,11 @@ func FuzzDifferentialFreshRoot(f *testing.F) {
 // TestDifferentialFreshRootSweep makes plain go test exercise the freshOK root deterministically.
 func TestDifferentialFreshRootSweep(t *testing.T) {
 	sweep(t, 99, 1500, 30, 250, checkFreshAll, "fresh-cap", "exact-reuse", "dst-cap0", "node-cycle", "self-root")
+}
+
+func FuzzDifferentialHidden(f *testing.F) {
+	for _, s := range fzSeeds() {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) { checkFam(t, famHid, data, map[string]int{}) })
 }

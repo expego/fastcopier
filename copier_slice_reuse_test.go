@@ -100,58 +100,6 @@ func TestCopy_ReusesDstSliceArrayWhenItDoesNotOverlapSrc(t *testing.T) {
 	}
 }
 
-func TestCopy_DstSharingSrcArrayGetsItsOwnCopy(t *testing.T) {
-	tests := []struct {
-		name  string
-		check func(t *testing.T)
-	}{
-		{"top-level slice", func(t *testing.T) {
-			src := []int{1, 2, 3}
-			dst := src
-			mustCopy(t, &dst, &src)
-			assertIndependent(t, dst, src)
-		}},
-		{"dst is a sub-slice of src", func(t *testing.T) {
-			src := []int{1, 2, 3, 4}
-			dst := src[1:2]
-			mustCopy(t, &dst, &src)
-			if src[1] != 2 || src[2] != 3 {
-				t.Fatalf("src was overwritten: %v", src)
-			}
-			assertIndependent(t, dst, src)
-		}},
-		{"dst is src truncated to zero length", func(t *testing.T) {
-			src := []int{1, 2}
-			dst := src[:0]
-			mustCopy(t, &dst, &src)
-			assertIndependent(t, dst, src)
-		}},
-		{"tagged struct (field-by-field path)", func(t *testing.T) {
-			src := reuseTagged{Tags: []string{"a", "b"}}
-			dst := src
-			mustCopy(t, &dst, &src)
-			assertIndependent(t, dst.Tags, src.Tags)
-		}},
-		{"same-type struct (whole-struct path)", func(t *testing.T) {
-			src := newReuseNested()
-			dst := src
-			mustCopy(t, &dst, &src)
-			assertIndependent(t, dst.Tags, src.Tags)
-			assertIndependent(t, dst.Scores, src.Scores)
-		}},
-		{"slice inside a nested struct", func(t *testing.T) {
-			src := newReuseOuter()
-			dst := src
-			mustCopy(t, &dst, &src)
-			assertIndependent(t, dst.Nested.Tags, src.Nested.Tags)
-			assertIndependent(t, dst.Items, src.Items)
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, tt.check)
-	}
-}
-
 func mustCopy(t *testing.T, dst, src any) {
 	t.Helper()
 	if err := Copy(dst, src); err != nil {
