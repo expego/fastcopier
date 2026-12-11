@@ -306,38 +306,49 @@ func newWorld(data []byte, preserve bool) *fzWorld {
 	return w
 }
 
+// fzFam describes one fixture type to the generic checks below.
+type fzFam[T any] struct {
+	fill      func(w *fzWorld, r *T, top *topPools, isSrc bool)
+	setSelf   func(r *T) // r.Self = r
+	clearSelf func(r *T)
+	dropIface func(r *T)             // self-copy swaps an interface []int for an equal one without spare capacity
+	cap0      func(w *fzWorld, r *T) // nil when the family has no cap-0 dst mode
+}
+
+func (f fzFam[T]) modes() fzMode {
+	if f.cap0 != nil {
+		return fzModeCap0 + 1
+	}
+	return numModes
+}
+
 // build returns a src and a dst prepared for mode; both come only from data, so equal inputs are reproducible.
-func build(data []byte, mode fzMode, preserve bool) (*FzRoot, *FzRoot, *fzWorld) {
+func (f fzFam[T]) build(data []byte, mode fzMode, preserve bool) (*T, *T, *fzWorld) {
 	w := newWorld(data, preserve)
-	src := &FzRoot{}
-	top := newTop(1000)
-	w.fill(src, top, true)
+	src, dst, top := new(T), new(T), newTop(1000)
+	f.fill(w, src, top, true)
 	if preserve && w.g.n(3) == 0 {
-		src.Self = src
+		f.setSelf(src)
 		w.g.hit("self-root")
 	}
 	switch mode {
 	case modeOwn:
-		dst := &FzRoot{}
-		w.fill(dst, newTop(9000), false)
+		f.fill(w, dst, newTop(9000), false)
 		w.g.hit("dst-own")
-		return src, dst, w
 	case modeAlias:
-		dst := &FzRoot{}
-		w.fill(dst, top, false)
+		f.fill(w, dst, top, false)
 		w.g.hit("dst-alias-src-arrays")
-		return src, dst, w
 	case modeShallow:
-		cp := *src
+		*dst = *src
 		w.g.hit("dst-shallow")
-		return src, &cp, w
 	case modeSelf:
-		if _, ok := src.I.([]int); ok {
-			src.I = nil // a self-copied interface slice is replaced by an equal one without the spare capacity
-		}
-		return src, src, w
+		f.dropIface(src)
+		dst = src
+	case fzModeCap0:
+		f.cap0(w, dst)
+		w.g.hit("dst-cap0")
 	}
-	return src, &FzRoot{}, w
+	return src, dst, w
 }
 
 func fzOptions(preserve bool) []fastcopier.Option {
@@ -347,96 +358,115 @@ func fzOptions(preserve bool) []fastcopier.Option {
 	return nil
 }
 
-func checkRoot(t *testing.T, data []byte, mode fzMode, preserve bool) map[string]int {
+func checkMode[T any](t *testing.T, f fzFam[T], data []byte, mode fzMode, preserve bool) map[string]int {
 	t.Helper()
-	src, dst, w := build(data, mode, preserve)
-	before := fuzzref.Dump(src, fuzzref.Opts{Cap: true, Graph: preserve})
-	plain := fuzzref.Dump(src, fuzzref.Opts{})
+	src, dst, w := f.build(data, mode, preserve)
+	opts := fuzzref.Opts{Cap: true, Graph: preserve}
+	before := fuzzref.Dump(src, opts)
 	var want string
 	if !preserve {
-		ref := fuzzref.Ref(*src).(FzRoot)
+		ref := fuzzref.Ref(*src).(T)
 		want = fuzzref.Dump(&ref, fuzzref.Opts{})
-		if want != plain {
+		if plain := fuzzref.Dump(src, fuzzref.Opts{}); want != plain {
 			t.Fatalf("reference copy disagrees with src dump:\nref %s\nsrc %s", want, plain)
 		}
 	}
 	if err := fastcopier.Copy(dst, src, fzOptions(preserve)...); err != nil {
-		t.Fatalf("mode %d: %v", mode, err)
+		t.Fatalf("%T mode %d: %v", src, mode, err)
 	}
-	if got := fuzzref.Dump(src, fuzzref.Opts{Cap: true, Graph: preserve}); got != before {
-		t.Fatalf("mode %d: src changed by Copy\nbefore %s\nafter  %s\ninput %v", mode, before, got, data)
+	if got := fuzzref.Dump(src, opts); got != before {
+		t.Fatalf("%T mode %d: src changed by Copy\nbefore %s\nafter  %s\ninput %v", src, mode, before, got, data)
 	}
-	if mode == modeSelf {
-		return w.g.st
+	if mode != modeSelf {
+		assertDst(t, data, mode, preserve, src, dst, want, before)
 	}
-	assertDst(t, data, mode, preserve, src, dst, want, before)
 	return w.g.st
 }
 
-func assertDst(t *testing.T, data []byte, mode fzMode, preserve bool, src, dst *FzRoot, want, before string) {
+func assertDst[T any](t *testing.T, data []byte, mode fzMode, preserve bool, src, dst *T, want, before string) {
 	t.Helper()
 	if !preserve {
 		if got := fuzzref.Dump(dst, fuzzref.Opts{}); got != want {
-			t.Fatalf("mode %d: dst != reference\nwant %s\ngot  %s\ninput %v", mode, want, got, data)
+			t.Fatalf("%T mode %d: dst != reference\nwant %s\ngot  %s\ninput %v", src, mode, want, got, data)
 		}
 	} else {
-		assertPreserved(t, data, mode, src, dst)
+		g := fuzzref.Opts{Graph: true}
+		if a, b := fuzzref.Dump(src, g), fuzzref.Dump(dst, g); a != b {
+			t.Fatalf("%T mode %d: pointer graph differs\nsrc %s\ndst %s\ninput %v", src, mode, a, b, data)
+		}
+		if a, b := fuzzref.Dump(src, fuzzref.Opts{}), fuzzref.Dump(dst, fuzzref.Opts{}); a != b {
+			t.Fatalf("%T mode %d: values differ\nsrc %s\ndst %s\ninput %v", src, mode, a, b, data)
+		}
 	}
 	sp := fuzzref.Pointers(src)
 	for p := range fuzzref.Pointers(dst) {
 		if _, ok := sp[p]; ok {
-			t.Fatalf("mode %d: dst points into src (%#x)\ninput %v", mode, p, data)
+			t.Fatalf("%T mode %d: dst points into src (%#x)\ninput %v", src, mode, p, data)
 		}
 	}
 	fuzzref.Scribble(dst)
 	if got := fuzzref.Dump(src, fuzzref.Opts{Cap: true, Graph: preserve}); got != before {
-		t.Fatalf("mode %d: mutating dst changed src\nbefore %s\nafter  %s\ninput %v", mode, before, got, data)
+		t.Fatalf("%T mode %d: mutating dst changed src\nbefore %s\nafter  %s\ninput %v", src, mode, before, got, data)
 	}
 }
 
-func assertPreserved(t *testing.T, data []byte, mode fzMode, src, dst *FzRoot) {
+func checkClone[T any](t *testing.T, f fzFam[T], data []byte, preserve bool) {
 	t.Helper()
-	g := fuzzref.Opts{Graph: true}
-	if a, b := fuzzref.Dump(src, g), fuzzref.Dump(dst, g); a != b {
-		t.Fatalf("mode %d: pointer graph differs\nsrc %s\ndst %s\ninput %v", mode, a, b, data)
-	}
-	p := fuzzref.Opts{}
-	if a, b := fuzzref.Dump(src, p), fuzzref.Dump(dst, p); a != b {
-		t.Fatalf("mode %d: values differ\nsrc %s\ndst %s\ninput %v", mode, a, b, data)
-	}
-}
-
-func checkClone(t *testing.T, data []byte) {
-	t.Helper()
-	src, _, _ := build(data, modeFresh, false)
-	want := fuzzref.Dump(src, fuzzref.Opts{})
-	before := fuzzref.Dump(src, fuzzref.Opts{Cap: true})
-	c, err := fastcopier.Clone(*src)
+	src, _, _ := f.build(data, modeFresh, preserve)
+	f.clearSelf(src) // Clone takes src by value, so a pointer to the original root is not the root
+	opts := fuzzref.Opts{Cap: true, Graph: preserve}
+	before := fuzzref.Dump(src, opts)
+	c, err := fastcopier.Clone(*src, fzOptions(preserve)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fuzzref.Dump(&c, fuzzref.Opts{}); got != want {
-		t.Fatalf("Clone != src\nwant %s\ngot  %s\ninput %v", want, got, data)
+	if preserve {
+		g := fuzzref.Opts{Graph: true}
+		if a, b := fuzzref.Dump(src, g), fuzzref.Dump(&c, g); a != b {
+			t.Fatalf("%T Clone graph differs\nsrc %s\ndst %s\ninput %v", src, a, b, data)
+		}
+	} else {
+		ref := fuzzref.Ref(*src).(T)
+		if want, got := fuzzref.Dump(&ref, fuzzref.Opts{}), fuzzref.Dump(&c, fuzzref.Opts{}); got != want {
+			t.Fatalf("%T Clone != reference\nwant %s\ngot  %s\ninput %v", src, want, got, data)
+		}
 	}
 	fuzzref.Scribble(&c)
-	if got := fuzzref.Dump(src, fuzzref.Opts{Cap: true}); got != before {
-		t.Fatalf("mutating Clone changed src\ninput %v", data)
+	if got := fuzzref.Dump(src, opts); got != before {
+		t.Fatalf("%T mutating Clone changed src\ninput %v", src, data)
+	}
+}
+
+func checkFam[T any](t *testing.T, f fzFam[T], data []byte, st map[string]int) {
+	t.Helper()
+	for m := fzMode(0); m < f.modes(); m++ {
+		for _, preserve := range []bool{false, true} {
+			for k, v := range checkMode(t, f, data, m, preserve) {
+				st[k] += v
+			}
+		}
+	}
+	checkClone(t, f, data, false)
+	checkClone(t, f, data, true)
+}
+
+var famRoot = fzFam[FzRoot]{
+	fill:      func(w *fzWorld, r *FzRoot, top *topPools, isSrc bool) { w.fill(r, top, isSrc) },
+	setSelf:   func(r *FzRoot) { r.Self = r },
+	clearSelf: func(r *FzRoot) { r.Self = nil },
+	dropIface: func(r *FzRoot) { dropIfaceInts(&r.I) },
+}
+
+func dropIfaceInts(i *any) {
+	if _, ok := (*i).([]int); ok {
+		*i = nil
 	}
 }
 
 func checkAll(t *testing.T, data []byte) map[string]int {
 	t.Helper()
 	st := map[string]int{}
-	merge := func(m map[string]int) {
-		for k, v := range m {
-			st[k] += v
-		}
-	}
-	for m := range numModes {
-		merge(checkRoot(t, data, m, false))
-		merge(checkRoot(t, data, m, true))
-	}
-	checkClone(t, data)
+	checkFam(t, famRoot, data, st)
 	return st
 }
 
@@ -458,31 +488,32 @@ func FuzzDifferentialReflect(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) { checkAll(t, data) })
 }
 
-// TestDifferentialSweep is the deterministic run that must hit every aliasing pattern.
-func TestDifferentialSweep(t *testing.T) {
-	rng := rand.New(rand.NewSource(42))
+// sweep runs check over a fixed pseudo-random corpus and requires every named pattern to be generated.
+func sweep(t *testing.T, seed int64, n, minLen, spread int, check func(*testing.T, []byte) map[string]int, patterns ...string) {
+	t.Helper()
+	rng := rand.New(rand.NewSource(seed))
 	total := map[string]int{}
-	for range 1500 {
-		b := make([]byte, 30+rng.Intn(250))
+	for range n {
+		b := make([]byte, minLen+rng.Intn(spread))
 		rng.Read(b)
-		for k, v := range checkAll(t, b) {
+		for k, v := range check(t, b) {
 			total[k] += v
 		}
 	}
-	for _, k := range []string{"fresh-cap", "exact-reuse", "rows-dup", "dst-own", "dst-alias-src-arrays", "dst-shallow", "node-cycle", "self-root"} {
+	for _, k := range patterns {
 		if total[k] == 0 {
 			t.Errorf("pattern %q never generated", k)
 		}
 	}
 }
 
+// TestDifferentialSweep is the deterministic run that must hit every aliasing pattern.
+func TestDifferentialSweep(t *testing.T) {
+	sweep(t, 42, 1500, 30, 250, checkAll, "fresh-cap", "exact-reuse", "rows-dup", "dst-own", "dst-alias-src-arrays", "dst-shallow", "node-cycle", "self-root")
+}
+
 func TestDifferentialHidden(t *testing.T) {
-	rng := rand.New(rand.NewSource(7))
-	for range 500 {
-		b := make([]byte, 20+rng.Intn(100))
-		rng.Read(b)
-		checkHid(t, b)
-	}
+	sweep(t, 7, 500, 20, 100, func(t *testing.T, b []byte) map[string]int { checkHid(t, b); return nil })
 }
 
 func FuzzDifferentialHidden(f *testing.F) {
