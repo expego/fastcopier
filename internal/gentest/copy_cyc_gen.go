@@ -6,28 +6,29 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
-	fastcopier.RegisterTaggedContextCopier(ctxCopyCycNodeToCycNode, "fastcopier")
-	fastcopier.RegisterTaggedContextCopier(ctxCopyCycHolderToCycHolder, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyCycNodeToCycNode, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyCycHolderToCycHolder, "fastcopier")
 }
 
 // CopyCycNodeToCycNode copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyCycNodeToCycNode(dst *CycNode, src *CycNode) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyCycNodeToCycNode(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
 func ctxCopyCycNodeToCycNode(dst *CycNode, src *CycNode, c *fastcopier.Context) error {
 	dst.Val = src.Val
 	if src.Next != nil {
-		skip, err := c.EnterPtr(src.Next)
+		skip, err := genrt.EnterPtr(c, src.Next)
 		if err != nil {
 			return err
 		}
@@ -36,7 +37,7 @@ func ctxCopyCycNodeToCycNode(dst *CycNode, src *CycNode, c *fastcopier.Context) 
 		} else {
 			dst.Next = new(CycNode)
 			err = ctxCopyCycNodeToCycNode(dst.Next, src.Next, c)
-			c.LeavePtr(src.Next)
+			genrt.LeavePtr(c, src.Next)
 			if err != nil {
 				return err
 			}
@@ -48,13 +49,13 @@ func ctxCopyCycNodeToCycNode(dst *CycNode, src *CycNode, c *fastcopier.Context) 
 }
 
 // CopyCycHolderToCycHolder copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyCycHolderToCycHolder(dst *CycHolder, src *CycHolder) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyCycHolderToCycHolder(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
@@ -63,7 +64,7 @@ func ctxCopyCycHolderToCycHolder(dst *CycHolder, src *CycHolder, c *fastcopier.C
 		dst.Nodes = make(map[string]*CycNode, len(src.Nodes))
 		for k, v := range src.Nodes {
 			var dstVal *CycNode
-			if err := c.CopyInto(&dstVal, &v); err != nil {
+			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 				return err
 			}
 			dst.Nodes[k] = dstVal

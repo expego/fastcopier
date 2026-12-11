@@ -395,6 +395,11 @@ func Clone[T any](src T, options ...Option) (T, error) {
 			if p, ok := e.plan.(*registeredFuncPlan[T, T]); ok {
 				return cloneRegistered(p, src)
 			}
+			if p, ok := e.plan.(interface {
+				CtxFn() func(*T, *T, *Context) error
+			}); ok {
+				return cloneRegisteredCtx(p.CtxFn(), src)
+			}
 		}
 	}
 	box := &cloneBox[T]{src: src}
@@ -408,13 +413,16 @@ type cloneBox[T any] struct{ dst, src T }
 // cloneRegistered calls a registered T-to-T copier directly, skipping reflection.
 func cloneRegistered[T any](p *registeredFuncPlan[T, T], src T) (T, error) {
 	box := &cloneBox[T]{src: src}
-	if p.ctxFn == nil {
-		err := p.fn(&box.dst, &box.src)
-		return box.dst, err
-	}
+	err := p.fn(&box.dst, &box.src)
+	return box.dst, err
+}
+
+// cloneRegisteredCtx is cloneRegistered for a generated copier that takes the call's Context.
+func cloneRegisteredCtx[T any](fn func(*T, *T, *Context) error, src T) (T, error) {
+	box := &cloneBox[T]{src: src}
 	ctx := ctxPool.Get().(*Context)
 	ctx.prepare()
-	err := p.ctxFn(&box.dst, &box.src, ctx)
+	err := fn(&box.dst, &box.src, ctx)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return box.dst, err

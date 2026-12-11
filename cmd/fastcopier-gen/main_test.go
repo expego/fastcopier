@@ -343,7 +343,7 @@ type Simple struct {
 		t.Error("expected 'dst.Y = src.Y' in generated code")
 	}
 	// The engine already assigns a tag-free flat type directly, so no copier is registered.
-	if strings.Contains(out, "Register") || strings.Contains(out, "fastcopier\"") {
+	if strings.Contains(out, "Register") || strings.Contains(out, "fastcopier\"") || strings.Contains(out, "genrt") {
 		t.Errorf("flat same-type copier must not be registered:\n%s", out)
 	}
 	if !strings.Contains(out, "func CopySimpleToSimple(") {
@@ -870,7 +870,7 @@ type Outer struct {
 	if strings.Contains(code, "CopyReqToReq") {
 		t.Errorf("skipped Req must not be referenced:\n%s", code)
 	}
-	if n := strings.Count(code, "c.CopyInto("); n != 3 {
+	if n := strings.Count(code, "genrt.CopyInto(c, "); n != 3 {
 		t.Errorf("want 3 reflection fallbacks for In, Rows, Ptr; got %d:\n%s", n, code)
 	}
 }
@@ -950,7 +950,7 @@ func TestGenerate_DefaultTagRecorded(t *testing.T) {
 
 func TestGenerate_ChanAndFuncFieldsStayGenerated(t *testing.T) {
 	code, warn := genWithWarnings(t, "package mypkg\ntype T struct {\n\tC chan int\n\tF func() int\n}", "T")
-	if warn != "" || !strings.Contains(code, "dst.F = src.F") || !strings.Contains(code, "c.CopyInto(&dst.C, &src.C)") {
+	if warn != "" || !strings.Contains(code, "dst.F = src.F") || !strings.Contains(code, "genrt.CopyInto(c, &dst.C, &src.C)") {
 		t.Errorf("chan/func are copied by reference like reflection; warn=%q\n%s", warn, code)
 	}
 }
@@ -988,14 +988,17 @@ type Node struct{ Next *Node }
 type Holder struct{ N Node }
 `, "Flat", "Node", "Holder")
 	for _, want := range []string{
-		"RegisterTaggedCopier(CopyFlatToFlat,",
-		"RegisterTaggedContextCopier(ctxCopyNodeToNode,",
-		"RegisterTaggedContextCopier(ctxCopyHolderToHolder,", // calls a Context copier
-		"c.EnterPtr(src.Next)",
+		"fastcopier.RegisterTaggedCopier(CopyFlatToFlat,",
+		"genrt.RegisterTaggedContextCopier(ctxCopyNodeToNode,",
+		"genrt.RegisterTaggedContextCopier(ctxCopyHolderToHolder,", // calls a Context copier
+		"genrt.EnterPtr(c, src.Next)",
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("missing %q in:\n%s", want, code)
 		}
+	}
+	if !strings.Contains(code, `"github.com/expego/fastcopier/genrt"`) {
+		t.Errorf("Context copiers must import genrt:\n%s", code)
 	}
 	if strings.Contains(code, "ctxCopyFlatToFlat") {
 		t.Errorf("acyclic flat copier must not take a Context:\n%s", code)

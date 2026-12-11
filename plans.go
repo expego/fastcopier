@@ -90,23 +90,6 @@ func typeID(t reflect.Type) uint32 {
 	return nextType
 }
 
-// checkCircularRef is the map-backed cycle check for external callers (Context.EnterPtr); pair it with delete(ctx.visited, key).
-// It returns skip=true when the caller should zero dst, and an error on a cycle under CircularRefError.
-func checkCircularRef(src reflect.Value, ctx *Context) (skip bool, err error) {
-	if src.IsNil() {
-		return false, nil
-	}
-	key := ptrKey{src.Pointer(), typeID(src.Type())}
-	if ctx.onPath(key) || ctx.visited[key] {
-		return ctx.cycle()
-	}
-	if ctx.visited == nil {
-		ctx.visited = make(map[ptrKey]bool, 4)
-	}
-	ctx.visited[key] = true
-	return false, nil
-}
-
 func (ctx *Context) cycle() (skip bool, err error) {
 	if ctx.CircularRef == CircularRefSkip {
 		return true, nil
@@ -178,8 +161,7 @@ type aggKey struct {
 }
 
 // enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
-func (ctx *Context) enterAgg(src reflect.Value) (key aggKey, skip bool, err error) {
-	key = aggKey{ptr: src.Pointer(), n: src.Len(), kind: src.Kind()}
+func (ctx *Context) enterAgg(key aggKey) (aggKey, bool, error) {
 	if ctx.aggOnPath(key) {
 		if ctx.CircularRef == CircularRefSkip {
 			return key, true, nil
@@ -465,4 +447,8 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 	dst.Set(cloned)
 	return nil
+}
+
+func aggKeyOf(v reflect.Value) aggKey {
+	return aggKey{ptr: v.Pointer(), n: v.Len(), kind: v.Kind()}
 }

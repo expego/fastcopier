@@ -55,7 +55,9 @@ func RegisterTaggedCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag s
 }
 
 func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
-	mustHaveCopyFunc(fn == nil)
+	if fn == nil {
+		panic("fastcopier: registering a nil copy function")
+	}
 	var zeroDst Dst
 	var zeroSrc Src
 	dstType := reflect.TypeOf(&zeroDst).Elem()
@@ -69,44 +71,36 @@ func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string)
 // to reflect.Value.Interface() when src is not addressable (rare: the caller
 // passed a non-pointer value as src).
 type registeredFuncPlan[Dst, Src any] struct {
-	fn    func(*Dst, *Src) error
-	ctxFn func(*Dst, *Src, *Context) error // set instead of fn by generated copiers that need the call's Context
-	tag   string                           // generation-time tag key; empty for hand-written copiers
+	fn  func(*Dst, *Src) error
+	tag string // generation-time tag key; empty for hand-written copiers
 }
 
-func (p *registeredFuncPlan[Dst, Src]) boundTag() string { return p.tag }
+// BoundTag, CtxFree and CtxFn are the optional hooks registeredPlanApplies, modeFor and Clone probe; exported so genrt's plan can satisfy them.
+func (p *registeredFuncPlan[Dst, Src]) BoundTag() string { return p.tag }
 
-// ctxFree reports whether the copier never reads the call Context.
-func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return p.ctxFn == nil }
+func (p *registeredFuncPlan[Dst, Src]) CtxFree() bool { return true }
 
 // registeredPlanApplies reports whether a registered plan may serve ctx's tag key.
 func registeredPlanApplies(p Plan, ctx *Context) bool {
-	b, ok := p.(interface{ boundTag() string })
-	return !ok || b.boundTag() == "" || b.boundTag() == ctx.effectiveTagName()
+	b, ok := p.(interface{ BoundTag() string })
+	return !ok || b.BoundTag() == "" || b.BoundTag() == ctx.effectiveTagName()
 }
 
-// Copy implements Plan; only ctxFn copiers use ctx, plain ones manage their own cycles.
-func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *Context) error {
+// Copy implements Plan; registered functions manage their own cycles.
+func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) error {
 	// dst is always addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())
 
 	// src is addressable when the caller passed a pointer (the common case,
 	// because Copy() dereferences the src pointer upfront in fastcopier.go).
 	if src.CanAddr() {
-		return p.call(dstPtr, (*Src)(src.Addr().UnsafePointer()), ctx)
+		return p.fn(dstPtr, (*Src)(src.Addr().UnsafePointer()))
 	}
 
 	// Rare: src was passed as a bare value (not a pointer).
 	// Box it once to get an addressable copy, then call fn.
 	v := src.Interface().(Src)
-	return p.call(dstPtr, &v, ctx)
-}
-
-func (p *registeredFuncPlan[Dst, Src]) call(dst *Dst, src *Src, ctx *Context) error {
-	if p.ctxFn != nil {
-		return p.ctxFn(dst, src, ctx)
-	}
-	return p.fn(dst, src)
+	return p.fn(dstPtr, &v)
 }
 
 // resetPlans drops both plan caches: outer plans bake in nested plans, so a registry change must rebuild them.

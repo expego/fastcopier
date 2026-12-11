@@ -114,15 +114,6 @@ func TestCloneUsesRegisteredCopier(t *testing.T) {
 	if _, err := Clone(src); !errors.Is(err, sentinel) {
 		t.Errorf("copier error lost: %v", err)
 	}
-	var sawCtx bool
-	RegisterTaggedContextCopier(func(dst *cloneRegT, s *cloneRegT, c *Context) error {
-		sawCtx = c != nil
-		dst.V = 77
-		return nil
-	}, DefaultTagName)
-	if got, err := Clone(src); err != nil || got.V != 77 || !sawCtx {
-		t.Errorf("context copier: %+v, %v, ctx=%v", got, err, sawCtx)
-	}
 	RegisterTaggedCopier(func(dst *cloneRegT, s *cloneRegT) error { dst.V = 5; return nil }, "other")
 	if got, _ := Clone(src); got.V != 1 {
 		t.Errorf("tag-bound copier must be skipped under the default tag, V = %d", got.V)

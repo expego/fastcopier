@@ -76,7 +76,7 @@ func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
 	if types.Identical(a.elem, b.elem) {
 		fn = "SlicesOverlap"
 	}
-	return fmt.Sprintf("fastcopier.%s(%s%s, %s%s)", fn, aRoot, a.path, bRoot, b.path)
+	return fmt.Sprintf("genrt.%s(%s%s, %s%s)", fn, aRoot, a.path, bRoot, b.path)
 }
 
 func newOverlapPlan(dst, src types.Type) *overlapPlan {

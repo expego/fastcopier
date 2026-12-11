@@ -6,26 +6,27 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
-	fastcopier.RegisterTaggedContextCopier(ctxCopyHandlesToHandles, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyHandlesToHandles, "fastcopier")
 }
 
 // CopyHandlesToHandles copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyHandlesToHandles(dst *Handles, src *Handles) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyHandlesToHandles(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
 func ctxCopyHandlesToHandles(dst *Handles, src *Handles, c *fastcopier.Context) error {
 	dst.ID = src.ID
-	if err := c.CopyInto(&dst.C, &src.C); err != nil {
+	if err := genrt.CopyInto(c, &dst.C, &src.C); err != nil {
 		return err
 	}
 	dst.F = src.F

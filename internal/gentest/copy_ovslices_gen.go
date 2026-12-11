@@ -6,11 +6,12 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
 	fastcopier.RegisterTaggedCopier(CopyOvLeafToOvLeaf, "fastcopier")
-	fastcopier.RegisterTaggedContextCopier(ctxCopyOvSlicesToOvSlices, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyOvSlicesToOvSlices, "fastcopier")
 }
 
 // CopyOvLeafToOvLeaf copies src into dst with zero reflection overhead.
@@ -18,7 +19,7 @@ func init() {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyOvLeafToOvLeaf(dst *OvLeaf, src *OvLeaf) error {
-	ov0 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Tags))
+	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
 	dst.V = src.V
 	if src.Tags != nil {
 		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
@@ -34,20 +35,20 @@ func CopyOvLeafToOvLeaf(dst *OvLeaf, src *OvLeaf) error {
 }
 
 // CopyOvSlicesToOvSlices copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyOvSlicesToOvSlices(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
 func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Context) error {
-	ov0 := cap(dst.F) > 0 && (fastcopier.SlicesOverlap(dst.F, src.F) || fastcopier.SlicesOverlap(dst.F, src.G) || fastcopier.SlicesOverlap(dst.F, dst.G))
-	ov1 := cap(dst.G) > 0 && (fastcopier.SlicesOverlap(dst.G, src.F) || fastcopier.SlicesOverlap(dst.G, src.G) || fastcopier.SlicesOverlap(dst.G, dst.F))
-	ov2 := cap(dst.Ls) > 0 && (fastcopier.SlicesOverlap(dst.Ls, src.Ls))
+	ov0 := cap(dst.F) > 0 && (genrt.SlicesOverlap(dst.F, src.F) || genrt.SlicesOverlap(dst.F, src.G) || genrt.SlicesOverlap(dst.F, dst.G))
+	ov1 := cap(dst.G) > 0 && (genrt.SlicesOverlap(dst.G, src.F) || genrt.SlicesOverlap(dst.G, src.G) || genrt.SlicesOverlap(dst.G, dst.F))
+	ov2 := cap(dst.Ls) > 0 && (genrt.SlicesOverlap(dst.Ls, src.Ls))
 	if src.F != nil {
 		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
 			dst.F = dst.F[:len(src.F)]
@@ -69,7 +70,7 @@ func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Conte
 		dst.G = nil
 	}
 	if src.Ls != nil {
-		skip, err := fastcopier.EnterSlice(c, src.Ls)
+		skip, err := genrt.EnterSlice(c, src.Ls)
 		if err != nil {
 			return err
 		}
@@ -86,7 +87,7 @@ func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Conte
 					return err
 				}
 			}
-			fastcopier.LeaveSlice(c, src.Ls)
+			genrt.LeaveSlice(c, src.Ls)
 		}
 	} else {
 		dst.Ls = nil

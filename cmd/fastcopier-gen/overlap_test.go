@@ -22,9 +22,9 @@ type Holder struct {
 	}
 	src := string(code)
 	for _, want := range []string{
-		"fastcopier.SlicesOverlap(dst.F, src.F)",
-		"fastcopier.SlicesOverlap(dst.F, dst.G)",
-		"fastcopier.SlicesOverlap(dst.F, src.In.H)",
+		"genrt.SlicesOverlap(dst.F, src.F)",
+		"genrt.SlicesOverlap(dst.F, dst.G)",
+		"genrt.SlicesOverlap(dst.F, src.In.H)",
 		"cap(dst.Ls) >= len(src.Ls) && !ov2",
 	} {
 		if !strings.Contains(src, want) {

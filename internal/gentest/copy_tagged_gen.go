@@ -6,6 +6,7 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
@@ -18,8 +19,8 @@ func init() {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
-	ov0 := cap(dst.Rows) > 0 && (fastcopier.SlicesOverlap(dst.Rows, src.Rows))
-	ov1 := cap(dst.Tags) > 0 && (fastcopier.SlicesOverlap(dst.Tags, src.Tags))
+	ov0 := cap(dst.Rows) > 0 && (genrt.SlicesOverlap(dst.Rows, src.Rows))
+	ov1 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
 	dst.Keep = src.Keep
 	dst.Renamed = src.Renamed
 	if err := CopyTaggedInnerToTaggedInner(&dst.Inner, &src.Inner); err != nil {

@@ -370,6 +370,16 @@ func (d genData) NeedsRuntime() bool {
 	return false
 }
 
+// NeedsGenrt reports whether the generated file calls into the generated-code runtime.
+func (d genData) NeedsGenrt() bool {
+	for _, f := range d.Funcs {
+		if f.Ctx || slices.ContainsFunc(f.Lines, func(l string) bool { return strings.Contains(l, "genrt.") }) {
+			return true
+		}
+	}
+	return false
+}
+
 // generator builds the code for a set of type pairs.
 type generator struct {
 	pkg        *pkgInfo
@@ -405,7 +415,7 @@ func (g *generator) callExpr(fn, dst, src string) string {
 // engineExpr returns an engine fallback that keeps the caller's options and cycle state.
 func (g *generator) engineExpr(dst, src string) string {
 	g.usesCtx = true
-	return fmt.Sprintf("c.CopyInto(%s, %s)", dst, src)
+	return fmt.Sprintf("genrt.CopyInto(c, %s, %s)", dst, src)
 }
 
 func checked(call string) string { return "if err := " + call + "; err != nil { return err }" }
@@ -644,14 +654,14 @@ func (g *generator) guardAgg(body []string, track bool, kind string) []string {
 	} else {
 		g.usesCtx = true
 		out = append(out,
-			fmt.Sprintf("  skip, err := fastcopier.Enter%s(c, src.@S@)", kind),
+			fmt.Sprintf("  skip, err := genrt.Enter%s(c, src.@S@)", kind),
 			"  if err != nil { return err }",
 			"  if skip {",
 			"    dst.@D@ = nil",
 			"  } else {",
 		)
 		out = append(out, indent(indent(body))...)
-		out = append(out, fmt.Sprintf("    fastcopier.Leave%s(c, src.@S@)", kind), "  }")
+		out = append(out, fmt.Sprintf("    genrt.Leave%s(c, src.@S@)", kind), "  }")
 	}
 	return append(out, "} else {", "  dst.@D@ = nil", "}")
 }
@@ -740,14 +750,14 @@ func (g *generator) pointerLines(t types.Type) []string {
 	// Pointers are where cycles close, so they are tracked exactly like the engine's pointer plan.
 	return []string{
 		"if src.@S@ != nil {",
-		"  skip, err := c.EnterPtr(src.@S@)",
+		"  skip, err := genrt.EnterPtr(c, src.@S@)",
 		"  if err != nil { return err }",
 		"  if skip {",
 		"    dst.@D@ = nil",
 		"  } else {",
 		fmt.Sprintf("    dst.@D@ = new(%s)", g.typeStr(pt.Elem())),
 		"    err = " + call,
-		"    c.LeavePtr(src.@S@)",
+		"    genrt.LeavePtr(c, src.@S@)",
 		"    if err != nil { return err }",
 		"  }",
 		"} else {",
@@ -796,9 +806,12 @@ var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 
 package {{.PkgName}}
 
-{{if or .NeedsRuntime .Imports}}import (
+{{if or .NeedsRuntime .NeedsGenrt .Imports}}import (
 {{- if .NeedsRuntime}}
 	fastcopier "github.com/expego/fastcopier"
+{{- end}}
+{{- if .NeedsGenrt}}
+	"github.com/expego/fastcopier/genrt"
 {{- end}}
 {{- range .Imports}}
 	{{.}}
@@ -807,20 +820,20 @@ package {{.PkgName}}
 {{end}}{{if .NeedsRuntime}}
 func init() {
 {{- range .Funcs}}{{if not .Skip}}
-	fastcopier.{{if .Ctx}}RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})
+	{{if .Ctx}}genrt.RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}fastcopier.RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})
 {{- end}}{{end}}
 }
 {{end}}{{range .Funcs}}
 // {{.FuncName}} copies src into dst with zero reflection overhead.
 {{if .Skip}}// It is not registered: fastcopier.Copy already assigns this flat type directly.
-{{else}}// It is auto-registered with fastcopier.{{if .Ctx}}RegisterTaggedContextCopier{{else}}RegisterTaggedCopier{{end}} so that
+{{else}}// It is auto-registered with {{if .Ctx}}genrt.RegisterTaggedContextCopier{{else}}fastcopier.RegisterTaggedCopier{{end}} so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 {{end}}// You may also call it directly for the lowest possible overhead.
 func {{.FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}) error {
 {{- if .Ctx}}
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := {{ctxName .FuncName}}(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 

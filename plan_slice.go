@@ -35,7 +35,7 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 
 	if p.track && srcLen > 0 && src.Kind() == reflect.Slice {
-		key, skip, err := ctx.enterAgg(src)
+		key, skip, err := ctx.enterAgg(aggKeyOf(src))
 		if err != nil {
 			return err
 		}

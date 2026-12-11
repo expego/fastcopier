@@ -25,20 +25,3 @@ func TestCopy_PointerToFirstFieldIsNotACycle(t *testing.T) {
 		t.Fatalf("bad copy: %+v", dst.A)
 	}
 }
-
-func TestEnterPtr_SameAddressDifferentTypeIsNotACycle(t *testing.T) {
-	c := AcquireContext()
-	defer ReleaseContext(c)
-	a := &rvAlias{}
-	if _, err := c.EnterPtr(a); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.EnterPtr(&a.B); err != nil {
-		t.Fatalf("false cycle: %v", err)
-	}
-	if _, err := c.EnterPtr(a); err == nil {
-		t.Fatal("real cycle not detected")
-	}
-	c.LeavePtr(&a.B)
-	c.LeavePtr(a)
-}

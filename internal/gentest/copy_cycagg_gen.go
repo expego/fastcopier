@@ -6,29 +6,30 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
-	fastcopier.RegisterTaggedContextCopier(ctxCopyCycKidToCycKid, "fastcopier")
-	fastcopier.RegisterTaggedContextCopier(ctxCopyCycTreeToCycTree, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyCycKidToCycKid, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyCycTreeToCycTree, "fastcopier")
 }
 
 // CopyCycKidToCycKid copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyCycKidToCycKid(dst *CycKid, src *CycKid) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyCycKidToCycKid(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
 func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) error {
-	ov0 := cap(dst.Kids) > 0 && (fastcopier.SlicesOverlap(dst.Kids, src.Kids))
+	ov0 := cap(dst.Kids) > 0 && (genrt.SlicesOverlap(dst.Kids, src.Kids))
 	dst.Val = src.Val
 	if src.Kids != nil {
-		skip, err := fastcopier.EnterSlice(c, src.Kids)
+		skip, err := genrt.EnterSlice(c, src.Kids)
 		if err != nil {
 			return err
 		}
@@ -45,7 +46,7 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 					return err
 				}
 			}
-			fastcopier.LeaveSlice(c, src.Kids)
+			genrt.LeaveSlice(c, src.Kids)
 		}
 	} else {
 		dst.Kids = nil
@@ -54,20 +55,20 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 }
 
 // CopyCycTreeToCycTree copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyCycTreeToCycTree(dst *CycTree, src *CycTree) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyCycTreeToCycTree(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
 func ctxCopyCycTreeToCycTree(dst *CycTree, src *CycTree, c *fastcopier.Context) error {
 	dst.Name = src.Name
 	if src.Sub != nil {
-		skip, err := fastcopier.EnterMap(c, src.Sub)
+		skip, err := genrt.EnterMap(c, src.Sub)
 		if err != nil {
 			return err
 		}
@@ -77,12 +78,12 @@ func ctxCopyCycTreeToCycTree(dst *CycTree, src *CycTree, c *fastcopier.Context) 
 			dst.Sub = make(map[string]CycTree, len(src.Sub))
 			for k, v := range src.Sub {
 				var dstVal CycTree
-				if err := c.CopyInto(&dstVal, &v); err != nil {
+				if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 					return err
 				}
 				dst.Sub[k] = dstVal
 			}
-			fastcopier.LeaveMap(c, src.Sub)
+			genrt.LeaveMap(c, src.Sub)
 		}
 	} else {
 		dst.Sub = nil

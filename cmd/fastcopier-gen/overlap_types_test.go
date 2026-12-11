@@ -15,7 +15,7 @@ type Holder struct {
 }
 `
 	code, _ := genCross(t, decls, "Holder", "Holder")
-	if !strings.Contains(string(code), "fastcopier.MixedSlicesOverlap(dst.Recs, src.Ints)") {
+	if !strings.Contains(string(code), "genrt.MixedSlicesOverlap(dst.Recs, src.Ints)") {
 		t.Errorf("want mixed helper for Rec/int pair:\n%s", code)
 	}
 	assertCompiles(t, decls, code)

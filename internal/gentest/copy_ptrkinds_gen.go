@@ -6,28 +6,29 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 	"net/url"
 	"time"
 )
 
 func init() {
-	fastcopier.RegisterTaggedContextCopier(ctxCopyPtrKindsToPtrKinds, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyPtrKindsToPtrKinds, "fastcopier")
 }
 
 // CopyPtrKindsToPtrKinds copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyPtrKindsToPtrKinds(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
 func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Context) error {
 	if src.T != nil {
-		skip, err := c.EnterPtr(src.T)
+		skip, err := genrt.EnterPtr(c, src.T)
 		if err != nil {
 			return err
 		}
@@ -35,8 +36,8 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 			dst.T = nil
 		} else {
 			dst.T = new(time.Time)
-			err = c.CopyInto(dst.T, src.T)
-			c.LeavePtr(src.T)
+			err = genrt.CopyInto(c, dst.T, src.T)
+			genrt.LeavePtr(c, src.T)
 			if err != nil {
 				return err
 			}
@@ -45,7 +46,7 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		dst.T = nil
 	}
 	if src.U != nil {
-		skip, err := c.EnterPtr(src.U)
+		skip, err := genrt.EnterPtr(c, src.U)
 		if err != nil {
 			return err
 		}
@@ -53,8 +54,8 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 			dst.U = nil
 		} else {
 			dst.U = new(url.URL)
-			err = c.CopyInto(dst.U, src.U)
-			c.LeavePtr(src.U)
+			err = genrt.CopyInto(c, dst.U, src.U)
+			genrt.LeavePtr(c, src.U)
 			if err != nil {
 				return err
 			}
@@ -63,7 +64,7 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		dst.U = nil
 	}
 	if src.M != nil {
-		skip, err := c.EnterPtr(src.M)
+		skip, err := genrt.EnterPtr(c, src.M)
 		if err != nil {
 			return err
 		}
@@ -71,8 +72,8 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 			dst.M = nil
 		} else {
 			dst.M = new(map[string]*OvLeaf)
-			err = c.CopyInto(dst.M, src.M)
-			c.LeavePtr(src.M)
+			err = genrt.CopyInto(c, dst.M, src.M)
+			genrt.LeavePtr(c, src.M)
 			if err != nil {
 				return err
 			}
@@ -81,7 +82,7 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		dst.M = nil
 	}
 	if src.S != nil {
-		skip, err := c.EnterPtr(src.S)
+		skip, err := genrt.EnterPtr(c, src.S)
 		if err != nil {
 			return err
 		}
@@ -89,8 +90,8 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 			dst.S = nil
 		} else {
 			dst.S = new([]OvLeaf)
-			err = c.CopyInto(dst.S, src.S)
-			c.LeavePtr(src.S)
+			err = genrt.CopyInto(c, dst.S, src.S)
+			genrt.LeavePtr(c, src.S)
 			if err != nil {
 				return err
 			}
@@ -99,7 +100,7 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		dst.S = nil
 	}
 	if src.A != nil {
-		skip, err := c.EnterPtr(src.A)
+		skip, err := genrt.EnterPtr(c, src.A)
 		if err != nil {
 			return err
 		}
@@ -107,8 +108,8 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 			dst.A = nil
 		} else {
 			dst.A = new([2]OvLeaf)
-			err = c.CopyInto(dst.A, src.A)
-			c.LeavePtr(src.A)
+			err = genrt.CopyInto(c, dst.A, src.A)
+			genrt.LeavePtr(c, src.A)
 			if err != nil {
 				return err
 			}

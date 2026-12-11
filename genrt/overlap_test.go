@@ -1,4 +1,4 @@
-package fastcopier
+package genrt
 
 import "testing"
 

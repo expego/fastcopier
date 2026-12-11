@@ -6,20 +6,21 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
 func init() {
-	fastcopier.RegisterTaggedContextCopier(ctxCopyMapKeysToMapKeys, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyMapKeysToMapKeys, "fastcopier")
 }
 
 // CopyMapKeysToMapKeys copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedContextCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys) error {
-	c := fastcopier.AcquireContext()
+	c := genrt.AcquireContext()
 	err := ctxCopyMapKeysToMapKeys(dst, src, c)
-	fastcopier.ReleaseContext(c)
+	genrt.ReleaseContext(c)
 	return err
 }
 
@@ -28,11 +29,11 @@ func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) 
 		dst.M = make(map[*OvLeaf]int, len(src.M))
 		for k, v := range src.M {
 			var dstKey *OvLeaf
-			if err := c.CopyInto(&dstKey, &k); err != nil {
+			if err := genrt.CopyInto(c, &dstKey, &k); err != nil {
 				return err
 			}
 			var dstVal int
-			if err := c.CopyInto(&dstVal, &v); err != nil {
+			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 				return err
 			}
 			dst.M[dstKey] = dstVal
@@ -44,11 +45,11 @@ func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) 
 		dst.N = make(map[[2]*int]string, len(src.N))
 		for k, v := range src.N {
 			var dstKey [2]*int
-			if err := c.CopyInto(&dstKey, &k); err != nil {
+			if err := genrt.CopyInto(c, &dstKey, &k); err != nil {
 				return err
 			}
 			var dstVal string
-			if err := c.CopyInto(&dstVal, &v); err != nil {
+			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 				return err
 			}
 			dst.N[dstKey] = dstVal

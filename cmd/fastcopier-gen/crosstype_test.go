@@ -11,40 +11,57 @@ import (
 	"testing"
 )
 
-// stubFastcopier mirrors the generated-code API of the root package so output can be type-checked offline.
+// stubFastcopier and stubGenrt mirror the public and generated-code packages so output can be type-checked offline.
 const stubFastcopier = `package fastcopier
 
 type Context struct{}
 
-func (c *Context) CopyInto(dst, src any) error       { return nil }
-func (c *Context) EnterPtr(p any) (bool, error)      { return false, nil }
-func (c *Context) LeavePtr(p any)                    {}
-func AcquireContext() *Context                       { return nil }
-func ReleaseContext(c *Context)                      {}
-func Copy(dst, src any) error                        { return nil }
-func RegisterTaggedCopier(fn any, tag string)        {}
-func RegisterTaggedContextCopier(fn any, tag string) {}
-func EnterSlice[S ~[]E, E any](c *Context, s S) (bool, error) { return false, nil }
-func LeaveSlice[S ~[]E, E any](c *Context, s S)               {}
-func EnterMap[M ~map[K]V, K comparable, V any](c *Context, m M) (bool, error) { return false, nil }
-func LeaveMap[M ~map[K]V, K comparable, V any](c *Context, m M)               {}
+func Copy(dst, src any) error                    { return nil }
+func RegisterTaggedCopier(fn any, tag string)    {}
+`
+
+const stubGenrt = `package genrt
+
+import "github.com/expego/fastcopier"
+
+func CopyInto(c *fastcopier.Context, dst, src any) error  { return nil }
+func EnterPtr(c *fastcopier.Context, p any) (bool, error) { return false, nil }
+func LeavePtr(c *fastcopier.Context, p any)               {}
+func AcquireContext() *fastcopier.Context                 { return nil }
+func ReleaseContext(c *fastcopier.Context)                {}
+func RegisterTaggedContextCopier(fn any, tag string)      {}
+func EnterSlice[S ~[]E, E any](c *fastcopier.Context, s S) (bool, error) { return false, nil }
+func LeaveSlice[S ~[]E, E any](c *fastcopier.Context, s S)               {}
+func EnterMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M) (bool, error) { return false, nil }
+func LeaveMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M)               {}
 func SlicesOverlap[E any](a, b []E) bool { return false }
 func MixedSlicesOverlap[A, B any](a []A, b []B) bool { return false }
 `
 
-// stubImporter serves a fake fastcopier package so generated code can be type-checked offline.
-type stubImporter struct{}
+var stubSources = map[string]string{
+	"github.com/expego/fastcopier":       stubFastcopier,
+	"github.com/expego/fastcopier/genrt": stubGenrt,
+}
 
-func (stubImporter) Import(path string) (*types.Package, error) {
-	if path != "github.com/expego/fastcopier" {
+// stubImporter serves the stub packages and caches them so genrt sees the same Context type.
+type stubImporter struct{ pkgs map[string]*types.Package }
+
+func (si stubImporter) Import(path string) (*types.Package, error) {
+	text, ok := stubSources[path]
+	if !ok {
 		return importer.ForCompiler(token.NewFileSet(), "source", nil).Import(path)
 	}
+	if p := si.pkgs[path]; p != nil {
+		return p, nil
+	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "stub.go", stubFastcopier, 0)
+	f, err := parser.ParseFile(fset, "stub.go", text, 0)
 	if err != nil {
 		return nil, err
 	}
-	return (&types.Config{Importer: importer.ForCompiler(token.NewFileSet(), "source", nil)}).Check(path, fset, []*ast.File{f}, nil)
+	p, err := (&types.Config{Importer: si}).Check(path, fset, []*ast.File{f}, nil)
+	si.pkgs[path] = p
+	return p, err
 }
 
 // assertCompiles type-checks src together with the generated code.
@@ -59,7 +76,7 @@ func assertCompiles(t *testing.T, src string, code []byte) {
 		}
 		files = append(files, f)
 	}
-	conf := types.Config{Importer: stubImporter{}}
+	conf := types.Config{Importer: stubImporter{pkgs: map[string]*types.Package{}}}
 	if _, err := conf.Check("mypkg", fset, files, nil); err != nil {
 		t.Errorf("generated code does not compile: %v\n%s", err, code)
 	}

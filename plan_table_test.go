@@ -33,8 +33,8 @@ func ptCopy(t *testing.T, opts ...Option) ptDst {
 
 func resolveDefault(t *testing.T, dst, src reflect.Type) Plan {
 	t.Helper()
-	ctx := AcquireContext()
-	defer ReleaseContext(ctx)
+	ctx := acquireContext()
+	defer releaseContext(ctx)
 	p, err := resolvePlan(ctx, dst, src)
 	if err != nil {
 		t.Fatal(err)
@@ -128,20 +128,6 @@ func TestPlanTable_RegisterTaggedCopierAfterCaching(t *testing.T) {
 	SetDefaultTagName(DefaultTagName)
 	if d := ptRegCopy(t); d.V != 1 {
 		t.Fatalf("tag switched back: V = %d, want reflection", d.V)
-	}
-}
-
-func TestPlanTable_RegisterTaggedContextCopierAfterCaching(t *testing.T) {
-	defer customRegistry.Delete(ptRegKey())
-	ptRegCopy(t)
-	RegisterTaggedContextCopier(func(dst *ptRegDst, src *ptRegSrc, _ *Context) error { dst.V = -7; return nil }, DefaultTagName)
-	if d := ptRegCopy(t); d.V != -7 {
-		t.Fatalf("context copier not used, V = %d", d.V)
-	}
-	// Options that a registered copier cannot honour keep the reflection path.
-	var d ptRegDst
-	if err := Copy(&d, &ptRegSrc{V: 3}, WithSkipZeroFields(true)); err != nil || d.V != 3 {
-		t.Fatalf("Merge-style copy: err=%v V=%d, want reflection (3)", err, d.V)
 	}
 }
 

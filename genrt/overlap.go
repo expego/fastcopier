@@ -1,8 +1,8 @@
-package fastcopier
+package genrt
 
 import "reflect"
 
-// SlicesOverlap reports whether the arrays behind a and b, up to capacity, share memory; for generated code only.
+// SlicesOverlap reports whether the arrays behind a and b, up to capacity, share memory.
 func SlicesOverlap[E any](a, b []E) bool {
 	if cap(a) == 0 || cap(b) == 0 {
 		return false
@@ -15,7 +15,7 @@ func SlicesOverlap[E any](a, b []E) bool {
 	return pa < pb+uintptr(cap(b))*size && pb < pa+uintptr(cap(a))*size
 }
 
-// MixedSlicesOverlap is SlicesOverlap for different element types, for generated code only.
+// MixedSlicesOverlap is SlicesOverlap for different element types.
 func MixedSlicesOverlap[A, B any](a []A, b []B) bool {
 	if cap(a) == 0 || cap(b) == 0 {
 		return false
