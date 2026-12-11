@@ -22,10 +22,12 @@ fastcopier/
 ├── fields.go             # Struct field parsing, tag application, embedded struct support
 ├── inspect.go            # Inspect / InspectPlan — audit copy plans without executing
 ├── register.go           # RegisterCopier — zero-reflection custom copy registration
-├── generated_api.go      # Surface generated copiers use: Context, EnterPtr, EnterSlice, ...
+├── bridge.go             # Hooks that hand the unexported engine to genrt
 ├── errors.go             # Sentinel errors and CopyError
+├── genrt/                # Runtime for generated code (context, cycle tracking, overlap checks)
 ├── cmd/fastcopier-gen/   # Optional CLI code generator (separate Go module)
 ├── benchmarks/           # Competitor benchmarks (separate Go module)
+├── internal/genbridge/   # Hook variables linking package fastcopier to genrt
 ├── internal/gentest/     # Generated-code fixtures and parity tests
 └── internal/fuzzref/     # Reference deep copy for differential fuzzing
 ```

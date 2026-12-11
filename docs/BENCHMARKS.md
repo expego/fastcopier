@@ -116,7 +116,7 @@ Each iteration copies into a fresh zero `dst`, so FastCopier allocates its slice
 | Generated_Via_Copy_Complex | 157 | 336 | 2 |
 
 The gap between `Direct` and `Via_Copy` is plan lookup and dispatch inside `Copy`. Calling the
-generated `CopyXToY` function (or the helpers in `generated_api.go`) directly skips it.
+generated `CopyXToY` function (or the helpers in package `genrt`) directly skips it.
 `fastcopier-gen` registers no copier for same-type flat, tag-free structs, because the engine's
 whole-value assignment is already faster.
 
