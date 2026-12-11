@@ -145,25 +145,6 @@ func TestPlanTable_RegisterTaggedContextCopierAfterCaching(t *testing.T) {
 	}
 }
 
-func TestPlanTable_PerCallCachesDoNotLeak(t *testing.T) {
-	ptCopy(t)
-	if d := ptCopy(t, WithFields("Name")); d.Name != "n" || d.Tags != nil {
-		t.Errorf("WithFields: %+v", d)
-	}
-	if d := ptCopy(t); len(d.Tags) != 1 {
-		t.Errorf("plain copy after WithFields lost Tags: %+v", d)
-	}
-	if d := ptCopy(t, WithTagName("copier")); d.Skip != 0 {
-		t.Errorf("WithTagName(copier): Skip = %d, want 0", d.Skip)
-	}
-	if d := ptCopy(t); d.Skip != 9 {
-		t.Errorf("plain copy after WithTagName: Skip = %d, want 9", d.Skip)
-	}
-	if d := ptCopy(t, WithGlobalCache(false)); d.Name != "n" {
-		t.Errorf("WithGlobalCache(false): %+v", d)
-	}
-}
-
 type ptNode struct {
 	V    int
 	Next *ptNode

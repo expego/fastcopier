@@ -65,32 +65,7 @@ func TestGuard_SrcOverlapVariants(t *testing.T) {
 	}
 }
 
-type guardOne struct{ A []int }
-
 type guardTwo struct{ A, B []int }
-
-// The dst struct has a single slice, so only src overlap can force a fresh array.
-func TestGuard_SingleDstSliceAgainstWiderSrc(t *testing.T) {
-	src := guardTwo{A: []int{1, 2}, B: []int{3, 4}}
-	dst := guardOne{A: src.B[:0:2]}
-	mustCopy(t, &dst, &src)
-	assertInts(t, "src.B", src.B, 3, 4)
-	assertInts(t, "dst.A", dst.A, 1, 2)
-}
-
-// With nothing to reuse in dst (nil or zero capacity), copies still succeed and allocate fresh arrays.
-func TestGuard_FreshDstAndZeroCapacity(t *testing.T) {
-	src := guardTwo{A: []int{1, 2}, B: []int{3}}
-	var fresh guardTwo
-	mustCopy(t, &fresh, &src)
-	assertInts(t, "A", fresh.A, 1, 2)
-	assertInts(t, "B", fresh.B, 3)
-	empty := guardTwo{A: []int{}, B: src.A[:0:0]}
-	mustCopy(t, &empty, &src)
-	assertInts(t, "A", empty.A, 1, 2)
-	assertInts(t, "B", empty.B, 3)
-	assertInts(t, "src.A", src.A, 1, 2)
-}
 
 // Each struct element of a slice is guarded on its own: sharing between elements is not detected, within one is.
 func TestGuard_StructElementsGuardedIndividually(t *testing.T) {

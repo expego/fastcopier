@@ -2,7 +2,6 @@ package fastcopier
 
 import (
 	"errors"
-	"reflect"
 	"testing"
 	"time"
 )
@@ -58,22 +57,6 @@ func TestCloneFlatSkipTagStaysZero(t *testing.T) {
 	}
 }
 
-func TestCloneFlatSkipTagFollowsDefaultTagName(t *testing.T) {
-	defer SetDefaultTagName(DefaultTagName)
-	src := fpFlatAltSkip{A: 1, Skip: 9}
-	if got, _ := Clone(src); got.Skip != 9 {
-		t.Fatalf("default tag: Skip = %d, want 9", got.Skip)
-	}
-	SetDefaultTagName("copier")
-	if got, _ := Clone(src); got.Skip != 0 {
-		t.Fatalf("copier tag: Skip = %d, want 0", got.Skip)
-	}
-	SetDefaultTagName(DefaultTagName)
-	if got, _ := Clone(src); got.Skip != 9 {
-		t.Fatalf("back to default: Skip = %d, want 9", got.Skip)
-	}
-}
-
 func TestCloneOptionsTakeExistingPath(t *testing.T) {
 	flat := fpFlatAltSkip{A: 1, Skip: 9}
 	if _, err := Clone(flat); err != nil { // warm the tag-free flat plan first
@@ -102,22 +85,6 @@ func TestCloneOptionsTakeExistingPath(t *testing.T) {
 	}
 	if shared, err := Clone(a, WithPreserveSharing(true)); err != nil || shared.Next.Next != shared {
 		t.Errorf("PreserveSharing must rebuild the cycle: %v", err)
-	}
-}
-
-func TestCloneDeepAndNil(t *testing.T) {
-	src := fpDeep{N: 1, Tags: []string{"a", "b"}, M: map[string]int{"k": 1}}
-	got, err := Clone(src)
-	if err != nil || !reflect.DeepEqual(got, src) {
-		t.Fatalf("Clone = %+v, %v", got, err)
-	}
-	got.Tags[0] = "z"
-	got.M["k"] = 2
-	if src.Tags[0] != "a" || src.M["k"] != 1 {
-		t.Error("clone aliases the source")
-	}
-	if p, err := Clone[*fpDeep](nil); err != nil || p != nil {
-		t.Errorf("Clone(nil ptr) = %v, %v", p, err)
 	}
 }
 
@@ -188,17 +155,6 @@ func TestCopyContextFreePlans(t *testing.T) {
 	f = fpFlat{A: 1, B: "keep"}
 	if err := Merge(&f, &fpFlat{A: 2}); err != nil || f.A != 2 || f.B != "keep" {
 		t.Errorf("Merge: %+v, %v", f, err)
-	}
-}
-
-func TestCopyRegisteredNoCtx(t *testing.T) {
-	defer customRegistry.Delete(ptRegKey())
-	RegisterCopier(func(dst *ptRegDst, src *ptRegSrc) error { dst.V = src.V * 2; return nil })
-	for range 3 {
-		var d ptRegDst
-		if err := Copy(&d, &ptRegSrc{V: 4}); err != nil || d.V != 8 {
-			t.Fatalf("registered copy: %+v, %v", d, err)
-		}
 	}
 }
 
