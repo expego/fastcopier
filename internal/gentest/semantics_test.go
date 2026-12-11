@@ -71,8 +71,6 @@ func TestWithFieldsOnRegisteredType(t *testing.T) {
 	}
 }
 
-// ── option and shape semantics the generator must leave to reflection ───────
-
 type twinNilOnZero struct {
 	Name string
 	Ptr  *int     `fastcopier:",nilonzero"`
@@ -236,8 +234,6 @@ func TestGeneratedCopierBypassedUnderOtherTag(t *testing.T) {
 		t.Errorf("generated = %s, reflection = %s", mustJSON(t, gd), mustJSON(t, rd))
 	}
 }
-
-// ── cross-type pairs whose field types differ ───────────────────────────────
 
 type twinLevel int
 

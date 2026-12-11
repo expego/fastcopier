@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// ── Cycles through maps, slices, arrays and structs ──────────────────────────
-
 type regCycHolder struct{ M map[string]any }
 
 func copyOf[T any](src T, opts ...Option) (T, error) {
@@ -121,8 +119,6 @@ func TestRegressionSharedAcyclicRefsAreNotCycles(t *testing.T) {
 	}
 }
 
-// ── Unexported fields never panic ────────────────────────────────────────────
-
 type regUnexpSlice struct {
 	A int
 	s []int
@@ -186,8 +182,6 @@ func TestRegressionUnexportedFieldsDoNotPanic(t *testing.T) {
 	})
 }
 
-// ── Flat structs honour fastcopier:"-" in every container ────────────────────
-
 type regFlatTagged struct {
 	A int
 	B int `fastcopier:"-"`
@@ -228,8 +222,6 @@ func TestRegressionContainersOfFlatStructHonourIgnoreTag(t *testing.T) {
 		})
 	}
 }
-
-// ── Same-type copies carry unexported references over (shared, by design) ────
 
 type regAliasInner struct {
 	n int
@@ -288,8 +280,6 @@ func TestRegressionUnexportedReferencesAreShared(t *testing.T) {
 		check(t, &dst[0], &src[0])
 	})
 }
-
-// ── Self-copy (Copy(&x, &x)) must leave x intact ─────────────────────────────
 
 type regSelfLeaf struct{ N int }
 

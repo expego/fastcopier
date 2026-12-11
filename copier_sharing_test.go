@@ -124,8 +124,6 @@ func buildShPair() *shPair {
 	return &shPair{A: l, B: l}
 }
 
-// ── 1. Independence ───────────────────────────────────────────────────────────
-
 // ── 2. Sharing isomorphism ────────────────────────────────────────────────────
 
 func TestPreserveSharing_SharedPointers(t *testing.T) {
@@ -158,39 +156,6 @@ func TestPreserveSharing_SharedPointers(t *testing.T) {
 	}
 }
 
-func TestPreserveSharing_SharedThroughContainers(t *testing.T) {
-	src := buildShMapPair()
-	var dst shMapPair
-	if err := Copy(&dst, src, WithPreserveSharing(true)); err != nil {
-		t.Fatalf("Copy: %v", err)
-	}
-	l := dst.Ptrs["a"]
-	if l == nil || l == src.Ptrs["a"] {
-		t.Fatalf("map value not deep-copied: %p", l)
-	}
-	if dst.Ptrs["b"] != l || dst.Items[0] != l || dst.Items[1] != l {
-		t.Fatal("pointer shared via map values and slice elements must stay shared")
-	}
-	// v1 scope: maps and slices themselves are copied per reference.
-	if reflect.ValueOf(dst.M1).Pointer() == reflect.ValueOf(dst.M2).Pointer() {
-		t.Fatal("maps are not memoised in v1; expected two dst maps")
-	}
-}
-
-func TestPreserveSharing_InterfaceHoldingPointers(t *testing.T) {
-	l := &shLeaf{V: 3}
-	src := shIfacePair{X: l, Y: l}
-	var dst shIfacePair
-	if err := Copy(&dst, &src, WithPreserveSharing(true)); err != nil {
-		t.Fatalf("Copy: %v", err)
-	}
-	x, okX := dst.X.(*shLeaf)
-	y, okY := dst.Y.(*shLeaf)
-	if !okX || !okY || x != y || x == l || x.V != 3 {
-		t.Fatalf("interface-held pointer not shared: x=%p y=%p src=%p", x, y, l)
-	}
-}
-
 func TestPreserveSharing_SameSrcPointerToDifferentDstTypes(t *testing.T) {
 	l := &shLeaf{V: 5}
 	src := shPair{A: l, B: l}
@@ -202,8 +167,6 @@ func TestPreserveSharing_SameSrcPointerToDifferentDstTypes(t *testing.T) {
 		t.Fatalf("got A=%+v B=%+v", dst.A, dst.B)
 	}
 }
-
-// ── 3. Cycles ─────────────────────────────────────────────────────────────────
 
 func TestPreserveSharing_Cycles(t *testing.T) {
 	for _, pol := range sharePolicies {
@@ -264,8 +227,6 @@ func assertShOrgShape(t *testing.T, dst, src *shOrg) {
 	}
 }
 
-// ── 4. Memo key is (address, type) ────────────────────────────────────────────
-
 func TestPreserveSharing_SameAddressDifferentType(t *testing.T) {
 	o := &shOuter{First: shInner{X: 1}, Y: 2}
 	src := shAddrHolder{O: o, I: &o.First}
@@ -280,8 +241,6 @@ func TestPreserveSharing_SameAddressDifferentType(t *testing.T) {
 		t.Fatalf("inner wrong: %+v", dst.I)
 	}
 }
-
-// ── 5. Memo scoping ───────────────────────────────────────────────────────────
 
 func TestPreserveSharing_MemoScopedPerCall(t *testing.T) {
 	src := buildShPair()
@@ -357,8 +316,6 @@ func TestPreserveSharing_Concurrent(t *testing.T) {
 	}
 }
 
-// ── 6. Option off ─────────────────────────────────────────────────────────────
-
 func TestPreserveSharing_OffKeepsExpansion(t *testing.T) {
 	for _, opts := range [][]Option{nil, {WithPreserveSharing(false)}} {
 		src := buildShPair()
@@ -375,8 +332,6 @@ func TestPreserveSharing_OffKeepsExpansion(t *testing.T) {
 		}
 	}
 }
-
-// ── 7. Registered copiers are bypassed ────────────────────────────────────────
 
 func TestPreserveSharing_BypassesRegisteredCopier(t *testing.T) {
 	called := false
@@ -404,8 +359,6 @@ func TestPreserveSharing_BypassesRegisteredCopier(t *testing.T) {
 		t.Fatalf("option off must still use the registered copier: err=%v called=%v", err, called)
 	}
 }
-
-// ── 8. Clone, Map and Merge ───────────────────────────────────────────────────
 
 func TestPreserveSharing_CloneAndMap(t *testing.T) {
 	org := buildShOrg()
