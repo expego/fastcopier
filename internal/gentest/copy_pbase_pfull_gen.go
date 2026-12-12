@@ -95,11 +95,13 @@ func ctxCopyPBaseToPFull(dst *PFull, src *PBase, c *fastcopier.Context) error {
 			dst.PBase.P = nil
 		}
 	}
-	if ovn0 {
-		dst.PBase.N.Scores = nil
-	}
-	if err := genrt.CopyInto(c, &dst.PBase.N, &src.N); err != nil {
-		return err
+	if &dst.PBase.N != &src.N {
+		if ovn0 {
+			dst.PBase.N.Scores = nil
+		}
+		if err := genrt.CopyInto(c, &dst.PBase.N, &src.N); err != nil {
+			return err
+		}
 	}
 	if err := genrt.CopyInto(c, &dst.PBase.A, &src.A); err != nil {
 		return err

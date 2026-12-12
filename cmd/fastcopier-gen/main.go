@@ -576,11 +576,12 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	} else {
 		lines = g.mismatchLines(st, dt)
 	}
-	if _, ok := dt.Underlying().(*types.Struct); ok {
+	_, isStruct := dt.Underlying().(*types.Struct)
+	if isStruct {
 		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
 	}
-	if g.shared && types.Identical(st, dt) && isRef(dt) {
-		// Rewriting a field onto itself would clear the src it is about to read.
+	if g.shared && types.Identical(st, dt) && (isRef(dt) || isStruct) {
+		// Rewriting a field onto itself, or resetting its nested slices, would clear the src it is about to read.
 		lines = append(append([]string{"if &dst.@D@ != &src.@S@ {"}, indent(lines)...), "}")
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
