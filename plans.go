@@ -227,6 +227,69 @@ func computeAggTrack(t reflect.Type) bool {
 	return false
 }
 
+// canReach reports whether walking src through a reference (or a distinct enclosing value) can reach dst.
+func canReach(src, dst reflect.Type) bool {
+	return canReachWalk(src, dst, false, make(map[reflect.Type]bool))
+}
+
+func canReachWalk(t, dst reflect.Type, viaRef bool, seen map[reflect.Type]bool) bool {
+	if viaRef && t == dst {
+		return true
+	}
+	if !viaRef && t != dst && holdsByValue(t, dst) {
+		return true
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Pointer:
+		e := t.Elem()
+		if holdsByValue(dst, e) || holdsByValue(e, dst) {
+			return true
+		}
+		return canReachWalk(e, dst, true, seen)
+	case reflect.Slice:
+		e := t.Elem()
+		if holdsByValue(e, dst) {
+			return true
+		}
+		return canReachWalk(e, dst, true, seen)
+	case reflect.Map:
+		return canReachWalk(t.Key(), dst, true, seen) || canReachWalk(t.Elem(), dst, true, seen)
+	case reflect.Array:
+		return canReachWalk(t.Elem(), dst, viaRef, seen)
+	case reflect.Struct:
+		for field := range t.Fields() {
+			if canReachWalk(field.Type, dst, viaRef, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holdsByValue reports whether t is target or contains target by value through structs or arrays.
+func holdsByValue(t, target reflect.Type) bool {
+	if t == target {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Array:
+		return holdsByValue(t.Elem(), target)
+	case reflect.Struct:
+		for field := range t.Fields() {
+			if holdsByValue(field.Type, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ── Pointer plans ─────────────────────────────────────────────────────────────
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
@@ -348,7 +411,12 @@ type addrPlan struct {
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.New(dst.Type().Elem()))
+		v := reflect.New(dst.Type().Elem())
+		if err := copyPlanFresh(p.elem, v.Elem(), src, ctx); err != nil {
+			return err
+		}
+		dst.Set(v)
+		return nil
 	}
 	return p.elem.Copy(dst.Elem(), src, ctx)
 }

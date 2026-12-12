@@ -4,12 +4,13 @@ import "reflect"
 
 // slicePlan copies a slice or array to a slice or array.
 type slicePlan struct {
-	elem     Plan
-	fresh    freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
-	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
-	track    bool          // elements can lead back to this slice without a pointer
-	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
-	typed    typedSliceFn  // native copier for common flat slice types
+	elem        Plan
+	fresh       freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
+	bulkCopy    bool          // true when items can be bulk-copied via reflect.Copy
+	track       bool          // elements can lead back to this slice without a pointer
+	mayReachDst bool          // elements can reach dst, so Copy builds a fresh slice or array before storing
+	empty       reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
+	typed       typedSliceFn  // native copier for common flat slice types
 }
 
 func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -49,10 +50,61 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) error {
+	if p.mayReachDst {
+		if srcLen == 0 {
+			dst.Set(p.empty)
+			return nil
+		}
+		tmp := reflect.MakeSlice(dst.Type(), srcLen, srcLen)
+		var err error
+		if p.fresh != nil {
+			err = p.copyEachFresh(tmp, src, srcLen, ctx)
+		} else {
+			err = p.copyEach(tmp, src, srcLen, ctx)
+		}
+		if err == nil {
+			dst.Set(tmp)
+		}
+		return err
+	}
 	if p.resize(dst, src, srcLen, ctx) && p.fresh != nil {
 		return p.copyEachFresh(dst, src, srcLen, ctx)
 	}
 	return p.copyRange(dst, src, srcLen, ctx)
+}
+
+func (p *slicePlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
+	if dst.Kind() != reflect.Slice {
+		return p.copyToArrayFresh(dst, src, ctx)
+	}
+	if !p.mayReachDst || (src.Kind() == reflect.Slice && src.IsNil()) {
+		return p.Copy(dst, src, ctx)
+	}
+	srcLen := src.Len()
+	if srcLen == 0 {
+		dst.Set(p.empty)
+		return nil
+	}
+	if p.track && src.Kind() == reflect.Slice {
+		key, skip, err := ctx.enterAgg(aggKeyOf(src))
+		if err != nil {
+			return err
+		}
+		if skip {
+			dst.SetZero()
+			return nil
+		}
+		defer ctx.leaveAgg(key)
+	}
+	// dst is a fresh slice field; SetZero+Grow allocates a new backing array without MakeSlice's header box.
+	dst.SetZero()
+	dst.Grow(srcLen)
+	dst.SetLen(srcLen)
+	dst.SetCap(srcLen)
+	if p.fresh != nil {
+		return p.copyEachFresh(dst, src, srcLen, ctx)
+	}
+	return p.copyEach(dst, src, srcLen, ctx)
 }
 
 // copyEachFresh copies into elements of a newly allocated array: no reuse, so no guard.
@@ -68,7 +120,7 @@ func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *Context) e
 // copyRange copies the first n elements; struct elements get their own slice guard, as at a root.
 func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error {
 	sp, ok := p.elem.(*structPlan)
-	if !ok || !ctx.guard.active || len(sp.dstSlices) == 0 {
+	if !ok || !ctx.guard.active || ctx.guard.blockAll || len(sp.dstSlices) == 0 {
 		return p.copyEach(dst, src, n, ctx)
 	}
 	outer := ctx.guard
@@ -136,6 +188,14 @@ func memRange(v reflect.Value) (memSpan, bool) {
 
 // copyToArray copies up to min(srcLen, dstLen) elements and zeroes the rest.
 func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
+	if p.mayReachDst {
+		tmp := reflect.New(dst.Type()).Elem()
+		if err := p.copyToArrayFresh(tmp, src, ctx); err != nil {
+			return err
+		}
+		dst.Set(tmp)
+		return nil
+	}
 	srcLen, dstLen := src.Len(), dst.Len()
 	copyLen := min(dstLen, srcLen)
 	if err := p.copyRange(dst, src, copyLen, ctx); err != nil {
@@ -148,6 +208,14 @@ func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
 		}
 	}
 	return nil
+}
+
+func (p *slicePlan) copyToArrayFresh(dst, src reflect.Value, ctx *Context) error {
+	copyLen := min(dst.Len(), src.Len())
+	if p.fresh != nil {
+		return p.copyEachFresh(dst, src, copyLen, ctx)
+	}
+	return p.copyEach(dst, src, copyLen, ctx)
 }
 
 func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
@@ -169,6 +237,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		return nil
 	}
 	p.track = needsAggTrack(srcElem)
+	p.mayReachDst = canReach(srcElem, dstType) || canReach(srcElem, dstElem)
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)
 	p.fresh, _ = p.elem.(freshCopier)
 	return

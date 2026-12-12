@@ -11,12 +11,29 @@ import (
 type mapToStructPlan struct {
 	dstFields     map[string]*slimFieldMeta
 	requiredCount int
+	mayReachDst   bool
 }
 
 func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) error {
 	if !srcMap.IsValid() || srcMap.IsNil() {
 		return nil
 	}
+	if p.mayReachDst && !ctx.SkipZeroFields {
+		tmp := reflect.New(dstStruct.Type()).Elem()
+		tmp.Set(dstStruct)
+		outer := ctx.guard
+		ctx.guard = sliceGuard{active: true, blockAll: true}
+		err := p.copyInto(tmp, srcMap, ctx)
+		ctx.guard = outer
+		if err == nil {
+			dstStruct.Set(tmp)
+		}
+		return err
+	}
+	return p.copyInto(dstStruct, srcMap, ctx)
+}
+
+func (p *mapToStructPlan) copyInto(dstStruct, srcMap reflect.Value, ctx *Context) error {
 
 	dstStructType := dstStruct.Type()
 	var copied map[string]struct{}
@@ -97,6 +114,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	// Pre-resolve entry plans using the map's static value type.
+	p.mayReachDst = canReach(srcType, dstType)
 	srcValType := srcType.Elem()
 	for key, dm := range p.dstFields {
 		cp, err := p.buildEntryPlan(ctx, dstType, srcValType, dm)

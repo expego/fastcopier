@@ -35,7 +35,13 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.MakeMapWithSize(dst.Type(), src.Len()))
+		// Store into dst only after all entries are read so src stays intact if it reaches dst.
+		m := reflect.MakeMapWithSize(dst.Type(), src.Len())
+		if err := p.copyEntries(m, src, ctx); err != nil {
+			return err
+		}
+		dst.Set(m)
+		return nil
 	}
 	return p.copyEntries(dst, src, ctx)
 }
