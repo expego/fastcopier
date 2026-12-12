@@ -42,6 +42,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PFull -out=copy_pbase_pfull_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PDeep -dst=PBase -out=copy_pdeep_pbase_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PDeep -out=copy_pbase_pdeep_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ReachNode,ReachHolder,ReachMapHolder,ReachSliceHolder -out=copy_reachfield_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -433,4 +434,37 @@ type PFull struct {
 type PDeep struct {
 	PFull
 	Y int
+}
+
+// ReachNode can point to a *ReachNode field in an enclosing holder.
+type ReachNode struct {
+	Val int
+	P   **ReachNode
+}
+
+// ReachHolder holds a *ReachNode whose P can point directly to &dst.F.
+type ReachHolder struct {
+	F *ReachNode
+}
+
+// SelfMap is a map whose values can point directly to &dst.M.
+type SelfMap map[string]*SelfMap
+
+// ReachMapHolder holds a SelfMap field.
+type ReachMapHolder struct {
+	M SelfMap
+}
+
+// SelfElem can point directly to &dst.S.
+type SelfElem struct {
+	Val int
+	P   *SelfSlice
+}
+
+// SelfSlice is a slice of SelfElem.
+type SelfSlice []SelfElem
+
+// ReachSliceHolder holds a SelfSlice field.
+type ReachSliceHolder struct {
+	S SelfSlice
 }

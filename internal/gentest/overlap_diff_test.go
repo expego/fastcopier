@@ -18,9 +18,22 @@ func overlapVals(g *fzGen) (x gentest.PDeep, y gentest.PBase) {
 		x.M = map[string]int{"a": g.n(9)}
 	}
 	if g.n(2) == 1 {
-		x.P = &gentest.CycNode{Val: g.n(9)}
+		n := &gentest.CycNode{Val: g.n(9)}
+		switch g.n(3) {
+		case 1:
+			n.Next = n
+		case 2:
+			n.Next = &gentest.CycNode{Val: g.n(9), Next: n}
+		}
+		x.P = n
 	}
 	x.N = nested(g)
+	if g.n(2) == 1 && len(x.F) > 0 {
+		x.N.Scores = x.F
+		if g.n(2) == 1 && cap(x.F) > 1 {
+			x.N.Scores = x.F[1:]
+		}
+	}
 	if g.n(2) == 1 {
 		x.A = x.F
 	}

@@ -148,15 +148,22 @@ type Other struct {
 }
 `
 	code, _ := genCross(t, decls, "Full", "Base")
-	for _, want := range []string{"if &dst.F != &src.Base.F {", "if &dst.M != &src.Base.M {"} {
+	for _, want := range []string{"var tmp Base", "tmp.F = make([]int", "*dst = tmp"} {
 		if !strings.Contains(string(code), want) {
 			t.Errorf("missing %q in:\n%s", want, code)
 		}
 	}
 	assertCompiles(t, decls, code)
+	rev, _ := genCross(t, decls, "Base", "Full")
+	for _, want := range []string{"tmp := *dst", "tmp.Base.F = make([]int", "*dst = tmp"} {
+		if !strings.Contains(string(rev), want) {
+			t.Errorf("missing %q in:\n%s", want, rev)
+		}
+	}
+	assertCompiles(t, decls, rev)
 	other, _ := genCross(t, decls, "Other", "Base")
-	if strings.Contains(string(other), "&dst.") {
-		t.Errorf("unrelated types cannot share a field, so no guard:\n%s", other)
+	if strings.Contains(string(other), "tmp") {
+		t.Errorf("unrelated types cannot share a field, so no buffering:\n%s", other)
 	}
 }
 
@@ -188,6 +195,25 @@ type EmbFlat struct {
 	Next *EmbInner
 	X    int
 }
+type Node struct {
+	Val int
+	P   **Node
+}
+type Holder struct {
+	F *Node
+}
+type SelfMap map[string]*SelfMap
+type MapHolder struct {
+	M SelfMap
+}
+type SelfElem struct {
+	Val int
+	P   *SelfSlice
+}
+type SelfSlice []SelfElem
+type SliceHolder struct {
+	S SelfSlice
+}
 `
 	nr, _ := genCross(t, decls, "NonReach", "NonReach")
 	nrSrc := string(nr)
@@ -196,20 +222,21 @@ type EmbFlat struct {
 			t.Errorf("non-reaching type changed, missing %q in:\n%s", want, nrSrc)
 		}
 	}
+	if strings.Contains(nrSrc, "var tmp") || strings.Contains(nrSrc, "*dst = tmp") {
+		t.Errorf("non-reaching type must not buffer:\n%s", nrSrc)
+	}
 	assertCompiles(t, decls, nr)
 
 	r, _ := genCross(t, decls, "Reach", "Reach")
 	rSrc := string(r)
 	for _, want := range []string{
-		"v := new(Reach)",
-		"dst.Next = v",
-		"s := make([]Reach, len(src.Kids))",
-		"dst.Kids = s",
-		"var v []*Reach",
-		"dst.Ptrs = v",
-		"dst.More = v",
-		"m := make(map[string]*Reach, len(src.ByK))",
-		"dst.ByK = m",
+		"var tmp Reach",
+		"tmp.Next = new(Reach)",
+		"tmp.Kids = make([]Reach, len(src.Kids))",
+		"genrt.CopyInto(c, &tmp.Ptrs, &src.Ptrs)",
+		"genrt.CopyInto(c, &tmp.More, &src.More)",
+		"tmp.ByK = make(map[string]*Reach, len(src.ByK))",
+		"*dst = tmp",
 	} {
 		if !strings.Contains(rSrc, want) {
 			t.Errorf("missing %q in:\n%s", want, rSrc)
@@ -218,8 +245,20 @@ type EmbFlat struct {
 	assertCompiles(t, decls, r)
 
 	emb, _ := genCross(t, decls, "EmbFlat", "EmbOuter")
-	if !strings.Contains(string(emb), "v := new(EmbInner)") || !strings.Contains(string(emb), "dst.EmbInner.Next = v") {
-		t.Errorf("promoted self-pointer should copy into local first:\n%s", emb)
+	for _, want := range []string{"var tmp EmbOuter", "tmp.EmbInner.Next = new(EmbInner)", "*dst = tmp"} {
+		if !strings.Contains(string(emb), want) {
+			t.Errorf("promoted self-pointer should buffer into local first, missing %q:\n%s", want, emb)
+		}
 	}
 	assertCompiles(t, decls, emb)
+
+	for _, name := range []string{"Holder", "MapHolder", "SliceHolder"} {
+		c, _ := genCross(t, decls, name, name)
+		for _, want := range []string{"var tmp " + name, "*dst = tmp"} {
+			if !strings.Contains(string(c), want) {
+				t.Errorf("%s should buffer into local first, missing %q:\n%s", name, want, c)
+			}
+		}
+		assertCompiles(t, decls, c)
+	}
 }
