@@ -258,10 +258,17 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.New(dst.Type().Elem()))
+		// dst is set after the copy: src may reach dst, and writing it first makes the walk follow its own fresh copies forever.
+		v := reflect.New(dst.Type().Elem())
 		if p.fresh != nil {
-			return p.fresh.copyFresh(dst.Elem(), src, ctx)
+			err = p.fresh.copyFresh(v.Elem(), src, ctx)
+		} else {
+			err = p.elem.Copy(v.Elem(), src, ctx)
 		}
+		if err == nil {
+			dst.Set(v)
+		}
+		return err
 	}
 	return p.elem.Copy(dst.Elem(), src, ctx)
 }
@@ -282,11 +289,16 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 	}
 	v := reflect.New(key.dstType)
 	ctx.remember(key, v)
-	dst.Set(v)
+	var err error
 	if p.fresh != nil {
-		return p.fresh.copyFresh(v.Elem(), src.Elem(), ctx)
+		err = p.fresh.copyFresh(v.Elem(), src.Elem(), ctx)
+	} else {
+		err = p.elem.Copy(v.Elem(), src.Elem(), ctx)
 	}
-	return p.elem.Copy(v.Elem(), src.Elem(), ctx)
+	if err == nil {
+		dst.Set(v) // after the copy, as in Copy
+	}
+	return err
 }
 
 func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {

@@ -353,3 +353,50 @@ func TestSelfCopyKeepsData(t *testing.T) {
 		})
 	}
 }
+
+type regCycNode struct {
+	V    []int
+	Next *regCycNode
+	Any  any
+}
+
+// Issue #5: copying onto a value that src reaches must not follow its own fresh copies forever.
+func TestRegressionCopyOntoReachableCycle(t *testing.T) {
+	cases := []struct {
+		name string
+		// run reports whether dst still links as before the copy.
+		run func(opts ...Option) (kept bool, err error)
+	}{
+		{"self", func(o ...Option) (bool, error) {
+			b := &regCycNode{V: []int{1}}
+			b.Next = b
+			err := Copy(b, b, o...)
+			return b.Next == b, err
+		}},
+		{"two values", func(o ...Option) (bool, error) {
+			a, b := &regCycNode{V: []int{1}}, &regCycNode{V: []int{2}}
+			a.Next, b.Next = b, a
+			err := Copy(a, b, o...)
+			return a.Next == b, err
+		}},
+		{"slice, map and interface", func(o ...Option) (bool, error) {
+			n := &regCycNode{V: []int{1}}
+			m := &regCycNode{Any: []any{map[string]any{"n": n}}}
+			n.Next = m
+			err := Copy(n, n, o...)
+			return n.Next == m, err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if kept, err := tc.run(); !errors.Is(err, ErrCircularReference) || !kept {
+				t.Errorf("err = %v, links kept = %v; want ErrCircularReference and dst unchanged", err, kept)
+			}
+			for _, opt := range []Option{regSkip, WithPreserveSharing(true)} {
+				if _, err := tc.run(opt); err != nil {
+					t.Errorf("skip/preserve: %v", err)
+				}
+			}
+		})
+	}
+}

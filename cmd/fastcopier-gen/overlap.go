@@ -61,6 +61,87 @@ func canAlias(a, b types.Type) bool {
 	return types.Identical(a, b) || holdsArrayOf(a, b) || holdsArrayOf(b, a)
 }
 
+// holdsValue reports whether a t holds an inner by value, so a *t and an *inner can share memory.
+func holdsValue(t, inner types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return types.Identical(u.Elem(), inner) || holdsValue(u.Elem(), inner)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if f := u.Field(i).Type(); types.Identical(f, inner) || holdsValue(f, inner) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isRef reports whether copying a field of type t replaces it before reading src.
+func isRef(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Slice, *types.Map, *types.Pointer:
+		return true
+	}
+	return false
+}
+
+// enclosingTypes returns root and each embedded struct type along path, excluding the leaf field.
+func enclosingTypes(root types.Type, path string) []types.Type {
+	out := []types.Type{root}
+	parts := strings.Split(path, ".")
+	cur := root
+	for _, name := range parts[:len(parts)-1] {
+		st, ok := cur.Underlying().(*types.Struct)
+		if !ok {
+			break
+		}
+		for i := 0; i < st.NumFields(); i++ {
+			if st.Field(i).Name() == name {
+				cur = st.Field(i).Type()
+				out = append(out, cur)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// canReachAny reports whether walking a value of type from can reach any type in targets or an interface.
+func canReachAny(from types.Type, targets []types.Type) bool {
+	return canReachWalk(from, targets, map[types.Type]bool{})
+}
+
+func canReachWalk(t types.Type, targets []types.Type, seen map[types.Type]bool) bool {
+	for _, target := range targets {
+		if types.Identical(t, target) {
+			return true
+		}
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Pointer:
+		return canReachWalk(u.Elem(), targets, seen)
+	case *types.Slice:
+		return canReachWalk(u.Elem(), targets, seen)
+	case *types.Array:
+		return canReachWalk(u.Elem(), targets, seen)
+	case *types.Map:
+		return canReachWalk(u.Key(), targets, seen) || canReachWalk(u.Elem(), targets, seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if canReachWalk(u.Field(i).Type(), targets, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func holdsArrayOf(t, elem types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Array:
