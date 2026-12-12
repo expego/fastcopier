@@ -28,16 +28,13 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     env:
-      # Fork PRs get a read-only token, so they only report results.
-      CAN_PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      # Only master gets README commits: a bot commit on a PR head carries no checks.
+      CAN_PUSH: ${{ github.event_name != 'pull_request' }}
 
     steps:
+      # Default ref: PRs benchmark the merge commit, since nothing is pushed back to PR branches.
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          # On PRs, check out the branch itself (not the merge ref) so the README commit can be pushed back.
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
