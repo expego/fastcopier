@@ -94,3 +94,40 @@ type Other struct {
 		t.Errorf("cross-type copier must not compare dst and src:\n%s", cross)
 	}
 }
+
+func TestGenerate_NestedResetOnlyWrittenSlices(t *testing.T) {
+	const decls = `package mypkg
+type Inner struct {
+	G    []int
+	Keep []int ` + "`fastcopier:\"-\"`" + `
+}
+type Holder struct {
+	F  []int
+	In Inner
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	src := string(code)
+	if !strings.Contains(src, "dst.In.G = nil") {
+		t.Errorf("written slice In.G is not dropped on overlap:\n%s", src)
+	}
+	if strings.Contains(src, "dst.In.Keep = nil") {
+		t.Errorf("slice skipped by tag is dropped:\n%s", src)
+	}
+	assertCompiles(t, decls, code)
+}
+
+func TestGenerate_ForeignUnexportedSlicesNotNamed(t *testing.T) {
+	const decls = `package mypkg
+import "bytes"
+type TwoBuf struct {
+	F       []byte
+	In, Out bytes.Buffer
+}
+`
+	code, _ := genCross(t, decls, "TwoBuf", "TwoBuf")
+	if strings.Contains(string(code), ".buf") {
+		t.Errorf("generated code names bytes.Buffer's unexported field:\n%s", code)
+	}
+	assertCompiles(t, decls, code)
+}

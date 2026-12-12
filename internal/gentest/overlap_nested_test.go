@@ -76,3 +76,60 @@ func TestGeneratedNestedSliceAliasingSrcSibling(t *testing.T) {
 		}
 	})
 }
+
+// Only the nested slices the nested copy writes may be dropped: a slice skipped by tag keeps its value,
+// both above the generator's check limit (NvOut) and when it shares an array with an outer slice (SkOut).
+func TestGeneratedNestedResetSkipsTaggedOutSlices(t *testing.T) {
+	t.Run("above the check limit", func(t *testing.T) {
+		d := gentest.NvOut{In: gentest.NvIn{Keep: []string{"mine"}}}
+		if err := fastcopier.Copy(&d, &gentest.NvOut{A: []string{"a"}}); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(d.In.Keep, []string{"mine"}) {
+			t.Errorf("d.In.Keep = %v, want [mine]", d.In.Keep)
+		}
+	})
+	t.Run("sharing an array with an outer slice", func(t *testing.T) {
+		buf := []int{1, 2, 3, 4}
+		d := gentest.SkOut{F: buf[:2], In: gentest.SkIn{Keep: buf[2:4]}}
+		if err := fastcopier.Copy(&d, &gentest.SkOut{F: []int{8, 9}}); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(d.In.Keep, []int{3, 4}) || !reflect.DeepEqual(d.F, []int{8, 9}) {
+			t.Errorf("d = %+v, want F [8 9] and In.Keep [3 4]", d)
+		}
+	})
+}
+
+// The nested checks have their own limit: past the outer one, a nested slice that shares no array
+// with an outer slice is still reused.
+func TestGeneratedNestedSliceReuseAboveOuterLimit(t *testing.T) {
+	buf := make([]string, 0, 8)
+	d := gentest.RuOut{In: gentest.RuIn{T: buf}}
+	s := gentest.RuOut{A: []string{"a"}, B: []string{"b"}, C: []string{"c"}, D: []string{"d"}, E: []string{"e"},
+		In: gentest.RuIn{T: []string{"t"}}}
+	if err := fastcopier.Copy(&d, &s); err != nil {
+		t.Fatal(err)
+	}
+	if &d.In.T[0] != &buf[:1][0] {
+		t.Error("d.In.T was reallocated although it shares no array with another slice")
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = fastcopier.Copy(&d, &s) }); allocs > 5 {
+		t.Errorf("allocs per copy = %v, want at most 5 (one per outer slice)", allocs)
+	}
+}
+
+// Struct values from another package with unexported slices compile and copy like the engine.
+func TestGeneratedForeignUnexportedSlices(t *testing.T) {
+	var s gentest.TwoBuf
+	s.In.WriteString("in")
+	s.Out.WriteString("out")
+	s.X.SetInt64(7)
+	var d gentest.TwoBuf
+	if err := fastcopier.Copy(&d, &s); err != nil {
+		t.Fatal(err)
+	}
+	if d.In.String() != "in" || d.Out.String() != "out" || d.X.Int64() != 7 {
+		t.Errorf("got In %q Out %q X %v", d.In.String(), d.Out.String(), &d.X)
+	}
+}
