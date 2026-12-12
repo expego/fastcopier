@@ -209,19 +209,20 @@ func (ctx *Context) prepare() {
 		ctx.cache = make(simpleCache, 8)
 	}
 
-	ctx.flags = 0
+	// Built in a local and stored once: prepare must stay within the inlining budget.
+	var f uint8
 	if ctx.CopyBetweenPtrAndValue {
-		ctx.flags |= 1 << flagBitCopyBetweenPtrAndValue
+		f |= 1 << flagBitCopyBetweenPtrAndValue
 	}
 	if ctx.IgnoreNonCopyableTypes {
-		ctx.flags |= 1 << flagBitIgnoreNonCopyableTypes
+		f |= 1 << flagBitIgnoreNonCopyableTypes
 	}
 	if ctx.SkipZeroFields {
-		ctx.flags |= 1 << flagBitSkipZeroFields
+		f |= 1 << flagBitSkipZeroFields
+	} else if ctx.PreserveSharing {
+		f |= 1 << flagBitPreserveSharing
 	}
-	if ctx.PreserveSharing && !ctx.SkipZeroFields {
-		ctx.flags |= 1 << flagBitPreserveSharing
-	}
+	ctx.flags = f
 }
 
 // sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
