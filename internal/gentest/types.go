@@ -401,10 +401,14 @@ type MapKeys struct {
 	N map[[2]*int]string
 }
 
-// PBase is embedded in PFull, so a PFull and its PBase share F and M.
+// PBase is embedded in PFull, so a PFull and its PBase share every field.
 type PBase struct {
 	F []int
 	M map[string]int
+	L []OvLeaf
+	P *CycNode
+	N Nested
+	A any
 }
 
 // PFull embeds PBase.
