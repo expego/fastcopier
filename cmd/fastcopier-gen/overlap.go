@@ -76,9 +76,10 @@ func holdsValue(t, inner types.Type) bool {
 	return false
 }
 
-func isSliceOrMap(t types.Type) bool {
+// isRef reports whether copying a field of type t replaces it before reading src.
+func isRef(t types.Type) bool {
 	switch t.Underlying().(type) {
-	case *types.Slice, *types.Map:
+	case *types.Slice, *types.Map, *types.Pointer:
 		return true
 	}
 	return false

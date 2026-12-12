@@ -571,7 +571,7 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	if _, ok := dt.Underlying().(*types.Struct); ok {
 		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
 	}
-	if g.shared && types.Identical(st, dt) && isSliceOrMap(dt) {
+	if g.shared && types.Identical(st, dt) && isRef(dt) {
 		// Rewriting a field onto itself would clear the src it is about to read.
 		lines = append(append([]string{"if &dst.@D@ != &src.@S@ {"}, indent(lines)...), "}")
 	}

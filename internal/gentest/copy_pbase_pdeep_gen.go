@@ -10,15 +10,24 @@ import (
 )
 
 func init() {
-	fastcopier.RegisterTaggedCopier(CopyPBaseToPDeep, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyPBaseToPDeep, "fastcopier")
 }
 
 // CopyPBaseToPDeep copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyPBaseToPDeep(dst *PDeep, src *PBase) error {
-	ov0 := cap(dst.PFull.PBase.F) > 0 && (genrt.SlicesOverlap(dst.PFull.PBase.F, src.F))
+	c := genrt.AcquireContext()
+	err := ctxCopyPBaseToPDeep(dst, src, c)
+	genrt.ReleaseContext(c)
+	return err
+}
+
+func ctxCopyPBaseToPDeep(dst *PDeep, src *PBase, c *fastcopier.Context) error {
+	ov0 := cap(dst.PFull.PBase.F) > 0 && (genrt.SlicesOverlap(dst.PFull.PBase.F, src.F) || genrt.SlicesOverlap(dst.PFull.PBase.F, src.N.Scores) || genrt.SlicesOverlap(dst.PFull.PBase.F, dst.PFull.PBase.N.Scores))
+	ov1 := cap(dst.PFull.PBase.L) > 0 && (genrt.SlicesOverlap(dst.PFull.PBase.L, src.L))
+	ovn0 := cap(dst.PFull.PBase.N.Scores) > 0 && (genrt.SlicesOverlap(dst.PFull.PBase.N.Scores, src.F) || genrt.SlicesOverlap(dst.PFull.PBase.N.Scores, dst.PFull.PBase.F))
 	if &dst.PFull.PBase.F != &src.F {
 		if src.F != nil {
 			if dst.PFull.PBase.F != nil && cap(dst.PFull.PBase.F) >= len(src.F) && !ov0 {
@@ -40,6 +49,60 @@ func CopyPBaseToPDeep(dst *PDeep, src *PBase) error {
 		} else {
 			dst.PFull.PBase.M = nil
 		}
+	}
+	if &dst.PFull.PBase.L != &src.L {
+		if src.L != nil {
+			skip, err := genrt.EnterSlice(c, src.L)
+			if err != nil {
+				return err
+			}
+			if skip {
+				dst.PFull.PBase.L = nil
+			} else {
+				if dst.PFull.PBase.L != nil && cap(dst.PFull.PBase.L) >= len(src.L) && !ov1 {
+					dst.PFull.PBase.L = dst.PFull.PBase.L[:len(src.L)]
+				} else {
+					dst.PFull.PBase.L = make([]OvLeaf, len(src.L))
+				}
+				for i := range src.L {
+					if err := genrt.CopyInto(c, &dst.PFull.PBase.L[i], &src.L[i]); err != nil {
+						return err
+					}
+				}
+				genrt.LeaveSlice(c, src.L)
+			}
+		} else {
+			dst.PFull.PBase.L = nil
+		}
+	}
+	if &dst.PFull.PBase.P != &src.P {
+		if src.P != nil {
+			skip, err := genrt.EnterPtr(c, src.P)
+			if err != nil {
+				return err
+			}
+			if skip {
+				dst.PFull.PBase.P = nil
+			} else {
+				dst.PFull.PBase.P = new(CycNode)
+				err = genrt.CopyInto(c, dst.PFull.PBase.P, src.P)
+				genrt.LeavePtr(c, src.P)
+				if err != nil {
+					return err
+				}
+			}
+		} else {
+			dst.PFull.PBase.P = nil
+		}
+	}
+	if ovn0 {
+		dst.PFull.PBase.N.Scores = nil
+	}
+	if err := genrt.CopyInto(c, &dst.PFull.PBase.N, &src.N); err != nil {
+		return err
+	}
+	if err := genrt.CopyInto(c, &dst.PFull.PBase.A, &src.A); err != nil {
+		return err
 	}
 	return nil
 }
