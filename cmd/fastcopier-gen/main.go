@@ -389,7 +389,13 @@ type generator struct {
 	usesCtx    bool              // the func being generated references the Context
 	ov         *overlapPlan      // overlap checks of the func being generated
 	shared     bool              // dst and src of the func being generated can hold the same field
+	dstType    *types.Named      // dst struct of the func being generated
+	targets    []types.Type      // dst struct and embedded structs enclosing the field being generated
 	imports    map[string]string // import path -> package name used by typeStr
+}
+
+func (g *generator) canReachDst(t types.Type) bool {
+	return canReachAny(t, g.targets)
 }
 
 // isKnown reports whether t is a type of this package that has a generated same-type copier.
@@ -541,6 +547,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 
 	g.ov = newOverlapPlan(pair.Dst, pair.Src)
 	g.shared = !types.Identical(pair.Dst, pair.Src) && (holdsValue(pair.Dst, pair.Src) || holdsValue(pair.Src, pair.Dst))
+	g.dstType = pair.Dst
 	fps := matchFields(pair.Dst, pair.Src)
 	for _, fp := range fps {
 		lines, err := g.fieldLines(fp)
@@ -562,6 +569,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 // Helpers emit @D@/@S@ placeholders for the dst/src field names, which differ for renamed fields.
 func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	st, dt := fp.SrcField.Type(), fp.DstField.Type()
+	g.targets = enclosingTypes(g.dstType, fp.DstPath)
 	var lines []string
 	if types.Identical(st, dt) {
 		lines = g.identicalLines(st, dt)
@@ -614,6 +622,19 @@ func (g *generator) identicalLines(st, dt types.Type) []string {
 	case kindStruct:
 		lines = g.structLines(st)
 	default:
+		if g.canReachDst(st) {
+			if _, isIface := st.Underlying().(*types.Interface); !isIface {
+				// Copy into a local so dst is untouched while src is walked.
+				lines = []string{
+					"{",
+					fmt.Sprintf("  var v %s", g.typeStr(dt)),
+					"  " + checked(g.engineExpr("&v", "&src.@S@")),
+					"  dst.@D@ = v",
+					"}",
+				}
+				break
+			}
+		}
 		lines = []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
 	}
 	return lines
@@ -635,27 +656,44 @@ func (g *generator) sliceFlatLines(t types.Type) []string {
 }
 
 func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
-	srcElemName := typeName(srcType.Underlying().(*types.Slice).Elem())
+	elem := srcType.Underlying().(*types.Slice).Elem()
+	reach := g.canReachDst(elem)
+	dstElem := "&dst.@D@[i]"
+	if reach {
+		dstElem = "&s[i]"
+	}
+	srcElemName := typeName(elem)
 	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
 	var copyLine string
 	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
-		copyLine = checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
-	} else if g.isKnown(srcType.Underlying().(*types.Slice).Elem()) && srcElemName == dstElemName {
-		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.callExpr(fn, dstElem, "&src.@S@[i]"))
+	} else if g.isKnown(elem) && srcElemName == dstElemName {
+		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, dstElem, "&src.@S@[i]"))
 	} else {
-		copyLine = checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.engineExpr(dstElem, "&src.@S@[i]"))
 	}
-	lines := []string{
-		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
-		"  dst.@D@ = dst.@D@[:len(src.@S@)]",
-		"} else {",
-		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
-		"}",
-		"for i := range src.@S@ {",
-		copyLine,
-		"}",
+	var lines []string
+	if reach {
+		// Copy into a local slice so dst is untouched while src is walked.
+		lines = []string{
+			fmt.Sprintf("s := make(%s, len(src.@S@))", g.typeStr(dstType)),
+			"for i := range src.@S@ {",
+			copyLine,
+			"}",
+			"dst.@D@ = s",
+		}
+	} else {
+		lines = []string{
+			"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
+			"  dst.@D@ = dst.@D@[:len(src.@S@)]",
+			"} else {",
+			fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
+			"}",
+			"for i := range src.@S@ {",
+			copyLine,
+			"}",
+		}
 	}
-	elem := srcType.Underlying().(*types.Slice).Elem()
 	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
 }
 
@@ -706,8 +744,16 @@ func needsAggTrack(t types.Type) bool {
 
 func (g *generator) mapLines(t types.Type, complex bool) []string {
 	m := t.Underlying().(*types.Map)
+	reach := complex && (g.canReachDst(m.Key()) || g.canReachDst(m.Elem()))
+	target := "dst.@D@"
+	alloc := fmt.Sprintf("dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t))
+	if reach {
+		// Copy into a local map so dst is untouched while src is walked.
+		target = "m"
+		alloc = fmt.Sprintf("m := make(%s, len(src.@S@))", g.typeStr(t))
+	}
 	lines := []string{
-		fmt.Sprintf("dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
+		alloc,
 		"for k, v := range src.@S@ {",
 	}
 	if complex {
@@ -723,12 +769,16 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 		lines = append(lines,
 			fmt.Sprintf("  var dstVal %s", g.typeStr(m.Elem())),
 			"  "+checked(g.engineExpr("&dstVal", "&v")),
-			"  dst.@D@["+key+"] = dstVal",
+			"  "+target+"["+key+"] = dstVal",
 		)
 	} else {
 		lines = append(lines, "  dst.@D@[k] = v")
 	}
-	return g.guardAgg(append(lines, "}"), complex && needsAggTrack(m.Elem()), "Map")
+	lines = append(lines, "}")
+	if reach {
+		lines = append(lines, "dst.@D@ = m")
+	}
+	return g.guardAgg(lines, complex && needsAggTrack(m.Elem()), "Map")
 }
 
 func (g *generator) pointerLines(t types.Type) []string {
@@ -755,28 +805,41 @@ func (g *generator) pointerLines(t types.Type) []string {
 			"}",
 		}
 	}
-	call := g.engineExpr("dst.@D@", "src.@S@")
+	reach := g.canReachDst(pt.Elem()) || types.Identical(pt.Elem(), t)
+	target := "dst.@D@"
+	alloc := fmt.Sprintf("    dst.@D@ = new(%s)", g.typeStr(pt.Elem()))
+	if reach {
+		// Copy into a local pointer so dst is untouched while src is walked.
+		target = "v"
+		alloc = fmt.Sprintf("    v := new(%s)", g.typeStr(pt.Elem()))
+	}
+	call := g.engineExpr(target, "src.@S@")
 	if known {
-		call = g.callExpr("Copy"+elemName+"To"+elemName, "dst.@D@", "src.@S@")
+		call = g.callExpr("Copy"+elemName+"To"+elemName, target, "src.@S@")
 	}
 	g.usesCtx = true
 	// Pointers are where cycles close, so they are tracked exactly like the engine's pointer plan.
-	return []string{
+	lines := []string{
 		"if src.@S@ != nil {",
 		"  skip, err := genrt.EnterPtr(c, src.@S@)",
 		"  if err != nil { return err }",
 		"  if skip {",
 		"    dst.@D@ = nil",
 		"  } else {",
-		fmt.Sprintf("    dst.@D@ = new(%s)", g.typeStr(pt.Elem())),
+		alloc,
 		"    err = " + call,
 		"    genrt.LeavePtr(c, src.@S@)",
 		"    if err != nil { return err }",
+	}
+	if reach {
+		lines = append(lines, "    dst.@D@ = v")
+	}
+	return append(lines,
 		"  }",
 		"} else {",
 		"  dst.@D@ = nil",
 		"}",
-	}
+	)
 }
 
 func (g *generator) structLines(t types.Type) []string {

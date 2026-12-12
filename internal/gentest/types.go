@@ -30,7 +30,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTagSrc -dst=ShTagDst -out=copy_shtag_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShEmbSrc -dst=ShNamedDst -out=copy_shnamed_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTwo -dst=ShTwoFlat -out=copy_shtwo_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder -out=copy_cyc_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder,CycPtrSlice,CycPtrMap -out=copy_cyc_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
@@ -300,6 +300,18 @@ type CycKid struct {
 type CycTree struct {
 	Name string
 	Sub  map[string]CycTree
+}
+
+// CycPtrSlice reaches itself through a slice of pointers.
+type CycPtrSlice struct {
+	Val  int
+	Kids []*CycPtrSlice
+}
+
+// CycPtrMap reaches itself through a map of pointers.
+type CycPtrMap struct {
+	Val  int
+	Kids map[string]*CycPtrMap
 }
 
 // ShSame holds two fields under key A in one type; the engine copies same-type pairs as a whole.

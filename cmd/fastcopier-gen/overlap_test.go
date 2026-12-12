@@ -159,3 +159,67 @@ type Other struct {
 		t.Errorf("unrelated types cannot share a field, so no guard:\n%s", other)
 	}
 }
+
+func TestGenerate_ReachableDstCopiesIntoLocalFirst(t *testing.T) {
+	const decls = `package mypkg
+type Leaf struct {
+	Tags []string
+}
+type NonReach struct {
+	P *Leaf
+	M map[string]*Leaf
+	S []Leaf
+}
+type Reach struct {
+	Next *Reach
+	Kids []Reach
+	Ptrs []*Reach
+	More []*Reach
+	ByK  map[string]*Reach
+}
+type EmbInner struct {
+	Next *EmbInner
+}
+type EmbOuter struct {
+	EmbInner
+	X int
+}
+type EmbFlat struct {
+	Next *EmbInner
+	X    int
+}
+`
+	nr, _ := genCross(t, decls, "NonReach", "NonReach")
+	nrSrc := string(nr)
+	for _, want := range []string{"dst.P = new(Leaf)", "dst.M = make(map[string]*Leaf", "dst.S = make([]Leaf"} {
+		if !strings.Contains(nrSrc, want) {
+			t.Errorf("non-reaching type changed, missing %q in:\n%s", want, nrSrc)
+		}
+	}
+	assertCompiles(t, decls, nr)
+
+	r, _ := genCross(t, decls, "Reach", "Reach")
+	rSrc := string(r)
+	for _, want := range []string{
+		"v := new(Reach)",
+		"dst.Next = v",
+		"s := make([]Reach, len(src.Kids))",
+		"dst.Kids = s",
+		"var v []*Reach",
+		"dst.Ptrs = v",
+		"dst.More = v",
+		"m := make(map[string]*Reach, len(src.ByK))",
+		"dst.ByK = m",
+	} {
+		if !strings.Contains(rSrc, want) {
+			t.Errorf("missing %q in:\n%s", want, rSrc)
+		}
+	}
+	assertCompiles(t, decls, r)
+
+	emb, _ := genCross(t, decls, "EmbFlat", "EmbOuter")
+	if !strings.Contains(string(emb), "v := new(EmbInner)") || !strings.Contains(string(emb), "dst.EmbInner.Next = v") {
+		t.Errorf("promoted self-pointer should copy into local first:\n%s", emb)
+	}
+	assertCompiles(t, decls, emb)
+}
