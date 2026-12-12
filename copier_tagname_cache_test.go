@@ -82,3 +82,42 @@ func TestWithTagNameSharedOptionNoRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+type tnMasked struct {
+	Name string
+	Desc string
+}
+
+// WithFields followed by WithGlobalCache(true) must not leave a field-masked plan in the global cache.
+func TestWithFieldsStaysOutOfGlobalCache(t *testing.T) {
+	fastcopier.ClearCache()
+	defer fastcopier.ClearCache()
+	type wrap struct{ In tnMasked }
+	s := tnMasked{Name: "n", Desc: "d"}
+
+	var a tnMasked
+	if err := fastcopier.Copy(&a, &s, fastcopier.WithFields("Name"), fastcopier.WithGlobalCache(true)); err != nil {
+		t.Fatal(err)
+	}
+	if a != (tnMasked{Name: "n"}) {
+		t.Fatalf("with mask: got %+v", a)
+	}
+	var b tnMasked
+	if err := fastcopier.Copy(&b, &s); err != nil {
+		t.Fatal(err)
+	}
+	if b != s {
+		t.Errorf("default after masked copy: got %+v, want %+v", b, s)
+	}
+
+	var c, d wrap
+	if err := fastcopier.Copy(&c, &wrap{In: s}, fastcopier.WithFields("In"), fastcopier.WithGlobalCache(true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fastcopier.Copy(&d, &wrap{In: s}); err != nil {
+		t.Fatal(err)
+	}
+	if d.In != s {
+		t.Errorf("nested default after masked copy: got %+v, want %+v", d.In, s)
+	}
+}
