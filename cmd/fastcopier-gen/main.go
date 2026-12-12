@@ -388,6 +388,7 @@ type generator struct {
 	ctxFuncs   map[string]bool   // generated funcs (by public name) that take a Context
 	usesCtx    bool              // the func being generated references the Context
 	ov         *overlapPlan      // overlap checks of the func being generated
+	shared     bool              // dst and src of the func being generated can hold the same field
 	imports    map[string]string // import path -> package name used by typeStr
 }
 
@@ -539,6 +540,7 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 	}
 
 	g.ov = newOverlapPlan(pair.Dst, pair.Src)
+	g.shared = !types.Identical(pair.Dst, pair.Src) && (holdsValue(pair.Dst, pair.Src) || holdsValue(pair.Src, pair.Dst))
 	fps := matchFields(pair.Dst, pair.Src)
 	for _, fp := range fps {
 		lines, err := g.fieldLines(fp)
@@ -568,6 +570,10 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	}
 	if _, ok := dt.Underlying().(*types.Struct); ok {
 		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
+	}
+	if g.shared && types.Identical(st, dt) && isSliceOrMap(dt) {
+		// Rewriting a field onto itself would clear the src it is about to read.
+		lines = append(append([]string{"if &dst.@D@ != &src.@S@ {"}, indent(lines)...), "}")
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {

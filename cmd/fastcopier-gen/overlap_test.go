@@ -131,3 +131,31 @@ type TwoBuf struct {
 	}
 	assertCompiles(t, decls, code)
 }
+
+func TestGenerate_SharedFieldGuardOnlyWhenOneTypeHoldsTheOther(t *testing.T) {
+	const decls = `package mypkg
+type Base struct {
+	F []int
+	M map[string]int
+}
+type Full struct {
+	Base
+	X int
+}
+type Other struct {
+	F []int
+	M map[string]int
+}
+`
+	code, _ := genCross(t, decls, "Full", "Base")
+	for _, want := range []string{"if &dst.F != &src.Base.F {", "if &dst.M != &src.Base.M {"} {
+		if !strings.Contains(string(code), want) {
+			t.Errorf("missing %q in:\n%s", want, code)
+		}
+	}
+	assertCompiles(t, decls, code)
+	other, _ := genCross(t, decls, "Other", "Base")
+	if strings.Contains(string(other), "&dst.") {
+		t.Errorf("unrelated types cannot share a field, so no guard:\n%s", other)
+	}
+}

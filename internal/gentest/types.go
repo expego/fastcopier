@@ -38,6 +38,10 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NvIn,NvOut,SkIn,SkOut,RuIn,RuOut,TwoBuf -out=copy_ovnest2_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=MapKeys -out=copy_mapkeys_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PFull -dst=PBase -out=copy_pfull_pbase_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PFull -out=copy_pbase_pfull_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PDeep -dst=PBase -out=copy_pdeep_pbase_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PDeep -out=copy_pbase_pdeep_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -395,4 +399,22 @@ type PtrKinds struct {
 type MapKeys struct {
 	M map[*OvLeaf]int
 	N map[[2]*int]string
+}
+
+// PBase is embedded in PFull, so a PFull and its PBase share F and M.
+type PBase struct {
+	F []int
+	M map[string]int
+}
+
+// PFull embeds PBase.
+type PFull struct {
+	PBase
+	X int
+}
+
+// PDeep embeds PBase two levels down.
+type PDeep struct {
+	PFull
+	Y int
 }
