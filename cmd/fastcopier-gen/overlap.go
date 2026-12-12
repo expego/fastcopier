@@ -61,6 +61,29 @@ func canAlias(a, b types.Type) bool {
 	return types.Identical(a, b) || holdsArrayOf(a, b) || holdsArrayOf(b, a)
 }
 
+// holdsValue reports whether a t holds an inner by value, so a *t and an *inner can share memory.
+func holdsValue(t, inner types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return types.Identical(u.Elem(), inner) || holdsValue(u.Elem(), inner)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if f := u.Field(i).Type(); types.Identical(f, inner) || holdsValue(f, inner) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isSliceOrMap(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Slice, *types.Map:
+		return true
+	}
+	return false
+}
+
 func holdsArrayOf(t, elem types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Array:
