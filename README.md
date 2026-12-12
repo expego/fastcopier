@@ -164,8 +164,11 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   slice or array) gets a new array instead; so does every `dst` array once more than 8 distinct shared
   arrays are found in one call. Not detected: sharing reached through pointers, maps or interfaces, across
   different elements, between a slice and one nested inside an element of another slice, or between rows
-  of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy (including
-  nested struct values); nested copiers do not see the outer struct's slices.
+  of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy; a slice of a
+  nested struct value also gets a new array when it shares one with a slice outside that struct. Not yet
+  covered: when the reflection path copies a struct and a nested struct value's type has a registered or
+  generated copier, that copier does not see the outer struct's slices, so with `dst.In.G = src.F[:0]` the
+  copy writes into `src.F`.
 - **`unsafe`** appears in two places only: `engine.go` reads a `reflect.Type`'s data pointer to hash it for the plan
   cache, and `register.go` (with its twin in `genrt/register.go` for generated copiers) casts addressable `reflect.Value`s to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.

@@ -26,6 +26,9 @@ func CopyCycKidToCycKid(dst *CycKid, src *CycKid) error {
 }
 
 func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	ov0 := cap(dst.Kids) > 0 && (genrt.SlicesOverlap(dst.Kids, src.Kids))
 	dst.Val = src.Val
 	if src.Kids != nil {
@@ -66,6 +69,9 @@ func CopyCycTreeToCycTree(dst *CycTree, src *CycTree) error {
 }
 
 func ctxCopyCycTreeToCycTree(dst *CycTree, src *CycTree, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	dst.Name = src.Name
 	if src.Sub != nil {
 		skip, err := genrt.EnterMap(c, src.Sub)

@@ -116,6 +116,14 @@ func checkTagged(t *testing.T, data []byte) {
 		if got := fuzzref.Dump(&src, fuzzref.Opts{Cap: true}); got != before {
 			t.Fatalf("%s: mutating dst changed src\ninput %v", c.name, data)
 		}
+		x := taggedVal(&fzGen{b: data})
+		xBefore := fuzzref.Dump(&x, fuzzref.Opts{Cap: true})
+		if err := c.do(&x, &x); err != nil {
+			t.Fatalf("%s self-copy: %v", c.name, err)
+		}
+		if got := fuzzref.Dump(&x, fuzzref.Opts{Cap: true}); got != xBefore {
+			t.Fatalf("%s: Copy(&x, &x) changed x\nbefore %s\nafter  %s\ninput %v", c.name, xBefore, got, data)
+		}
 	}
 	checkTaggedClone(t, data)
 }
@@ -219,6 +227,16 @@ func checkCycles(t *testing.T, data []byte) {
 	cycCase(t, "CycHolder", &holder, data)
 	kid := cycKid(&fzGen{b: data})
 	cycCase(t, "CycKid", &kid, data)
+
+	// Copy(&x, &x) through the generated copier leaves the graph as it was.
+	self := cycHolder(&fzGen{b: data})
+	selfBefore := fuzzref.Dump(&self, fuzzref.Opts{Graph: true})
+	if err := fastcopier.Copy(&self, &self); err != nil {
+		t.Fatalf("self-copy: %v\ninput %v", err, data)
+	}
+	if got := fuzzref.Dump(&self, fuzzref.Opts{Graph: true}); got != selfBefore {
+		t.Fatalf("self-copy changed the graph\nbefore %s\nafter  %s\ninput %v", selfBefore, got, data)
+	}
 
 	// Preserve rebuilds the graph instead of reporting or cutting it.
 	var pd gentest.CycHolder

@@ -47,3 +47,87 @@ func TestNewOverlapPlan_TooManyChecksNeverReuses(t *testing.T) {
 	}
 	assertCompiles(t, b.String(), code)
 }
+
+func TestGenerate_NestedStructSlicesDroppedOnOuterOverlap(t *testing.T) {
+	const decls = `package mypkg
+type Inner struct{ H []int; S []string }
+type Holder struct {
+	F  []int
+	In Inner
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	src := string(code)
+	// Only the checks against slices outside In: Inner's own copy checks In.H against src.In.H.
+	for _, want := range []string{
+		"ovn0 := cap(dst.In.H) > 0 && (genrt.SlicesOverlap(dst.In.H, src.F) || genrt.SlicesOverlap(dst.In.H, dst.F))",
+		"if ovn0 {\n\t\tdst.In.H = nil\n\t}",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %q in:\n%s", want, src)
+		}
+	}
+	if strings.Contains(src, "dst.In.S = nil") {
+		t.Errorf("In.S cannot share an array with a slice outside In, but is dropped:\n%s", src)
+	}
+	assertCompiles(t, decls, code)
+}
+
+func TestGenerate_SameTypeSelfCopyGuard(t *testing.T) {
+	const decls = `package mypkg
+type Holder struct {
+	F []int
+	M map[string]int
+	P *int
+}
+type Other struct {
+	F []int
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	if !strings.Contains(string(code), "{\n\tif dst == src {\n\t\treturn nil\n\t}") {
+		t.Errorf("same-type copier has no dst == src guard:\n%s", code)
+	}
+	assertCompiles(t, decls, code)
+	cross, _ := genCross(t, decls, "Other", "Holder")
+	if strings.Contains(string(cross), "dst == src") {
+		t.Errorf("cross-type copier must not compare dst and src:\n%s", cross)
+	}
+}
+
+func TestGenerate_NestedResetOnlyWrittenSlices(t *testing.T) {
+	const decls = `package mypkg
+type Inner struct {
+	G    []int
+	Keep []int ` + "`fastcopier:\"-\"`" + `
+}
+type Holder struct {
+	F  []int
+	In Inner
+}
+`
+	code, _ := genCross(t, decls, "Holder", "Holder")
+	src := string(code)
+	if !strings.Contains(src, "dst.In.G = nil") {
+		t.Errorf("written slice In.G is not dropped on overlap:\n%s", src)
+	}
+	if strings.Contains(src, "dst.In.Keep = nil") {
+		t.Errorf("slice skipped by tag is dropped:\n%s", src)
+	}
+	assertCompiles(t, decls, code)
+}
+
+func TestGenerate_ForeignUnexportedSlicesNotNamed(t *testing.T) {
+	const decls = `package mypkg
+import "bytes"
+type TwoBuf struct {
+	F       []byte
+	In, Out bytes.Buffer
+}
+`
+	code, _ := genCross(t, decls, "TwoBuf", "TwoBuf")
+	if strings.Contains(string(code), ".buf") {
+		t.Errorf("generated code names bytes.Buffer's unexported field:\n%s", code)
+	}
+	assertCompiles(t, decls, code)
+}

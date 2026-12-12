@@ -25,6 +25,9 @@ func CopyHandlesToHandles(dst *Handles, src *Handles) error {
 }
 
 func ctxCopyHandlesToHandles(dst *Handles, src *Handles, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	dst.ID = src.ID
 	if err := genrt.CopyInto(c, &dst.C, &src.C); err != nil {
 		return err
