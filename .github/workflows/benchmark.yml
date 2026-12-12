@@ -28,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     env:
-      # Fork PRs get a read-only token, so they only report results.
-      CAN_PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      # Only master gets README commits: a bot commit on a PR head carries no checks.
+      CAN_PUSH: ${{ github.event_name != 'pull_request' }}
 
     steps:
       - name: Checkout repository
