@@ -13,13 +13,18 @@ type structToMapPlan struct {
 }
 
 func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.MakeMapWithSize(dst.Type(), len(p.fields)))
+	target := dst
+	fresh := dst.IsNil() || !ctx.SkipZeroFields
+	if fresh {
+		target = reflect.MakeMapWithSize(dst.Type(), len(p.fields))
 	}
 	for _, fp := range p.fields {
-		if err := fp.Copy(dst, src, ctx); err != nil {
+		if err := fp.Copy(target, src, ctx); err != nil {
 			return err
 		}
+	}
+	if fresh {
+		dst.Set(target)
 	}
 	return nil
 }

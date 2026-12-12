@@ -30,7 +30,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTagSrc -dst=ShTagDst -out=copy_shtag_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShEmbSrc -dst=ShNamedDst -out=copy_shnamed_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTwo -dst=ShTwoFlat -out=copy_shtwo_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder -out=copy_cyc_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder,CycPtrSlice,CycPtrMap -out=copy_cyc_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
@@ -38,6 +38,11 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NvIn,NvOut,SkIn,SkOut,RuIn,RuOut,TwoBuf -out=copy_ovnest2_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=MapKeys -out=copy_mapkeys_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PFull -dst=PBase -out=copy_pfull_pbase_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PFull -out=copy_pbase_pfull_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PDeep -dst=PBase -out=copy_pdeep_pbase_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PDeep -out=copy_pbase_pdeep_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ReachNode,ReachHolder,ReachMapHolder,ReachSliceHolder -out=copy_reachfield_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -298,6 +303,18 @@ type CycTree struct {
 	Sub  map[string]CycTree
 }
 
+// CycPtrSlice reaches itself through a slice of pointers.
+type CycPtrSlice struct {
+	Val  int
+	Kids []*CycPtrSlice
+}
+
+// CycPtrMap reaches itself through a map of pointers.
+type CycPtrMap struct {
+	Val  int
+	Kids map[string]*CycPtrMap
+}
+
 // ShSame holds two fields under key A in one type; the engine copies same-type pairs as a whole.
 type ShSame struct {
 	A int
@@ -395,4 +412,59 @@ type PtrKinds struct {
 type MapKeys struct {
 	M map[*OvLeaf]int
 	N map[[2]*int]string
+}
+
+// PBase is embedded in PFull, so a PFull and its PBase share every field.
+type PBase struct {
+	F []int
+	M map[string]int
+	L []OvLeaf
+	P *CycNode
+	N Nested
+	A any
+}
+
+// PFull embeds PBase.
+type PFull struct {
+	PBase
+	X int
+}
+
+// PDeep embeds PBase two levels down.
+type PDeep struct {
+	PFull
+	Y int
+}
+
+// ReachNode can point to a *ReachNode field in an enclosing holder.
+type ReachNode struct {
+	Val int
+	P   **ReachNode
+}
+
+// ReachHolder holds a *ReachNode whose P can point directly to &dst.F.
+type ReachHolder struct {
+	F *ReachNode
+}
+
+// SelfMap is a map whose values can point directly to &dst.M.
+type SelfMap map[string]*SelfMap
+
+// ReachMapHolder holds a SelfMap field.
+type ReachMapHolder struct {
+	M SelfMap
+}
+
+// SelfElem can point directly to &dst.S.
+type SelfElem struct {
+	Val int
+	P   *SelfSlice
+}
+
+// SelfSlice is a slice of SelfElem.
+type SelfSlice []SelfElem
+
+// ReachSliceHolder holds a SelfSlice field.
+type ReachSliceHolder struct {
+	S SelfSlice
 }

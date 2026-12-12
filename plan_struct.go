@@ -25,6 +25,7 @@ type structPlan struct {
 	freshOK      bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
 	pure         bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
 	dynFresh     bool // freshOK, and dst may be judged fresh at run time from its slice capacities
+	mayReachDst  bool // src can reach dst through a reference, so Copy builds a fresh value before storing
 	srcDirect    map[string]*fieldMeta
 	srcInherited map[string]*fieldMeta
 	dstDirect    map[string]*fieldMeta
@@ -32,6 +33,9 @@ type structPlan struct {
 }
 
 func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if p.mayReachDst && !ctx.SkipZeroFields {
+		return p.copyBuffered(dst, src, ctx)
+	}
 	if ctx.guard.active || len(p.dstSlices) == 0 {
 		return p.copy(dst, src, ctx)
 	}
@@ -47,6 +51,25 @@ func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return err
 }
 
+// copyBuffered builds the new struct before storing in dst so src stays intact while walked.
+func (p *structPlan) copyBuffered(dst, src reflect.Value, ctx *Context) error {
+	tmp := reflect.New(dst.Type()).Elem()
+	var err error
+	if p.freshOK {
+		err = p.wholeFixup(tmp, src, ctx)
+	} else {
+		tmp.Set(dst)
+		outer := ctx.guard
+		ctx.guard = sliceGuard{active: true, blockAll: true}
+		err = p.copy(tmp, src, ctx)
+		ctx.guard = outer
+	}
+	if err == nil && (!sameAddr(dst, src) || ctx.CircularRef == CircularRefSkip) {
+		dst.Set(tmp)
+	}
+	return err
+}
+
 // freshCopier is implemented by plans that can exploit a dst known to own no reusable storage.
 type freshCopier interface {
 	copyFresh(dst, src reflect.Value, ctx *Context) error
@@ -55,7 +78,7 @@ type freshCopier interface {
 // copyFresh copies into a dst the caller just zero-allocated, skipping the overlap guard.
 func (p *structPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
 	if !p.freshOK {
-		return p.Copy(dst, src, ctx)
+		return p.copy(dst, src, ctx)
 	}
 	return p.wholeFixup(dst, src, ctx)
 }
@@ -82,7 +105,7 @@ func (p *structPlan) fixup(dst, src reflect.Value, ctx *Context) error {
 		if fp.nested != nil {
 			err = fp.nested.fixup(dst.Field(fp.dstIndex[0]), src.Field(fp.srcIndex[0]), ctx)
 		} else {
-			err = fp.Copy(dst, src, ctx)
+			err = fp.copyFresh(dst, src, ctx)
 		}
 		if err != nil {
 			return err
@@ -136,6 +159,7 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.fields = make([]Plan, 0, len(dstDirectKeys)+len(dstInhKeys))
 	p.dstSlices = collectSlices(dstType, nil, nil)
 	p.srcSlices = collectSlices(srcType, nil, nil)
+	p.mayReachDst = canReach(srcType, dstType)
 	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
 	whole := canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
 	p.assignWhole = whole && (len(p.dstSlices) == 0 || hasUnexported(dstType))
@@ -427,6 +451,37 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 		dst.Set(src)
 	}
 
+	if p.dstNilOnZero {
+		nilOnZeroValue(dst)
+	}
+	return nil
+}
+
+// copyFresh is Copy for a dst field that was just zeroed, letting inner plans skip buffering.
+func (p *fieldPlan) copyFresh(dst, src reflect.Value, ctx *Context) (err error) {
+	if len(p.srcIndex) == 1 {
+		src = src.Field(p.srcIndex[0])
+	} else {
+		src, err = src.FieldByIndexErr(p.srcIndex)
+		if err != nil {
+			return nil //nolint:nilerr
+		}
+	}
+	if ctx.SkipZeroFields && src.IsZero() {
+		return nil
+	}
+	if len(p.dstIndex) == 1 {
+		dst = dst.Field(p.dstIndex[0])
+	} else {
+		dst = fieldByIndexInit(dst, p.dstIndex)
+	}
+	if p.elem != nil {
+		if err = copyPlanFresh(p.elem, dst, src, ctx); err != nil {
+			return err
+		}
+	} else {
+		dst.Set(src)
+	}
 	if p.dstNilOnZero {
 		nilOnZeroValue(dst)
 	}

@@ -131,3 +131,134 @@ type TwoBuf struct {
 	}
 	assertCompiles(t, decls, code)
 }
+
+func TestGenerate_SharedFieldGuardOnlyWhenOneTypeHoldsTheOther(t *testing.T) {
+	const decls = `package mypkg
+type Base struct {
+	F []int
+	M map[string]int
+}
+type Full struct {
+	Base
+	X int
+}
+type Other struct {
+	F []int
+	M map[string]int
+}
+`
+	code, _ := genCross(t, decls, "Full", "Base")
+	for _, want := range []string{"var tmp Base", "tmp.F = make([]int", "*dst = tmp"} {
+		if !strings.Contains(string(code), want) {
+			t.Errorf("missing %q in:\n%s", want, code)
+		}
+	}
+	assertCompiles(t, decls, code)
+	rev, _ := genCross(t, decls, "Base", "Full")
+	for _, want := range []string{"tmp := *dst", "tmp.Base.F = make([]int", "*dst = tmp"} {
+		if !strings.Contains(string(rev), want) {
+			t.Errorf("missing %q in:\n%s", want, rev)
+		}
+	}
+	assertCompiles(t, decls, rev)
+	other, _ := genCross(t, decls, "Other", "Base")
+	if strings.Contains(string(other), "tmp") {
+		t.Errorf("unrelated types cannot share a field, so no buffering:\n%s", other)
+	}
+}
+
+func TestGenerate_ReachableDstCopiesIntoLocalFirst(t *testing.T) {
+	const decls = `package mypkg
+type Leaf struct {
+	Tags []string
+}
+type NonReach struct {
+	P *Leaf
+	M map[string]*Leaf
+	S []Leaf
+}
+type Reach struct {
+	Next *Reach
+	Kids []Reach
+	Ptrs []*Reach
+	More []*Reach
+	ByK  map[string]*Reach
+}
+type EmbInner struct {
+	Next *EmbInner
+}
+type EmbOuter struct {
+	EmbInner
+	X int
+}
+type EmbFlat struct {
+	Next *EmbInner
+	X    int
+}
+type Node struct {
+	Val int
+	P   **Node
+}
+type Holder struct {
+	F *Node
+}
+type SelfMap map[string]*SelfMap
+type MapHolder struct {
+	M SelfMap
+}
+type SelfElem struct {
+	Val int
+	P   *SelfSlice
+}
+type SelfSlice []SelfElem
+type SliceHolder struct {
+	S SelfSlice
+}
+`
+	nr, _ := genCross(t, decls, "NonReach", "NonReach")
+	nrSrc := string(nr)
+	for _, want := range []string{"dst.P = new(Leaf)", "dst.M = make(map[string]*Leaf", "dst.S = make([]Leaf"} {
+		if !strings.Contains(nrSrc, want) {
+			t.Errorf("non-reaching type changed, missing %q in:\n%s", want, nrSrc)
+		}
+	}
+	if strings.Contains(nrSrc, "var tmp") || strings.Contains(nrSrc, "*dst = tmp") {
+		t.Errorf("non-reaching type must not buffer:\n%s", nrSrc)
+	}
+	assertCompiles(t, decls, nr)
+
+	r, _ := genCross(t, decls, "Reach", "Reach")
+	rSrc := string(r)
+	for _, want := range []string{
+		"var tmp Reach",
+		"tmp.Next = new(Reach)",
+		"tmp.Kids = make([]Reach, len(src.Kids))",
+		"genrt.CopyInto(c, &tmp.Ptrs, &src.Ptrs)",
+		"genrt.CopyInto(c, &tmp.More, &src.More)",
+		"tmp.ByK = make(map[string]*Reach, len(src.ByK))",
+		"*dst = tmp",
+	} {
+		if !strings.Contains(rSrc, want) {
+			t.Errorf("missing %q in:\n%s", want, rSrc)
+		}
+	}
+	assertCompiles(t, decls, r)
+
+	emb, _ := genCross(t, decls, "EmbFlat", "EmbOuter")
+	for _, want := range []string{"var tmp EmbOuter", "tmp.EmbInner.Next = new(EmbInner)", "*dst = tmp"} {
+		if !strings.Contains(string(emb), want) {
+			t.Errorf("promoted self-pointer should buffer into local first, missing %q:\n%s", want, emb)
+		}
+	}
+	assertCompiles(t, decls, emb)
+
+	for _, name := range []string{"Holder", "MapHolder", "SliceHolder"} {
+		c, _ := genCross(t, decls, name, name)
+		for _, want := range []string{"var tmp " + name, "*dst = tmp"} {
+			if !strings.Contains(string(c), want) {
+				t.Errorf("%s should buffer into local first, missing %q:\n%s", name, want, c)
+			}
+		}
+		assertCompiles(t, decls, c)
+	}
+}

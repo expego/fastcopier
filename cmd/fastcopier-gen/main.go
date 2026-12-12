@@ -388,6 +388,9 @@ type generator struct {
 	ctxFuncs   map[string]bool   // generated funcs (by public name) that take a Context
 	usesCtx    bool              // the func being generated references the Context
 	ov         *overlapPlan      // overlap checks of the func being generated
+	buffered   bool              // src can reach dst (or dst encloses src): copy into a local before storing
+	zeroTmp    bool              // buffered local starts zero-initialized (every field of dst is written)
+	tmpVar     string            // local variable name when buffered
 	imports    map[string]string // import path -> package name used by typeStr
 }
 
@@ -538,7 +541,19 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		Skip:     types.Identical(pair.Dst, pair.Src) && enginePlainAssign(pair.Dst),
 	}
 
-	g.ov = newOverlapPlan(pair.Dst, pair.Src)
+	g.buffered = canReach(pair.Src, pair.Dst) || holdsValue(pair.Dst, pair.Src)
+	if g.buffered {
+		g.ov = nil
+		g.zeroTmp = allFieldsWritten(pair.Dst, pair.Src)
+		g.tmpVar = "tmp"
+		if dstName == "tmp" {
+			g.tmpVar = "_tmp"
+		}
+	} else {
+		g.ov = newOverlapPlan(pair.Dst, pair.Src)
+		g.zeroTmp = false
+		g.tmpVar = ""
+	}
 	fps := matchFields(pair.Dst, pair.Src)
 	for _, fp := range fps {
 		lines, err := g.fieldLines(fp)
@@ -547,7 +562,16 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		}
 		fn.Lines = append(fn.Lines, lines...)
 	}
-	fn.Lines = append(g.ov.prelude(), fn.Lines...)
+	if g.buffered {
+		initLine := fmt.Sprintf("%s := *dst", g.tmpVar)
+		if g.zeroTmp {
+			initLine = fmt.Sprintf("var %s %s", g.tmpVar, dstName)
+		}
+		fn.Lines = append([]string{initLine}, fn.Lines...)
+		fn.Lines = append(fn.Lines, fmt.Sprintf("*dst = %s", g.tmpVar))
+	} else {
+		fn.Lines = append(g.ov.prelude(), fn.Lines...)
+	}
 	if types.Identical(pair.Dst, pair.Src) {
 		// Copy(&x, &x): every field is already in place; the steps below would clear src first.
 		fn.Lines = append([]string{"if dst == src {", "\treturn nil", "}"}, fn.Lines...)
@@ -567,11 +591,36 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 		lines = g.mismatchLines(st, dt)
 	}
 	if _, ok := dt.Underlying().(*types.Struct); ok {
-		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
+		if g.buffered {
+			if !g.zeroTmp {
+				if allFieldsWritten(dt, st) {
+					lines = append([]string{fmt.Sprintf("dst.@D@ = %s{}", g.typeStr(dt))}, lines...)
+				} else {
+					writes := nestedWrites(dt, st, fp.DstPath)
+					paths := make([]string, 0, len(writes))
+					for p := range writes {
+						paths = append(paths, p)
+					}
+					slices.Sort(paths)
+					var resets []string
+					for _, p := range paths {
+						resets = append(resets, fmt.Sprintf("%s.%s = nil", g.tmpVar, p))
+					}
+					lines = append(resets, lines...)
+				}
+			}
+		} else {
+			lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
+		}
 	}
-	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
+	var r *strings.Replacer
+	if g.buffered {
+		r = strings.NewReplacer("dst.@D@", g.tmpVar+"."+fp.DstPath, "@D@", fp.DstPath, "@S@", fp.SrcPath)
+	} else {
+		r = strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
+	}
 	for i, l := range lines {
-		if strings.Contains(l, "@R@") {
+		if !g.buffered && strings.Contains(l, "@R@") {
 			l = strings.ReplaceAll(l, "@R@", g.ov.expr(fp.DstPath))
 		}
 		lines[i] = r.Replace(l)
@@ -608,12 +657,33 @@ func (g *generator) identicalLines(st, dt types.Type) []string {
 	case kindStruct:
 		lines = g.structLines(st)
 	default:
+		if g.buffered && !g.zeroTmp {
+			// Copy into a zero local so CopyInto cannot reuse slices inherited from *dst.
+			lines = []string{
+				"{",
+				fmt.Sprintf("  var v %s", g.typeStr(dt)),
+				"  " + checked(g.engineExpr("&v", "&src.@S@")),
+				"  dst.@D@ = v",
+				"}",
+			}
+			break
+		}
 		lines = []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
 	}
 	return lines
 }
 
 func (g *generator) sliceFlatLines(t types.Type) []string {
+	if g.buffered {
+		return []string{
+			"if src.@S@ != nil {",
+			fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
+			"  copy(dst.@D@, src.@S@)",
+			"} else {",
+			"  dst.@D@ = nil",
+			"}",
+		}
+	}
 	return []string{
 		"if src.@S@ != nil {",
 		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
@@ -629,27 +699,38 @@ func (g *generator) sliceFlatLines(t types.Type) []string {
 }
 
 func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
-	srcElemName := typeName(srcType.Underlying().(*types.Slice).Elem())
+	elem := srcType.Underlying().(*types.Slice).Elem()
+	dstElem := "&dst.@D@[i]"
+	srcElemName := typeName(elem)
 	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
 	var copyLine string
 	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
-		copyLine = checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
-	} else if g.isKnown(srcType.Underlying().(*types.Slice).Elem()) && srcElemName == dstElemName {
-		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.callExpr(fn, dstElem, "&src.@S@[i]"))
+	} else if g.isKnown(elem) && srcElemName == dstElemName {
+		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, dstElem, "&src.@S@[i]"))
 	} else {
-		copyLine = checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.engineExpr(dstElem, "&src.@S@[i]"))
 	}
-	lines := []string{
-		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
-		"  dst.@D@ = dst.@D@[:len(src.@S@)]",
-		"} else {",
-		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
-		"}",
-		"for i := range src.@S@ {",
-		copyLine,
-		"}",
+	var lines []string
+	if g.buffered {
+		lines = []string{
+			fmt.Sprintf("dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
+			"for i := range src.@S@ {",
+			copyLine,
+			"}",
+		}
+	} else {
+		lines = []string{
+			"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
+			"  dst.@D@ = dst.@D@[:len(src.@S@)]",
+			"} else {",
+			fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
+			"}",
+			"for i := range src.@S@ {",
+			copyLine,
+			"}",
+		}
 	}
-	elem := srcType.Underlying().(*types.Slice).Elem()
 	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
 }
 
@@ -722,7 +803,8 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 	} else {
 		lines = append(lines, "  dst.@D@[k] = v")
 	}
-	return g.guardAgg(append(lines, "}"), complex && needsAggTrack(m.Elem()), "Map")
+	lines = append(lines, "}")
+	return g.guardAgg(lines, complex && needsAggTrack(m.Elem()), "Map")
 }
 
 func (g *generator) pointerLines(t types.Type) []string {

@@ -12,6 +12,8 @@ import (
 func init() {
 	genrt.RegisterTaggedContextCopier(ctxCopyCycNodeToCycNode, "fastcopier")
 	genrt.RegisterTaggedContextCopier(ctxCopyCycHolderToCycHolder, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyCycPtrSliceToCycPtrSlice, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyCycPtrMapToCycPtrMap, "fastcopier")
 }
 
 // CopyCycNodeToCycNode copies src into dst with zero reflection overhead.
@@ -29,25 +31,27 @@ func ctxCopyCycNodeToCycNode(dst *CycNode, src *CycNode, c *fastcopier.Context) 
 	if dst == src {
 		return nil
 	}
-	dst.Val = src.Val
+	var tmp CycNode
+	tmp.Val = src.Val
 	if src.Next != nil {
 		skip, err := genrt.EnterPtr(c, src.Next)
 		if err != nil {
 			return err
 		}
 		if skip {
-			dst.Next = nil
+			tmp.Next = nil
 		} else {
-			dst.Next = new(CycNode)
-			err = ctxCopyCycNodeToCycNode(dst.Next, src.Next, c)
+			tmp.Next = new(CycNode)
+			err = ctxCopyCycNodeToCycNode(tmp.Next, src.Next, c)
 			genrt.LeavePtr(c, src.Next)
 			if err != nil {
 				return err
 			}
 		}
 	} else {
-		dst.Next = nil
+		tmp.Next = nil
 	}
+	*dst = tmp
 	return nil
 }
 
@@ -78,5 +82,62 @@ func ctxCopyCycHolderToCycHolder(dst *CycHolder, src *CycHolder, c *fastcopier.C
 	} else {
 		dst.Nodes = nil
 	}
+	return nil
+}
+
+// CopyCycPtrSliceToCycPtrSlice copies src into dst with zero reflection overhead.
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
+// fastcopier.Copy(&dst, &src) routes here automatically.
+// You may also call it directly for the lowest possible overhead.
+func CopyCycPtrSliceToCycPtrSlice(dst *CycPtrSlice, src *CycPtrSlice) error {
+	c := genrt.AcquireContext()
+	err := ctxCopyCycPtrSliceToCycPtrSlice(dst, src, c)
+	genrt.ReleaseContext(c)
+	return err
+}
+
+func ctxCopyCycPtrSliceToCycPtrSlice(dst *CycPtrSlice, src *CycPtrSlice, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
+	var tmp CycPtrSlice
+	tmp.Val = src.Val
+	if err := genrt.CopyInto(c, &tmp.Kids, &src.Kids); err != nil {
+		return err
+	}
+	*dst = tmp
+	return nil
+}
+
+// CopyCycPtrMapToCycPtrMap copies src into dst with zero reflection overhead.
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
+// fastcopier.Copy(&dst, &src) routes here automatically.
+// You may also call it directly for the lowest possible overhead.
+func CopyCycPtrMapToCycPtrMap(dst *CycPtrMap, src *CycPtrMap) error {
+	c := genrt.AcquireContext()
+	err := ctxCopyCycPtrMapToCycPtrMap(dst, src, c)
+	genrt.ReleaseContext(c)
+	return err
+}
+
+func ctxCopyCycPtrMapToCycPtrMap(dst *CycPtrMap, src *CycPtrMap, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
+	var tmp CycPtrMap
+	tmp.Val = src.Val
+	if src.Kids != nil {
+		tmp.Kids = make(map[string]*CycPtrMap, len(src.Kids))
+		for k, v := range src.Kids {
+			var dstVal *CycPtrMap
+			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
+				return err
+			}
+			tmp.Kids[k] = dstVal
+		}
+	} else {
+		tmp.Kids = nil
+	}
+	*dst = tmp
 	return nil
 }

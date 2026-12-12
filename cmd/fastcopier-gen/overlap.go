@@ -61,6 +61,113 @@ func canAlias(a, b types.Type) bool {
 	return types.Identical(a, b) || holdsArrayOf(a, b) || holdsArrayOf(b, a)
 }
 
+// holdsValue reports whether a t holds an inner by value, so a *t and an *inner can share memory.
+func holdsValue(t, inner types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return types.Identical(u.Elem(), inner) || holdsValue(u.Elem(), inner)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if f := u.Field(i).Type(); types.Identical(f, inner) || holdsValue(f, inner) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holdsByValue reports whether t is target or contains target by value through structs or arrays.
+func holdsByValue(t, target types.Type) bool {
+	return types.Identical(t, target) || holdsValue(t, target)
+}
+
+// canReach reports whether walking src through a reference or enclosing value can reach dst or a field of dst.
+func canReach(src, dst types.Type) bool {
+	return canReachWalk(src, dst, false, map[types.Type]bool{})
+}
+
+func canReachWalk(t, dst types.Type, viaRef bool, seen map[types.Type]bool) bool {
+	if viaRef && types.Identical(t, dst) {
+		return true
+	}
+	if !viaRef && !types.Identical(t, dst) && holdsByValue(t, dst) {
+		return true
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Pointer:
+		e := u.Elem()
+		if holdsByValue(dst, e) || holdsByValue(e, dst) {
+			return true
+		}
+		return canReachWalk(e, dst, true, seen)
+	case *types.Slice:
+		e := u.Elem()
+		if holdsByValue(e, dst) {
+			return true
+		}
+		return canReachWalk(e, dst, true, seen)
+	case *types.Map:
+		return canReachWalk(u.Key(), dst, true, seen) || canReachWalk(u.Elem(), dst, true, seen)
+	case *types.Array:
+		return canReachWalk(u.Elem(), dst, viaRef, seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if canReachWalk(u.Field(i).Type(), dst, viaRef, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// allFieldsWritten reports whether copying st into dt overwrites every field of dt.
+func allFieldsWritten(dt, st types.Type) bool {
+	ds, ok1 := dt.Underlying().(*types.Struct)
+	ss, ok2 := st.Underlying().(*types.Struct)
+	if !ok1 || !ok2 {
+		return false
+	}
+	written := map[string]fieldPair{}
+	for _, fp := range matchStructFields(ds, ss) {
+		written[fp.DstPath] = fp
+	}
+	return structFieldsCovered(ds, "", written)
+}
+
+func structFieldsCovered(ds *types.Struct, prefix string, written map[string]fieldPair) bool {
+	for i := 0; i < ds.NumFields(); i++ {
+		f := ds.Field(i)
+		if !f.Exported() {
+			return false
+		}
+		path := f.Name()
+		if prefix != "" {
+			path = prefix + "." + path
+		}
+		if fp, ok := written[path]; ok {
+			if _, isStruct := f.Type().Underlying().(*types.Struct); isStruct && (!types.Identical(f.Type(), fp.SrcField.Type()) || !isFlatGoType(f.Type())) {
+				if !allFieldsWritten(f.Type(), fp.SrcField.Type()) {
+					return false
+				}
+			}
+			continue
+		}
+		if f.Anonymous() {
+			if emb, ok := f.Type().Underlying().(*types.Struct); ok && structFieldsCovered(emb, path, written) {
+				continue
+			}
+		}
+		return false
+	}
+	return true
+}
+
 func holdsArrayOf(t, elem types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Array:
