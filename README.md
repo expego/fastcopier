@@ -310,7 +310,7 @@ if err := fastcopier.Copy(&dto, &entity); err != nil {
 
 `fastcopier.Copy` now routes this pair to generated function (no reflection for this mapping pair).
 
-Generated files import `github.com/expego/fastcopier/genrt`, a runtime for generated code only that is not covered by the stability promise of package `fastcopier`: regenerate after upgrading.
+Generated files that import `github.com/expego/fastcopier/genrt` pin `genrt.V1` so an incompatible runtime change fails at compile time. Package `genrt` is for generated code only and is not covered by the stability promise of package `fastcopier`: regenerate after upgrading.
 
 ### Struct Tags
 
