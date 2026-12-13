@@ -9,6 +9,8 @@ import (
 	"github.com/expego/fastcopier/genrt"
 )
 
+const _ = genrt.V1
+
 func init() {
 	genrt.RegisterTaggedContextCopier(ctxCopyKeepElemToKeepElem, "fastcopier")
 	genrt.RegisterTaggedContextCopier(ctxCopyKeepNodeToKeepNode, "fastcopier")

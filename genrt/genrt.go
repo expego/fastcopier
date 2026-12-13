@@ -7,6 +7,9 @@ import (
 	"github.com/expego/fastcopier/internal/genbridge"
 )
 
+// V1 marks the current genrt API generation so generated code fails to compile after an incompatible change.
+const V1 = true
+
 // The hooks are bound once at init so each call is a single indirect call, with no per-call type assertion.
 var (
 	acquireContext = genbridge.AcquireContext.(func() *fastcopier.Context)

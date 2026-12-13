@@ -9,6 +9,8 @@ import (
 	"github.com/expego/fastcopier/genrt"
 )
 
+const _ = genrt.V1
+
 func init() {
 	fastcopier.RegisterTaggedCopier(CopyOvNestInnerToOvNestInner, "fastcopier")
 	fastcopier.RegisterTaggedCopier(CopyOvNestOuterToOvNestOuter, "fastcopier")

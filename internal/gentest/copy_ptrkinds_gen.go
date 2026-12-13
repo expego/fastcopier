@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const _ = genrt.V1
+
 func init() {
 	genrt.RegisterTaggedContextCopier(ctxCopyPtrKindsToPtrKinds, "fastcopier")
 }
