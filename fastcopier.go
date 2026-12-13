@@ -111,6 +111,9 @@ type Context struct {
 
 	guard sliceGuard
 
+	// detached is set while filling fresh memory not yet linked into dst, which src therefore cannot reach.
+	detached bool
+
 	flags uint8
 
 	// resolveDepth is >0 while resolvePlan is building, so nested results stay out of the plan table.
@@ -221,7 +224,7 @@ func copyFreshResolved(dstVal, srcVal reflect.Value, dstType reflect.Type, optio
 		ctxPool.Put(ctx)
 		return err
 	}
-	err = copyPlanFresh(plan, dstVal, srcVal, ctx)
+	err = ctx.copyDetached(plan, dstVal, srcVal)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -251,7 +254,7 @@ func runEntryFresh(e *tableEntry, dst, src reflect.Value) error {
 	}
 	ctx := ctxPool.Get().(*Context)
 	ctx.prepare()
-	err := copyPlanFresh(e.plan, dst, src, ctx)
+	err := ctx.copyDetached(e.plan, dst, src)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -320,6 +323,7 @@ func (ctx *Context) reset() {
 	ctx.CopyBetweenPtrAndValue = true
 	ctx.UseGlobalCache = true
 	ctx.flags = 0
+	ctx.detached = false
 	ctx.resolveDepth = 0
 	ctx.defTag = ""
 	ctx.tagGen = 0

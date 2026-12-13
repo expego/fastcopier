@@ -257,13 +257,23 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		dst.Set(reflect.Zero(dst.Type()))
 		return nil
 	}
-	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.New(dst.Type().Elem()))
-		if p.fresh != nil {
-			return p.fresh.copyFresh(dst.Elem(), src, ctx)
-		}
+	if !dst.IsNil() && ctx.SkipZeroFields {
+		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
-	return p.elem.Copy(dst.Elem(), src, ctx)
+	// src may reach dst, so the pointee is linked only once it is complete.
+	v := reflect.New(dst.Type().Elem())
+	outer := ctx.detached
+	ctx.detached = true
+	if p.fresh != nil {
+		err = p.fresh.copyFresh(v.Elem(), src, ctx)
+	} else {
+		err = p.elem.Copy(v.Elem(), src, ctx)
+	}
+	ctx.detached = outer
+	if err == nil {
+		dst.Set(v)
+	}
+	return err
 }
 
 // copyShared records the dst pointee before recursing so a cycle closes on the in-progress copy.
@@ -282,11 +292,11 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 	}
 	v := reflect.New(key.dstType)
 	ctx.remember(key, v)
-	dst.Set(v)
-	if p.fresh != nil {
-		return p.fresh.copyFresh(v.Elem(), src.Elem(), ctx)
+	if err := ctx.copyDetached(p.elem, v.Elem(), src.Elem()); err != nil {
+		return err
 	}
-	return p.elem.Copy(v.Elem(), src.Elem(), ctx)
+	dst.Set(v)
+	return nil
 }
 
 func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
@@ -335,10 +345,15 @@ type addrPlan struct {
 }
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.New(dst.Type().Elem()))
+	if !dst.IsNil() && ctx.SkipZeroFields {
+		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
-	return p.elem.Copy(dst.Elem(), src, ctx)
+	v := reflect.New(dst.Type().Elem())
+	if err := ctx.copyDetached(p.elem, v.Elem(), src); err != nil {
+		return err
+	}
+	dst.Set(v)
+	return nil
 }
 
 func (p *addrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
@@ -398,6 +413,15 @@ func copyPlanFresh(plan Plan, dst, src reflect.Value, ctx *Context) error {
 	return plan.Copy(dst, src, ctx)
 }
 
+// copyDetached runs plan on a zero dst that is linked into the caller's dst only after it returns.
+func (ctx *Context) copyDetached(plan Plan, dst, src reflect.Value) error {
+	outer := ctx.detached
+	ctx.detached = true
+	err := copyPlanFresh(plan, dst, src, ctx)
+	ctx.detached = outer
+	return err
+}
+
 // ── Interface plans ───────────────────────────────────────────────────────────
 
 // ifaceSrcPlan copies from an interface src to a concrete dst.
@@ -442,7 +466,7 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if err != nil {
 		return err
 	}
-	if err = copyPlanFresh(plan, cloned, src, ctx); err != nil {
+	if err = ctx.copyDetached(plan, cloned, src); err != nil {
 		return err
 	}
 	dst.Set(cloned)

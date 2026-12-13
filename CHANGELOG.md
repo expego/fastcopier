@@ -62,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Empty non-nil slices stay empty non-nil (JSON `[]`, not `null`) in both the engine and generated copiers.
 - Recursive container types (`type T map[string]T`, `type L []L`, …) no longer overflow the stack while building the copy plan.
 - `Copy(&x, &x)` no longer empties maps, and under `WithPreserveSharing` no longer zeroes pointees or breaks sharing through interfaces.
+- Copying a cyclic value onto itself, or a value onto part of its own graph (`Copy(b.Next, b)`), no longer overflows the stack on the reflection path: new pointees, slices and maps are linked into `dst` only once filled, so a pointer cycle follows the circular-reference policy.
 - Generated same-type copiers leave `x` unchanged on `Copy(&x, &x)` instead of clearing its slices, maps and pointees.
 - A generated copier no longer lets a nested struct value reuse a `dst` slice that shares an array with a `src` slice outside that struct; it gets its own array, as in the engine.
 - An `Option` that sets `Context.TagName` directly, or `WithFields` followed by `WithGlobalCache(true)`, no longer stores plans built under that tag or field mask in the global cache, where later calls without them would reuse them.
