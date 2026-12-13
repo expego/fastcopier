@@ -238,6 +238,13 @@ func runEntry(e *tableEntry, dst, src reflect.Value) error {
 		return nil
 	case modeNoCtx:
 		return e.plan.Copy(dst, src, nil)
+	case modeBridged:
+		ctx := ctxPool.Get().(*Context)
+		ctx.prepare()
+		err := e.plan.(*bridgedPlan).copyFn(dst, src, ctx)
+		ctx.reset()
+		ctxPool.Put(ctx)
+		return err
 	}
 	ctx := ctxPool.Get().(*Context)
 	ctx.prepare()
