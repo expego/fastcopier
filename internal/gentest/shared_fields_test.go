@@ -71,3 +71,71 @@ func TestGeneratedKeepsSkippedFields(t *testing.T) {
 		t.Errorf("SkOut: got %+v, err %v; want In.Keep [7], In.G [2]", sk, err)
 	}
 }
+
+// Slice and array elements with an any field or self-reference must keep skipped fields on non-empty dst.
+func TestGeneratedKeepsSkippedFieldsInContainers(t *testing.T) {
+	t.Run("any element", func(t *testing.T) {
+		seed := func() gentest.KeepAnyBox {
+			return gentest.KeepAnyBox{
+				S: []gentest.KeepAnyElem{{A: 1, Data: "old", Skip: 71}, {A: 2, Data: 2, Skip: 72}},
+				R: [2]gentest.KeepAnyElem{{A: 3, Data: "r0", Skip: 81}, {A: 4, Data: 4, Skip: 82}},
+			}
+		}
+		src := gentest.KeepAnyBox{
+			S: []gentest.KeepAnyElem{{A: 10, Data: "new", Skip: 999}, {A: 20, Data: 20, Skip: 998}},
+			R: [2]gentest.KeepAnyElem{{A: 30, Data: "nr0", Skip: 997}, {A: 40, Data: 40, Skip: 996}},
+		}
+		want := gentest.KeepAnyBox{
+			S: []gentest.KeepAnyElem{{A: 10, Data: "new", Skip: 71}, {A: 20, Data: 20, Skip: 72}},
+			R: [2]gentest.KeepAnyElem{{A: 30, Data: "nr0", Skip: 81}, {A: 40, Data: 40, Skip: 82}},
+		}
+		for name, cp := range map[string]func(*gentest.KeepAnyBox, *gentest.KeepAnyBox) error{
+			"Copy":   func(d, s *gentest.KeepAnyBox) error { return fastcopier.Copy(d, s) },
+			"direct": gentest.CopyKeepAnyBoxToKeepAnyBox,
+		} {
+			dst := seed()
+			if err := cp(&dst, &src); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if !reflect.DeepEqual(dst, want) {
+				t.Errorf("%s: got %+v, want %+v", name, dst, want)
+			}
+		}
+	})
+
+	t.Run("self-referential element", func(t *testing.T) {
+		seed := func() gentest.KeepSelfNode {
+			return gentest.KeepSelfNode{
+				A:    1,
+				Skip: 60,
+				Kids: []gentest.KeepSelfNode{{A: 2, Skip: 61}, {A: 3, Skip: 62}},
+				Refs: [2]gentest.KeepSelfRef{{A: 4, Skip: 63}, {A: 5, Skip: 64}},
+			}
+		}
+		leaf := &gentest.KeepSelfNode{A: 7}
+		src := gentest.KeepSelfNode{
+			A:    10,
+			Skip: 900,
+			Kids: []gentest.KeepSelfNode{{A: 20, Skip: 901}, {A: 30, Skip: 902}},
+			Refs: [2]gentest.KeepSelfRef{{A: 40, Skip: 903, Node: leaf}, {A: 50, Skip: 904}},
+		}
+		want := gentest.KeepSelfNode{
+			A:    10,
+			Skip: 60,
+			Kids: []gentest.KeepSelfNode{{A: 20, Skip: 61}, {A: 30, Skip: 62}},
+			Refs: [2]gentest.KeepSelfRef{{A: 40, Skip: 63, Node: &gentest.KeepSelfNode{A: 7}}, {A: 50, Skip: 64}},
+		}
+		for name, cp := range map[string]func(*gentest.KeepSelfNode, *gentest.KeepSelfNode) error{
+			"Copy":   func(d, s *gentest.KeepSelfNode) error { return fastcopier.Copy(d, s) },
+			"direct": gentest.CopyKeepSelfNodeToKeepSelfNode,
+		} {
+			dst := seed()
+			if err := cp(&dst, &src); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if !reflect.DeepEqual(dst, want) {
+				t.Errorf("%s: got %+v, want %+v", name, dst, want)
+			}
+		}
+	})
+}

@@ -42,6 +42,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PFull -out=copy_pbase_pfull_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PDeep -dst=PBase -out=copy_pdeep_pbase_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PDeep -out=copy_pbase_pdeep_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=KeepAnyElem,KeepAnyBox,KeepSelfNode,KeepSelfRef -out=copy_keep_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -421,4 +422,32 @@ type PFull struct {
 type PDeep struct {
 	PFull
 	Y int
+}
+
+// KeepAnyElem pairs an any field with a skipped field so slice/array element reuse is tested.
+type KeepAnyElem struct {
+	A    int
+	Data any
+	Skip int `fastcopier:"-"`
+}
+
+// KeepAnyBox holds KeepAnyElem in both a slice and an array.
+type KeepAnyBox struct {
+	S []KeepAnyElem
+	R [2]KeepAnyElem
+}
+
+// KeepSelfNode refers to itself via a slice and via an array element pointer, with skipped fields.
+type KeepSelfNode struct {
+	A    int
+	Skip int `fastcopier:"-"`
+	Kids []KeepSelfNode
+	Refs [2]KeepSelfRef
+}
+
+// KeepSelfRef links an array element back to KeepSelfNode alongside a skipped field.
+type KeepSelfRef struct {
+	A    int
+	Skip int `fastcopier:"-"`
+	Node *KeepSelfNode
 }
