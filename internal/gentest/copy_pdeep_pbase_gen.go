@@ -95,11 +95,13 @@ func ctxCopyPDeepToPBase(dst *PBase, src *PDeep, c *fastcopier.Context) error {
 			dst.P = nil
 		}
 	}
-	if ovn0 {
-		dst.N.Scores = nil
-	}
-	if err := genrt.CopyInto(c, &dst.N, &src.PFull.PBase.N); err != nil {
-		return err
+	if &dst.N != &src.PFull.PBase.N {
+		if ovn0 {
+			dst.N.Scores = nil
+		}
+		if err := genrt.CopyInto(c, &dst.N, &src.PFull.PBase.N); err != nil {
+			return err
+		}
 	}
 	if err := genrt.CopyInto(c, &dst.A, &src.PFull.PBase.A); err != nil {
 		return err
