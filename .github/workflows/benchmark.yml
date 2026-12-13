@@ -28,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     env:
-      # Only master gets README commits: a bot commit on a PR head carries no checks.
-      CAN_PUSH: ${{ github.event_name != 'pull_request' }}
+      # Only master gets README commits: a bot commit on a PR or feature-branch head carries no checks.
+      CAN_PUSH: ${{ github.ref == 'refs/heads/master' }}
 
     steps:
       # Default ref: PRs benchmark the merge commit, since nothing is pushed back to PR branches.
@@ -84,7 +84,7 @@ jobs:
       - name: Commit updated README
         if: env.CAN_PUSH == 'true'
         env:
-          TARGET_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          TARGET_BRANCH: ${{ github.ref_name }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
