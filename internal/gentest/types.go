@@ -41,6 +41,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PFull -dst=PBase -out=copy_pbase_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PFull -out=copy_pfull_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PTwin -out=copy_ptwin_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=KeepElem,KeepNode,KeepBox -out=copy_keep_gen.go
 
 // Simple is a flat struct (all scalar fields) — the generator should emit
 // a direct-assignment function with zero heap allocations.
@@ -418,3 +419,26 @@ type PFull struct {
 
 // PTwin has the layout of PBase, so a *PBase converts to *PTwin.
 type PTwin PBase
+
+// KeepElem has an any field next to a skipped one, so reusing it in a container must keep Skip.
+type KeepElem struct {
+	A    int
+	Data any
+	Skip int `fastcopier:"-"`
+}
+
+// KeepNode refers to itself through Kids.
+type KeepNode struct {
+	A    int
+	Skip int `fastcopier:"-"`
+	Kids []KeepNode
+}
+
+// KeepBox holds both element types in a slice, an array and as a nested value.
+type KeepBox struct {
+	S  []KeepElem
+	R  [2]KeepElem
+	N  []KeepNode
+	M  [2]KeepNode
+	In KeepElem
+}
