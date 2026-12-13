@@ -27,10 +27,12 @@ func CopyOvLeafToOvLeaf(dst *OvLeaf, src *OvLeaf) error {
 	if src.Tags != nil {
 		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
+			copy(dst.Tags, src.Tags)
 		} else {
-			dst.Tags = make([]string, len(src.Tags))
+			to := make([]string, len(src.Tags))
+			copy(to, src.Tags)
+			dst.Tags = to
 		}
-		copy(dst.Tags, src.Tags)
 	} else {
 		dst.Tags = nil
 	}
@@ -58,24 +60,28 @@ func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Conte
 	if src.F != nil {
 		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
 			dst.F = dst.F[:len(src.F)]
+			copy(dst.F, src.F)
 		} else {
-			dst.F = make([]int, len(src.F))
+			to := make([]int, len(src.F))
+			copy(to, src.F)
+			dst.F = to
 		}
-		copy(dst.F, src.F)
 	} else {
 		dst.F = nil
 	}
 	if src.G != nil {
 		if dst.G != nil && cap(dst.G) >= len(src.G) && !ov1 {
 			dst.G = dst.G[:len(src.G)]
+			copy(dst.G, src.G)
 		} else {
-			dst.G = make([]int, len(src.G))
+			to := make([]int, len(src.G))
+			copy(to, src.G)
+			dst.G = to
 		}
-		copy(dst.G, src.G)
 	} else {
 		dst.G = nil
 	}
-	if src.Ls != nil {
+	if from := src.Ls; from != nil {
 		skip, err := genrt.EnterSlice(c, src.Ls)
 		if err != nil {
 			return err
@@ -83,17 +89,19 @@ func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Conte
 		if skip {
 			dst.Ls = nil
 		} else {
+			to := dst.Ls
 			if dst.Ls != nil && cap(dst.Ls) >= len(src.Ls) && !ov2 {
-				dst.Ls = dst.Ls[:len(src.Ls)]
+				to = to[:len(from)]
 			} else {
-				dst.Ls = make([]OvLeaf, len(src.Ls))
+				to = make([]OvLeaf, len(from))
 			}
-			for i := range src.Ls {
-				if err := CopyOvLeafToOvLeaf(&dst.Ls[i], &src.Ls[i]); err != nil {
+			for i := range from {
+				if err := CopyOvLeafToOvLeaf(&to[i], &from[i]); err != nil {
 					return err
 				}
 			}
-			genrt.LeaveSlice(c, src.Ls)
+			dst.Ls = to
+			genrt.LeaveSlice(c, from)
 		}
 	} else {
 		dst.Ls = nil

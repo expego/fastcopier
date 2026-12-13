@@ -567,7 +567,7 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 		lines = g.mismatchLines(st, dt)
 	}
 	if _, ok := dt.Underlying().(*types.Struct); ok {
-		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
+		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath, fp.SrcPath)), lines...)
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {
@@ -590,6 +590,7 @@ func (g *generator) mismatchLines(st, dt types.Type) []string {
 	return []string{fmt.Sprintf("dst.@D@ = %s(src.@S@)", g.typeStr(dt))}
 }
 
+// identicalLines fills new memory through a local and links it into dst last, as src may reach dst.
 func (g *generator) identicalLines(st, dt types.Type) []string {
 	var lines []string
 	switch classifyType(st) {
@@ -618,10 +619,12 @@ func (g *generator) sliceFlatLines(t types.Type) []string {
 		"if src.@S@ != nil {",
 		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
 		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
+		"    copy(dst.@D@, src.@S@)",
 		"  } else {",
-		fmt.Sprintf("    dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
+		fmt.Sprintf("    to := make(%s, len(src.@S@))", g.typeStr(t)),
+		"    copy(to, src.@S@)",
+		"    dst.@D@ = to",
 		"  }",
-		"  copy(dst.@D@, src.@S@)",
 		"} else {",
 		"  dst.@D@ = nil",
 		"}",
@@ -633,29 +636,32 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
 	var copyLine string
 	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
-		copyLine = checked(g.callExpr(fn, "&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.callExpr(fn, "&to[i]", "&from[i]"))
 	} else if g.isKnown(srcType.Underlying().(*types.Slice).Elem()) && srcElemName == dstElemName {
-		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&to[i]", "&from[i]"))
 	} else {
-		copyLine = checked(g.engineExpr("&dst.@D@[i]", "&src.@S@[i]"))
+		copyLine = checked(g.engineExpr("&to[i]", "&from[i]"))
 	}
 	lines := []string{
+		"to := dst.@D@",
 		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
-		"  dst.@D@ = dst.@D@[:len(src.@S@)]",
+		"  to = to[:len(from)]",
 		"} else {",
-		fmt.Sprintf("  dst.@D@ = make(%s, len(src.@S@))", g.typeStr(dstType)),
+		fmt.Sprintf("  to = make(%s, len(from))", g.typeStr(dstType)),
 		"}",
-		"for i := range src.@S@ {",
+		"for i := range from {",
 		copyLine,
 		"}",
+		"dst.@D@ = to",
 	}
 	elem := srcType.Underlying().(*types.Slice).Elem()
 	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
 }
 
 // guardAgg wraps the copy of a non-nil src field in the engine's cycle tracking when its elements can lead back to it.
+// body reads the field through from: src may live in a reused dst array that body overwrites.
 func (g *generator) guardAgg(body []string, track bool, kind string) []string {
-	out := []string{"if src.@S@ != nil {"}
+	out := []string{"if from := src.@S@; from != nil {"}
 	if !track {
 		out = append(out, indent(body)...)
 	} else {
@@ -668,7 +674,7 @@ func (g *generator) guardAgg(body []string, track bool, kind string) []string {
 			"  } else {",
 		)
 		out = append(out, indent(indent(body))...)
-		out = append(out, fmt.Sprintf("    genrt.Leave%s(c, src.@S@)", kind), "  }")
+		out = append(out, fmt.Sprintf("    genrt.Leave%s(c, from)", kind), "  }")
 	}
 	return append(out, "} else {", "  dst.@D@ = nil", "}")
 }
@@ -701,8 +707,8 @@ func needsAggTrack(t types.Type) bool {
 func (g *generator) mapLines(t types.Type, complex bool) []string {
 	m := t.Underlying().(*types.Map)
 	lines := []string{
-		fmt.Sprintf("dst.@D@ = make(%s, len(src.@S@))", g.typeStr(t)),
-		"for k, v := range src.@S@ {",
+		fmt.Sprintf("to := make(%s, len(from))", g.typeStr(t)),
+		"for k, v := range from {",
 	}
 	if complex {
 		key := "k"
@@ -717,12 +723,12 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 		lines = append(lines,
 			fmt.Sprintf("  var dstVal %s", g.typeStr(m.Elem())),
 			"  "+checked(g.engineExpr("&dstVal", "&v")),
-			"  dst.@D@["+key+"] = dstVal",
+			"  to["+key+"] = dstVal",
 		)
 	} else {
-		lines = append(lines, "  dst.@D@[k] = v")
+		lines = append(lines, "  to[k] = v")
 	}
-	return g.guardAgg(append(lines, "}"), complex && needsAggTrack(m.Elem()), "Map")
+	return g.guardAgg(append(lines, "}", "dst.@D@ = to"), complex && needsAggTrack(m.Elem()), "Map")
 }
 
 func (g *generator) pointerLines(t types.Type) []string {
@@ -732,8 +738,9 @@ func (g *generator) pointerLines(t types.Type) []string {
 	if known && isFlatGoType(pt.Elem()) {
 		return []string{
 			"if src.@S@ != nil {",
-			fmt.Sprintf("  dst.@D@ = new(%s)", g.typeStr(pt.Elem())),
-			"  " + checked(g.callExpr("Copy"+elemName+"To"+elemName, "dst.@D@", "src.@S@")),
+			fmt.Sprintf("  to := new(%s)", g.typeStr(pt.Elem())),
+			"  " + checked(g.callExpr("Copy"+elemName+"To"+elemName, "to", "src.@S@")),
+			"  dst.@D@ = to",
 			"} else {",
 			"  dst.@D@ = nil",
 			"}",
@@ -749,9 +756,9 @@ func (g *generator) pointerLines(t types.Type) []string {
 			"}",
 		}
 	}
-	call := g.engineExpr("dst.@D@", "src.@S@")
+	call := g.engineExpr("to", "src.@S@")
 	if known {
-		call = g.callExpr("Copy"+elemName+"To"+elemName, "dst.@D@", "src.@S@")
+		call = g.callExpr("Copy"+elemName+"To"+elemName, "to", "src.@S@")
 	}
 	g.usesCtx = true
 	// Pointers are where cycles close, so they are tracked exactly like the engine's pointer plan.
@@ -762,10 +769,11 @@ func (g *generator) pointerLines(t types.Type) []string {
 		"  if skip {",
 		"    dst.@D@ = nil",
 		"  } else {",
-		fmt.Sprintf("    dst.@D@ = new(%s)", g.typeStr(pt.Elem())),
+		fmt.Sprintf("    to := new(%s)", g.typeStr(pt.Elem())),
 		"    err = " + call,
 		"    genrt.LeavePtr(c, src.@S@)",
 		"    if err != nil { return err }",
+		"    dst.@D@ = to",
 		"  }",
 		"} else {",
 		"  dst.@D@ = nil",

@@ -186,7 +186,7 @@ type OuterDst struct {
 			t.Errorf("unexpected warning %q", warn)
 		}
 		if !strings.Contains(string(code), "CopyAToB(&dst.In, &src.In)") ||
-			!strings.Contains(string(code), "CopyAToB(&dst.Rows[i], &src.Rows[i])") {
+			!strings.Contains(string(code), "CopyAToB(&to[i], &from[i])") {
 			t.Errorf("outer must call the generated nested copier:\n%s", code)
 		}
 		assertCompiles(t, decls, code)

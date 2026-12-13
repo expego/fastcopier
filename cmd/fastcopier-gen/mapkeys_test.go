@@ -15,7 +15,7 @@ type Holder struct {
 `
 	code, _ := genCross(t, decls, "Holder", "Holder")
 	src := string(code)
-	if !strings.Contains(src, "dst.P[dstKey] = dstVal") || strings.Contains(src, "dst.S[dstKey]") {
+	if !strings.Contains(src, "to[dstKey] = dstVal") || !strings.Contains(src, "to[k] = v") {
 		t.Errorf("only the pointer-keyed map must copy keys:\n%s", src)
 	}
 	assertCompiles(t, decls, code)

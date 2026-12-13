@@ -32,10 +32,12 @@ func CopyNvInToNvIn(dst *NvIn, src *NvIn) error {
 	if src.Tags != nil {
 		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
+			copy(dst.Tags, src.Tags)
 		} else {
-			dst.Tags = make([]string, len(src.Tags))
+			to := make([]string, len(src.Tags))
+			copy(to, src.Tags)
+			dst.Tags = to
 		}
-		copy(dst.Tags, src.Tags)
 	} else {
 		dst.Tags = nil
 	}
@@ -54,40 +56,48 @@ func CopyNvOutToNvOut(dst *NvOut, src *NvOut) error {
 	if src.A != nil {
 		if dst.A != nil && cap(dst.A) >= len(src.A) && !true {
 			dst.A = dst.A[:len(src.A)]
+			copy(dst.A, src.A)
 		} else {
-			dst.A = make([]string, len(src.A))
+			to := make([]string, len(src.A))
+			copy(to, src.A)
+			dst.A = to
 		}
-		copy(dst.A, src.A)
 	} else {
 		dst.A = nil
 	}
 	if src.B != nil {
 		if dst.B != nil && cap(dst.B) >= len(src.B) && !true {
 			dst.B = dst.B[:len(src.B)]
+			copy(dst.B, src.B)
 		} else {
-			dst.B = make([]string, len(src.B))
+			to := make([]string, len(src.B))
+			copy(to, src.B)
+			dst.B = to
 		}
-		copy(dst.B, src.B)
 	} else {
 		dst.B = nil
 	}
 	if src.C != nil {
 		if dst.C != nil && cap(dst.C) >= len(src.C) && !true {
 			dst.C = dst.C[:len(src.C)]
+			copy(dst.C, src.C)
 		} else {
-			dst.C = make([]string, len(src.C))
+			to := make([]string, len(src.C))
+			copy(to, src.C)
+			dst.C = to
 		}
-		copy(dst.C, src.C)
 	} else {
 		dst.C = nil
 	}
 	if src.D != nil {
 		if dst.D != nil && cap(dst.D) >= len(src.D) && !true {
 			dst.D = dst.D[:len(src.D)]
+			copy(dst.D, src.D)
 		} else {
-			dst.D = make([]string, len(src.D))
+			to := make([]string, len(src.D))
+			copy(to, src.D)
+			dst.D = to
 		}
-		copy(dst.D, src.D)
 	} else {
 		dst.D = nil
 	}
@@ -112,10 +122,12 @@ func CopySkInToSkIn(dst *SkIn, src *SkIn) error {
 	if src.G != nil {
 		if dst.G != nil && cap(dst.G) >= len(src.G) && !ov0 {
 			dst.G = dst.G[:len(src.G)]
+			copy(dst.G, src.G)
 		} else {
-			dst.G = make([]int, len(src.G))
+			to := make([]int, len(src.G))
+			copy(to, src.G)
+			dst.G = to
 		}
-		copy(dst.G, src.G)
 	} else {
 		dst.G = nil
 	}
@@ -135,10 +147,12 @@ func CopySkOutToSkOut(dst *SkOut, src *SkOut) error {
 	if src.F != nil {
 		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
 			dst.F = dst.F[:len(src.F)]
+			copy(dst.F, src.F)
 		} else {
-			dst.F = make([]int, len(src.F))
+			to := make([]int, len(src.F))
+			copy(to, src.F)
+			dst.F = to
 		}
-		copy(dst.F, src.F)
 	} else {
 		dst.F = nil
 	}
@@ -163,10 +177,12 @@ func CopyRuInToRuIn(dst *RuIn, src *RuIn) error {
 	if src.T != nil {
 		if dst.T != nil && cap(dst.T) >= len(src.T) && !ov0 {
 			dst.T = dst.T[:len(src.T)]
+			copy(dst.T, src.T)
 		} else {
-			dst.T = make([]string, len(src.T))
+			to := make([]string, len(src.T))
+			copy(to, src.T)
+			dst.T = to
 		}
-		copy(dst.T, src.T)
 	} else {
 		dst.T = nil
 	}
@@ -185,50 +201,60 @@ func CopyRuOutToRuOut(dst *RuOut, src *RuOut) error {
 	if src.A != nil {
 		if dst.A != nil && cap(dst.A) >= len(src.A) && !true {
 			dst.A = dst.A[:len(src.A)]
+			copy(dst.A, src.A)
 		} else {
-			dst.A = make([]string, len(src.A))
+			to := make([]string, len(src.A))
+			copy(to, src.A)
+			dst.A = to
 		}
-		copy(dst.A, src.A)
 	} else {
 		dst.A = nil
 	}
 	if src.B != nil {
 		if dst.B != nil && cap(dst.B) >= len(src.B) && !true {
 			dst.B = dst.B[:len(src.B)]
+			copy(dst.B, src.B)
 		} else {
-			dst.B = make([]string, len(src.B))
+			to := make([]string, len(src.B))
+			copy(to, src.B)
+			dst.B = to
 		}
-		copy(dst.B, src.B)
 	} else {
 		dst.B = nil
 	}
 	if src.C != nil {
 		if dst.C != nil && cap(dst.C) >= len(src.C) && !true {
 			dst.C = dst.C[:len(src.C)]
+			copy(dst.C, src.C)
 		} else {
-			dst.C = make([]string, len(src.C))
+			to := make([]string, len(src.C))
+			copy(to, src.C)
+			dst.C = to
 		}
-		copy(dst.C, src.C)
 	} else {
 		dst.C = nil
 	}
 	if src.D != nil {
 		if dst.D != nil && cap(dst.D) >= len(src.D) && !true {
 			dst.D = dst.D[:len(src.D)]
+			copy(dst.D, src.D)
 		} else {
-			dst.D = make([]string, len(src.D))
+			to := make([]string, len(src.D))
+			copy(to, src.D)
+			dst.D = to
 		}
-		copy(dst.D, src.D)
 	} else {
 		dst.D = nil
 	}
 	if src.E != nil {
 		if dst.E != nil && cap(dst.E) >= len(src.E) && !true {
 			dst.E = dst.E[:len(src.E)]
+			copy(dst.E, src.E)
 		} else {
-			dst.E = make([]string, len(src.E))
+			to := make([]string, len(src.E))
+			copy(to, src.E)
+			dst.E = to
 		}
-		copy(dst.E, src.E)
 	} else {
 		dst.E = nil
 	}

@@ -38,12 +38,13 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		if skip {
 			dst.T = nil
 		} else {
-			dst.T = new(time.Time)
-			err = genrt.CopyInto(c, dst.T, src.T)
+			to := new(time.Time)
+			err = genrt.CopyInto(c, to, src.T)
 			genrt.LeavePtr(c, src.T)
 			if err != nil {
 				return err
 			}
+			dst.T = to
 		}
 	} else {
 		dst.T = nil
@@ -56,12 +57,13 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		if skip {
 			dst.U = nil
 		} else {
-			dst.U = new(url.URL)
-			err = genrt.CopyInto(c, dst.U, src.U)
+			to := new(url.URL)
+			err = genrt.CopyInto(c, to, src.U)
 			genrt.LeavePtr(c, src.U)
 			if err != nil {
 				return err
 			}
+			dst.U = to
 		}
 	} else {
 		dst.U = nil
@@ -74,12 +76,13 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		if skip {
 			dst.M = nil
 		} else {
-			dst.M = new(map[string]*OvLeaf)
-			err = genrt.CopyInto(c, dst.M, src.M)
+			to := new(map[string]*OvLeaf)
+			err = genrt.CopyInto(c, to, src.M)
 			genrt.LeavePtr(c, src.M)
 			if err != nil {
 				return err
 			}
+			dst.M = to
 		}
 	} else {
 		dst.M = nil
@@ -92,12 +95,13 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		if skip {
 			dst.S = nil
 		} else {
-			dst.S = new([]OvLeaf)
-			err = genrt.CopyInto(c, dst.S, src.S)
+			to := new([]OvLeaf)
+			err = genrt.CopyInto(c, to, src.S)
 			genrt.LeavePtr(c, src.S)
 			if err != nil {
 				return err
 			}
+			dst.S = to
 		}
 	} else {
 		dst.S = nil
@@ -110,12 +114,13 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 		if skip {
 			dst.A = nil
 		} else {
-			dst.A = new([2]OvLeaf)
-			err = genrt.CopyInto(c, dst.A, src.A)
+			to := new([2]OvLeaf)
+			err = genrt.CopyInto(c, to, src.A)
 			genrt.LeavePtr(c, src.A)
 			if err != nil {
 				return err
 			}
+			dst.A = to
 		}
 	} else {
 		dst.A = nil

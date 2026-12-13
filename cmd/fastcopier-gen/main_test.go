@@ -392,7 +392,7 @@ type WithMap struct {
 `, "WithMap")
 
 	// Flat map uses direct value assignment in range.
-	if !strings.Contains(out, "dst.Tags[k] = v") {
+	if !strings.Contains(out, "to[k] = v") {
 		t.Errorf("expected direct map value assignment, got:\n%s", out)
 	}
 }
@@ -623,7 +623,7 @@ type Plain struct {
 }
 `, "Leaf", "Kid", "Tree", "Plain")
 
-	for _, want := range []string{"EnterSlice(c, src.Kids)", "LeaveSlice(c, src.Kids)", "EnterMap(c, src.Sub)", "LeaveMap(c, src.Sub)"} {
+	for _, want := range []string{"EnterSlice(c, src.Kids)", "LeaveSlice(c, from)", "EnterMap(c, src.Sub)", "LeaveMap(c, from)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

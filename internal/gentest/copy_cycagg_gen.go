@@ -31,7 +31,7 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 	}
 	ov0 := cap(dst.Kids) > 0 && (genrt.SlicesOverlap(dst.Kids, src.Kids))
 	dst.Val = src.Val
-	if src.Kids != nil {
+	if from := src.Kids; from != nil {
 		skip, err := genrt.EnterSlice(c, src.Kids)
 		if err != nil {
 			return err
@@ -39,17 +39,19 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 		if skip {
 			dst.Kids = nil
 		} else {
+			to := dst.Kids
 			if dst.Kids != nil && cap(dst.Kids) >= len(src.Kids) && !ov0 {
-				dst.Kids = dst.Kids[:len(src.Kids)]
+				to = to[:len(from)]
 			} else {
-				dst.Kids = make([]CycKid, len(src.Kids))
+				to = make([]CycKid, len(from))
 			}
-			for i := range src.Kids {
-				if err := ctxCopyCycKidToCycKid(&dst.Kids[i], &src.Kids[i], c); err != nil {
+			for i := range from {
+				if err := ctxCopyCycKidToCycKid(&to[i], &from[i], c); err != nil {
 					return err
 				}
 			}
-			genrt.LeaveSlice(c, src.Kids)
+			dst.Kids = to
+			genrt.LeaveSlice(c, from)
 		}
 	} else {
 		dst.Kids = nil
@@ -73,7 +75,7 @@ func ctxCopyCycTreeToCycTree(dst *CycTree, src *CycTree, c *fastcopier.Context) 
 		return nil
 	}
 	dst.Name = src.Name
-	if src.Sub != nil {
+	if from := src.Sub; from != nil {
 		skip, err := genrt.EnterMap(c, src.Sub)
 		if err != nil {
 			return err
@@ -81,15 +83,16 @@ func ctxCopyCycTreeToCycTree(dst *CycTree, src *CycTree, c *fastcopier.Context) 
 		if skip {
 			dst.Sub = nil
 		} else {
-			dst.Sub = make(map[string]CycTree, len(src.Sub))
-			for k, v := range src.Sub {
+			to := make(map[string]CycTree, len(from))
+			for k, v := range from {
 				var dstVal CycTree
 				if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 					return err
 				}
-				dst.Sub[k] = dstVal
+				to[k] = dstVal
 			}
-			genrt.LeaveMap(c, src.Sub)
+			dst.Sub = to
+			genrt.LeaveMap(c, from)
 		}
 	} else {
 		dst.Sub = nil

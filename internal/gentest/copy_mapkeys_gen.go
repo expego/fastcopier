@@ -28,9 +28,9 @@ func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) 
 	if dst == src {
 		return nil
 	}
-	if src.M != nil {
-		dst.M = make(map[*OvLeaf]int, len(src.M))
-		for k, v := range src.M {
+	if from := src.M; from != nil {
+		to := make(map[*OvLeaf]int, len(from))
+		for k, v := range from {
 			var dstKey *OvLeaf
 			if err := genrt.CopyInto(c, &dstKey, &k); err != nil {
 				return err
@@ -39,14 +39,15 @@ func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) 
 			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 				return err
 			}
-			dst.M[dstKey] = dstVal
+			to[dstKey] = dstVal
 		}
+		dst.M = to
 	} else {
 		dst.M = nil
 	}
-	if src.N != nil {
-		dst.N = make(map[[2]*int]string, len(src.N))
-		for k, v := range src.N {
+	if from := src.N; from != nil {
+		to := make(map[[2]*int]string, len(from))
+		for k, v := range from {
 			var dstKey [2]*int
 			if err := genrt.CopyInto(c, &dstKey, &k); err != nil {
 				return err
@@ -55,8 +56,9 @@ func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) 
 			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
 				return err
 			}
-			dst.N[dstKey] = dstVal
+			to[dstKey] = dstVal
 		}
+		dst.N = to
 	} else {
 		dst.N = nil
 	}
