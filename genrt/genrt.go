@@ -7,7 +7,7 @@ import (
 	"github.com/expego/fastcopier/internal/genbridge"
 )
 
-// V1 marks the current genrt API generation so generated code fails to compile after an incompatible change.
+// V1 is the genrt generation that generated files pin, so removing it stops them compiling until they are regenerated.
 const V1 = true
 
 // The hooks are bound once at init so each call is a single indirect call, with no per-call type assertion.
