@@ -154,7 +154,7 @@ func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 // mapEntryPlan copies a map key or value into a freshly allocated reflect.Value.
 type mapEntryPlan struct {
 	dstType reflect.Type
-	elem    Plan
+	elem    plan
 }
 
 func (e *mapEntryPlan) copy(src reflect.Value, ctx *Context) (reflect.Value, error) {

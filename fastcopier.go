@@ -399,10 +399,10 @@ func Clone[T any](src T, options ...Option) (T, error) {
 			if p, ok := e.plan.(*registeredFuncPlan[T, T]); ok {
 				return cloneRegistered(p, src)
 			}
-			if p, ok := e.plan.(interface {
-				CtxFn() func(*T, *T, *Context) error
-			}); ok {
-				return cloneRegisteredCtx(p.CtxFn(), src)
+			if p, ok := e.plan.(*bridgedPlan); ok {
+				if fn, ok := p.ctxFn.(func(*T, *T, *Context) error); ok {
+					return cloneRegisteredCtx(fn, src)
+				}
 			}
 		}
 	}

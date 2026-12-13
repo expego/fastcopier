@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 )
 
-// Plan executes a copy from src to dst using the provided per-call Context.
-type Plan interface {
+// plan executes a copy from src to dst using the provided per-call Context.
+type plan interface {
 	Copy(dst, src reflect.Value, ctx *Context) error
 }
 
@@ -231,7 +231,7 @@ func computeAggTrack(t reflect.Type) bool {
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
-	elem  Plan
+	elem  plan
 	fresh freshCopier // elem, when it can exploit the zero pointee allocated here
 	share bool        // reuse one dst copy per src pointee instead of cycle checks
 	src   uint32      // typeID of the src pointer type
@@ -309,7 +309,7 @@ func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 
 // derefPlan copies *T → V (dereferences src pointer).
 type derefPlan struct {
-	elem Plan
+	elem plan
 	src  uint32 // typeID of the src pointer type
 }
 
@@ -341,7 +341,7 @@ func (p *derefPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 
 // addrPlan copies V → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type addrPlan struct {
-	elem Plan
+	elem plan
 }
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -371,7 +371,7 @@ type deferredPlan struct {
 
 // deferredReal is a resolved plan tagged with the plan epoch it was resolved in.
 type deferredReal struct {
-	plan  Plan
+	plan  plan
 	epoch uint64
 }
 
@@ -392,7 +392,7 @@ func (p *deferredPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
 }
 
 // target returns the real plan, resolving it on first use in the current epoch.
-func (p *deferredPlan) target(ctx *Context) (Plan, error) {
+func (p *deferredPlan) target(ctx *Context) (plan, error) {
 	epoch := planEpoch.Load()
 	if r := p.real.Load(); r != nil && r.epoch == epoch {
 		return r.plan, nil
@@ -405,19 +405,19 @@ func (p *deferredPlan) target(ctx *Context) (Plan, error) {
 	return plan, nil
 }
 
-// copyPlanFresh runs plan on a zero dst, using its fresh-dst path when it has one.
-func copyPlanFresh(plan Plan, dst, src reflect.Value, ctx *Context) error {
-	if fc, ok := plan.(freshCopier); ok {
+// copyPlanFresh runs p on a zero dst, using its fresh-dst path when it has one.
+func copyPlanFresh(p plan, dst, src reflect.Value, ctx *Context) error {
+	if fc, ok := p.(freshCopier); ok {
 		return fc.copyFresh(dst, src, ctx)
 	}
-	return plan.Copy(dst, src, ctx)
+	return p.Copy(dst, src, ctx)
 }
 
-// copyDetached runs plan on a zero dst that is linked into the caller's dst only after it returns.
-func (ctx *Context) copyDetached(plan Plan, dst, src reflect.Value) error {
+// copyDetached runs p on a zero dst that is linked into the caller's dst only after it returns.
+func (ctx *Context) copyDetached(p plan, dst, src reflect.Value) error {
 	outer := ctx.detached
 	ctx.detached = true
-	err := copyPlanFresh(plan, dst, src, ctx)
+	err := copyPlanFresh(p, dst, src, ctx)
 	ctx.detached = outer
 	return err
 }

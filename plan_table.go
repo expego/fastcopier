@@ -23,7 +23,7 @@ type tableEntry struct {
 	flags    uint8
 	tagGen   uint32
 	mode     planMode
-	plan     Plan // nil marks an empty slot
+	plan     plan // nil marks an empty slot
 }
 
 // planTable is an immutable open-addressing table (load <= 0.5); writers copy it.
@@ -66,7 +66,7 @@ func lookupDefault(dst, src reflect.Type) *tableEntry {
 }
 
 // tableInsert publishes p unless an invalidation happened since epoch was read.
-func tableInsert(epoch uint64, dst, src reflect.Type, flags uint8, tagGen uint32, p Plan) {
+func tableInsert(epoch uint64, dst, src reflect.Type, flags uint8, tagGen uint32, p plan) {
 	tableMu.Lock()
 	defer tableMu.Unlock()
 	if planEpoch.Load() != epoch {
@@ -117,14 +117,14 @@ func invalidatePlans() {
 }
 
 // modeFor classifies plans under default flags.
-func modeFor(p Plan) planMode {
+func modeFor(p plan) planMode {
 	switch p.(type) {
 	case assignPlan, opaquePlan:
 		return modeAssign
 	case convertPlan, chanPlan:
 		return modeNoCtx
 	}
-	if f, ok := p.(interface{ CtxFree() bool }); ok && f.CtxFree() {
+	if f, ok := p.(interface{ ctxFree() bool }); ok && f.ctxFree() {
 		return modeNoCtx
 	}
 	return modeCtx

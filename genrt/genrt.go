@@ -16,7 +16,7 @@ var (
 	leavePtr       = genbridge.LeavePtr.(func(c *fastcopier.Context, p any))
 	enterAgg       = genbridge.EnterAgg.(func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind) (bool, error))
 	leaveAgg       = genbridge.LeaveAgg.(func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind))
-	storePlan      = genbridge.StorePlan.(func(dst, src reflect.Type, p fastcopier.Plan))
+	storePlan      = genbridge.StorePlan.(func(dst, src reflect.Type, copyFn func(dst, src reflect.Value, ctx *fastcopier.Context) error, tag string, ctxFree bool, ctxFn any))
 )
 
 // AcquireContext returns a pooled Context with default options for calling a generated copier directly; pair it with ReleaseContext.

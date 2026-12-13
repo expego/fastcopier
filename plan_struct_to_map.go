@@ -9,7 +9,7 @@ import (
 
 // structToMapPlan copies struct → map[string]V into a fresh map; only Merge keeps existing dst entries.
 type structToMapPlan struct {
-	fields []Plan
+	fields []plan
 }
 
 func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -42,7 +42,7 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	srcDirectKeys, mapSrcDirect, srcInhKeys, mapSrcInherited := parseStructFields(srcType, ctx.effectiveTagName())
-	p.fields = make([]Plan, 0, len(srcDirectKeys)+len(srcInhKeys))
+	p.fields = make([]plan, 0, len(srcDirectKeys)+len(srcInhKeys))
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
 		sm := mapSrcDirect[key]
@@ -68,7 +68,7 @@ func (p *structToMapPlan) buildFieldPlan(
 	mapKeyType, mapValType, srcStructType reflect.Type,
 	sm *fieldMeta,
 	needConvert bool,
-) (Plan, error) {
+) (plan, error) {
 	sf := sm.field
 
 	mapKey := reflect.ValueOf(sm.key)
@@ -101,7 +101,7 @@ func (p *structToMapPlan) buildFieldPlan(
 	return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: cp}), nil
 }
 
-func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) Plan {
+func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) plan {
 	return &field2MapPlan{
 		key:         key,
 		entry:       ep,

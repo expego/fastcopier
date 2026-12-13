@@ -107,7 +107,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	return nil
 }
 
-func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *slimFieldMeta) (Plan, error) {
+func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *slimFieldMeta) (plan, error) {
 	if scalarKinds&(1<<srcValType.Kind()) > 0 {
 		if srcValType == dm.fieldType {
 			return makeVal2FieldPlan(dm, nil), nil
@@ -133,7 +133,7 @@ func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType
 	return makeVal2FieldPlan(dm, cp), nil
 }
 
-func makeVal2FieldPlan(dm *slimFieldMeta, cp Plan) Plan {
+func makeVal2FieldPlan(dm *slimFieldMeta, cp plan) plan {
 	return &val2FieldPlan{
 		elem:         cp,
 		dstIndex:     dm.index,
@@ -144,7 +144,7 @@ func makeVal2FieldPlan(dm *slimFieldMeta, cp Plan) Plan {
 
 // val2FieldPlan copies a map value (src) into a struct field (dst).
 type val2FieldPlan struct {
-	elem         Plan
+	elem         plan
 	dstIndex     []int
 	dstNilOnZero bool
 	required     bool

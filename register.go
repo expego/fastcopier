@@ -63,10 +63,10 @@ func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string)
 	dstType := reflect.TypeOf(&zeroDst).Elem()
 	srcType := reflect.TypeOf(&zeroSrc).Elem()
 	p := &registeredFuncPlan[Dst, Src]{fn: fn, tag: tag}
-	customRegistry.Store(customKey{dstType: dstType, srcType: srcType}, Plan(p))
+	customRegistry.Store(customKey{dstType: dstType, srcType: srcType}, plan(p))
 }
 
-// registeredFuncPlan wraps a user-provided copy function as a Plan.
+// registeredFuncPlan wraps a user-provided copy function as a plan.
 // It uses unsafe.Pointer for the hot path (zero allocation) and falls back
 // to reflect.Value.Interface() when src is not addressable (rare: the caller
 // passed a non-pointer value as src).
@@ -75,18 +75,17 @@ type registeredFuncPlan[Dst, Src any] struct {
 	tag string // generation-time tag key; empty for hand-written copiers
 }
 
-// BoundTag, CtxFree and CtxFn are the optional hooks registeredPlanApplies, modeFor and Clone probe; exported so genrt's plan can satisfy them.
-func (p *registeredFuncPlan[Dst, Src]) BoundTag() string { return p.tag }
+func (p *registeredFuncPlan[Dst, Src]) boundTag() string { return p.tag }
 
-func (p *registeredFuncPlan[Dst, Src]) CtxFree() bool { return true }
+func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return true }
 
 // registeredPlanApplies reports whether a registered plan may serve ctx's tag key.
-func registeredPlanApplies(p Plan, ctx *Context) bool {
-	b, ok := p.(interface{ BoundTag() string })
-	return !ok || b.BoundTag() == "" || b.BoundTag() == ctx.effectiveTagName()
+func registeredPlanApplies(p plan, ctx *Context) bool {
+	b, ok := p.(interface{ boundTag() string })
+	return !ok || b.boundTag() == "" || b.boundTag() == ctx.effectiveTagName()
 }
 
-// Copy implements Plan; registered functions manage their own cycles.
+// Copy implements plan; registered functions manage their own cycles.
 func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) error {
 	// dst is always addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())
