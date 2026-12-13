@@ -44,7 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 - **Breaking:** minimum Go version raised from 1.21 to 1.27 in all modules; Go 1.21-1.26 are no longer supported or tested.
-- **Breaking:** `Plan` is unexported (`plan`); no exported root API took or returned it, and `genrt` now bridges generated copiers with plain functions.
+- **Breaking:** `Plan` is unexported (`plan`); no exported root API took or returned it.
 - `Copy` into a pre-populated destination replaces maps and pointers instead of merging into them or writing through the old pointee; use `Merge` to keep existing data.
 - Fields behind an unexported embedded pointer are no longer promoted (reflection cannot set through it).
 - `Copy` of a struct into a pre-populated map replaces the map (stale keys are dropped); `Merge` still merges.

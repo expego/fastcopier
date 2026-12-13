@@ -75,14 +75,15 @@ type registeredFuncPlan[Dst, Src any] struct {
 	tag string // generation-time tag key; empty for hand-written copiers
 }
 
-func (p *registeredFuncPlan[Dst, Src]) boundTag() string { return p.tag }
+// BoundTag, CtxFree and CtxFn are the optional hooks registeredPlanApplies, modeFor and Clone probe; exported so genrt's plan can satisfy them.
+func (p *registeredFuncPlan[Dst, Src]) BoundTag() string { return p.tag }
 
-func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return true }
+func (p *registeredFuncPlan[Dst, Src]) CtxFree() bool { return true }
 
 // registeredPlanApplies reports whether a registered plan may serve ctx's tag key.
 func registeredPlanApplies(p plan, ctx *Context) bool {
-	b, ok := p.(interface{ boundTag() string })
-	return !ok || b.boundTag() == "" || b.boundTag() == ctx.effectiveTagName()
+	b, ok := p.(interface{ BoundTag() string })
+	return !ok || b.BoundTag() == "" || b.BoundTag() == ctx.effectiveTagName()
 }
 
 // Copy implements plan; registered functions manage their own cycles.

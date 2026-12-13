@@ -10,10 +10,9 @@ import (
 type planMode uint8
 
 const (
-	modeCtx     planMode = iota // needs a pooled Context
-	modeNoCtx                   // never reads the Context; call with nil
-	modeAssign                  // plain dst.Set(src)
-	modeBridged                 // genrt bridgedPlan; call copyFn directly
+	modeCtx    planMode = iota // needs a pooled Context
+	modeNoCtx                  // never reads the Context; call with nil
+	modeAssign                 // plain dst.Set(src)
 )
 
 // defaultFlags is ctx.flags of an option-free call.
@@ -119,18 +118,13 @@ func invalidatePlans() {
 
 // modeFor classifies plans under default flags.
 func modeFor(p plan) planMode {
-	switch q := p.(type) {
+	switch p.(type) {
 	case assignPlan, opaquePlan:
 		return modeAssign
 	case convertPlan, chanPlan:
 		return modeNoCtx
-	case *bridgedPlan:
-		if q.noCtx {
-			return modeNoCtx
-		}
-		return modeBridged
 	}
-	if f, ok := p.(interface{ ctxFree() bool }); ok && f.ctxFree() {
+	if f, ok := p.(interface{ CtxFree() bool }); ok && f.CtxFree() {
 		return modeNoCtx
 	}
 	return modeCtx

@@ -51,29 +51,11 @@ func leaveAggHook(c *Context, ptr uintptr, n int, kind reflect.Kind) {
 	c.leaveAgg(aggKey{ptr: ptr, n: n, kind: kind})
 }
 
-// bridgedPlan wraps a generated copier registered via package genrt.
-type bridgedPlan struct {
-	copyFn  func(dst, src reflect.Value, ctx *Context) error
-	tag     string
-	noCtx   bool
-	ctxFn   any // func(*Dst, *Src, *Context) error for direct typed Clone calls
-}
-
-func (p *bridgedPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	return p.copyFn(dst, src, ctx)
-}
-
-func (p *bridgedPlan) boundTag() string { return p.tag }
-
-func (p *bridgedPlan) ctxFree() bool { return p.noCtx }
-
-func storePlan(dst, src reflect.Type, copyFn func(dst, src reflect.Value, ctx *Context) error, tag string, ctxFree bool, ctxFn any) {
-	customRegistry.Store(customKey{dstType: dst, srcType: src}, plan(&bridgedPlan{
-		copyFn: copyFn,
-		tag:    tag,
-		noCtx:  ctxFree,
-		ctxFn:  ctxFn,
-	}))
+// storePlan spells out the plan interface because genrt asserts this exact func type and cannot name plan.
+func storePlan(dst, src reflect.Type, p interface {
+	Copy(dst, src reflect.Value, ctx *Context) error
+}) {
+	customRegistry.Store(customKey{dstType: dst, srcType: src}, p)
 }
 
 func acquireContext() *Context {
