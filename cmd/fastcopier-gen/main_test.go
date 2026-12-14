@@ -405,9 +405,9 @@ type WithComplexMap struct {
 }
 `, "WithComplexMap")
 
-	// Complex map value uses fastcopier fallback.
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for complex map, got:\n%s", out)
+	// A non-flat map value goes through the engine.
+	if !strings.Contains(out, "genrt.CopyInto(c, &dstVal, &v)") {
+		t.Errorf("missing genrt.CopyInto(c, &dstVal, &v), got:\n%s", out)
 	}
 }
 
@@ -433,9 +433,9 @@ type WithChan struct {
 }
 `, "WithChan")
 
-	// Channel (kindFallback) uses fastcopier.Copy.
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for chan field, got:\n%s", out)
+	// A channel (kindFallback) goes through the engine.
+	if !strings.Contains(out, "genrt.CopyInto(c, &dst.Ch, &src.Ch)") {
+		t.Errorf("missing genrt.CopyInto(c, &dst.Ch, &src.Ch), got:\n%s", out)
 	}
 }
 
@@ -450,9 +450,9 @@ type WithItems struct {
 }
 `, "Item", "WithItems")
 
-	// Slice of known struct type uses generated copy function.
-	if !strings.Contains(out, "CopyItemToItem") {
-		t.Errorf("expected CopyItemToItem call for []Item, got:\n%s", out)
+	// A flat element type is bulk-copied even when it has a generated copier.
+	if !strings.Contains(out, "copy(to, src.Items)") {
+		t.Errorf("missing copy(to, src.Items), got:\n%s", out)
 	}
 }
 
@@ -468,8 +468,8 @@ type Parent struct {
 `, "Child", "Parent")
 
 	// Pointer to known struct type uses generated copy function.
-	if !strings.Contains(out, "CopyChildToChild") {
-		t.Errorf("expected CopyChildToChild for *Child field, got:\n%s", out)
+	if !strings.Contains(out, "CopyChildToChild(to, src.Child)") {
+		t.Errorf("missing CopyChildToChild(to, src.Child), got:\n%s", out)
 	}
 }
 
@@ -485,8 +485,8 @@ type Outer struct {
 `, "Inner", "Outer")
 
 	// Known non-flat struct field uses generated copy function.
-	if !strings.Contains(out, "CopyInnerToInner") {
-		t.Errorf("expected CopyInnerToInner for Inner field, got:\n%s", out)
+	if !strings.Contains(out, "CopyInnerToInner(&dst.Inner, &src.Inner)") {
+		t.Errorf("missing CopyInnerToInner(&dst.Inner, &src.Inner), got:\n%s", out)
 	}
 }
 
@@ -519,7 +519,7 @@ type UserDTO struct {
 	code := string(out)
 
 	// Function name should reflect Src→Dst.
-	if !strings.Contains(code, "CopyUserEntityToUserDTO") {
+	if !strings.Contains(code, "func CopyUserEntityToUserDTO(dst *UserDTO, src *UserEntity) error") {
 		t.Errorf("expected CopyUserEntityToUserDTO, got:\n%s", code)
 	}
 	// Only shared fields (Name, Email) should appear.
@@ -537,7 +537,7 @@ type UserDTO struct {
 
 func TestGenerate_StructUnknownType(t *testing.T) {
 	// Non-flat struct field where only the outer type is generated (not the inner).
-	// The field should fall back to fastcopier.Copy.
+	// The field should go through the engine.
 	out := testGenerate(t, `package mypkg
 
 type Inner struct {
@@ -548,8 +548,8 @@ type Outer struct {
 }
 `, "Outer") // Inner is NOT in the pairs, so it's unknown.
 
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for unknown struct field, got:\n%s", out)
+	if !strings.Contains(out, "genrt.CopyInto(c, &dst.Inner, &src.Inner)") {
+		t.Errorf("missing genrt.CopyInto(c, &dst.Inner, &src.Inner), got:\n%s", out)
 	}
 }
 
@@ -564,8 +564,8 @@ type WithItems struct {
 }
 `, "WithItems") // Item is NOT in pairs → fallback copy in loop.
 
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for unknown []struct, got:\n%s", out)
+	if !strings.Contains(out, "genrt.CopyInto(c, &to[i], &from[i])") {
+		t.Errorf("missing genrt.CopyInto(c, &to[i], &from[i]), got:\n%s", out)
 	}
 }
 
@@ -580,8 +580,8 @@ type Parent struct {
 }
 `, "Parent") // Child is NOT in pairs → fall back for unknown non-flat pointer.
 
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for *UnknownStruct, got:\n%s", out)
+	if !strings.Contains(out, "genrt.CopyInto(c, to, src.Child)") {
+		t.Errorf("missing genrt.CopyInto(c, to, src.Child), got:\n%s", out)
 	}
 }
 
@@ -602,8 +602,8 @@ type Container struct {
 `, "Item", "Container")
 
 	// Loop should use the generated CopyItemToItem helper, not fastcopier.
-	if !strings.Contains(out, "CopyItemToItem") {
-		t.Errorf("expected CopyItemToItem for non-flat []Item (known type), got:\n%s", out)
+	if !strings.Contains(out, "CopyItemToItem(&to[i], &from[i])") {
+		t.Errorf("missing CopyItemToItem(&to[i], &from[i]), got:\n%s", out)
 	}
 }
 
@@ -692,7 +692,7 @@ type WithDurations struct {
 	}
 	out := testGenerateFromPkg(t, pkg, "WithDurations")
 	// sliceFlatLines uses g.typeStr([]time.Duration) → "[]time.Duration".
-	if !strings.Contains(out, "time.Duration") {
+	if !strings.Contains(out, "make([]time.Duration, len(src.Items))") {
 		t.Errorf("expected 'time.Duration' in generated code (external pkg qualifier), got:\n%s", out)
 	}
 }
@@ -838,7 +838,7 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 			if strings.Contains(code, "CopyTToT") {
 				t.Errorf("T must not be generated:\n%s", code)
 			}
-			if !strings.Contains(warn, "T") || !strings.Contains(warn, tc.reason) {
+			if !strings.Contains(warn, "skipping T -> T") || !strings.Contains(warn, tc.reason) {
 				t.Errorf("warning %q must name T and mention %q", warn, tc.reason)
 			}
 		})
