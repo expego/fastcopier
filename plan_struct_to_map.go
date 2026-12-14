@@ -45,10 +45,7 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	p.fields = make([]plan, 0, len(srcDirectKeys)+len(srcInhKeys))
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
-		sm := mapSrcDirect[key]
-		if sm == nil {
-			sm = mapSrcInherited[key]
-		}
+		sm := lookupField(mapSrcDirect, mapSrcInherited, key)
 		if sm == nil || sm.ignored || sm.done || sm.field.Anonymous || !sm.field.IsExported() {
 			continue
 		}

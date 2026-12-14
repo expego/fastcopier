@@ -111,6 +111,14 @@ func parseStructFields(typ reflect.Type, tagName string) (
 	return
 }
 
+// lookupField finds the field for key; a direct field outranks a promoted one.
+func lookupField(direct, inherited map[string]*fieldMeta, key string) *fieldMeta {
+	if m := direct[key]; m != nil {
+		return m
+	}
+	return inherited[key]
+}
+
 // canPromoteThrough reports whether fields promoted via sf can be set; reflect cannot allocate through an unexported embedded pointer.
 func canPromoteThrough(sf *reflect.StructField) bool {
 	return sf.Anonymous && (sf.IsExported() || sf.Type.Kind() != reflect.Pointer)

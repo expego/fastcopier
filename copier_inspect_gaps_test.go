@@ -3,7 +3,7 @@ package fastcopier_test
 // Tests targeting inspect.go branches not reached by existing tests:
 //   - inspectPlan: *derefPlan and *addrPlan top-level cases
 //   - classifyPlan: skipPlan case
-//   - fieldNameByIndex: recursive case through anonymous embedded *T pointer
+//   - inspectStructPlan: field promoted through an anonymous embedded *T pointer
 
 import (
 	"testing"
@@ -87,10 +87,6 @@ func TestInspect_ClassifyPlan_Skip(t *testing.T) {
 	}
 }
 
-// ── fieldNameByIndex: recursive case through anonymous embedded *T pointer ───
-// When a dst struct embeds a *T pointer anonymously, the promoted field has
-// dstIndex=[0,X]. fieldNameByIndex must handle the pointer-typed intermediate step.
-
 // ── classifyPlan: nil plan + struct srcType → "deep-copy" ────────────────────
 // When fieldPlan.elem is nil (flat struct, same type), classifyPlan checks
 // srcType.Kind() == Struct and returns "deep-copy" (not "assign").
@@ -135,7 +131,7 @@ func TestInspect_FieldNameByIndex_AnonPointerEmbed(t *testing.T) {
 		t.Fatalf("Inspect error: %v", err)
 	}
 
-	// fieldNameByIndex recurses through *InnerV to resolve "Value".
+	// The index path crosses *InnerV to reach "Value".
 	vf := findField(plan.Fields, "Value")
 	if vf == nil {
 		t.Fatal("expected field mapping for 'Value'")

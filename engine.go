@@ -192,12 +192,6 @@ const (
 	flagBitPreserveSharing = 7
 )
 
-func defaultCtx() *Context {
-	// Pull from the pool so callers that apply options also benefit from pooling.
-	// The caller is responsible for calling ctx.reset() and returning ctx to ctxPool.
-	return ctxPool.Get().(*Context)
-}
-
 func (ctx *Context) prepare() {
 	ts := defaultTagState.Load()
 	ctx.defTag, ctx.tagGen = ts.name, ts.gen

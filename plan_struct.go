@@ -176,18 +176,12 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		}
 	}
 
-	sm := p.srcDirect[key]
-	if sm == nil {
-		sm = p.srcInherited[key]
-	}
+	sm := lookupField(p.srcDirect, p.srcInherited, key)
 	if sm == nil || sm.ignored || sm.done || !sm.field.IsExported() {
 		return nil
 	}
 
-	dm := p.dstDirect[key]
-	if dm == nil {
-		dm = p.dstInherited[key]
-	}
+	dm := lookupField(p.dstDirect, p.dstInherited, key)
 	if dm == nil || dm.ignored || dm.done || !dm.field.IsExported() {
 		if sm.required {
 			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
