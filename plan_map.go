@@ -21,7 +21,8 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if p.track && src.Len() > 0 {
-		key, skip, err := ctx.enterAgg(aggKeyOf(src))
+		key := aggKeyOf(src)
+		skip, err := ctx.enterAgg(key)
 		if err != nil {
 			return err
 		}
