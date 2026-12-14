@@ -15,13 +15,6 @@ var ctxPool = sync.Pool{
 	},
 }
 
-// mergeCtxPool reuses Context objects for Merge (SkipZeroFields=true) calls.
-var mergeCtxPool = sync.Pool{
-	New: func() any {
-		return newContext()
-	},
-}
-
 // maxPooledMemo caps the sharing memo a pooled Context keeps between calls.
 const maxPooledMemo = 1024
 
@@ -180,12 +173,9 @@ func Copy(dst, src any, options ...Option) error {
 	}
 
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	if err != nil {
-		ctx.reset()
-		ctxPool.Put(ctx)
-		return err
+	if err == nil {
+		err = plan.Copy(dstVal, srcVal, ctx)
 	}
-	err = plan.Copy(dstVal, srcVal, ctx)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -219,12 +209,9 @@ func copyFreshResolved(dstVal, srcVal reflect.Value, dstType reflect.Type, optio
 	}
 
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	if err != nil {
-		ctx.reset()
-		ctxPool.Put(ctx)
-		return err
+	if err == nil {
+		err = ctx.copyDetached(plan, dstVal, srcVal)
 	}
-	err = ctx.copyDetached(plan, dstVal, srcVal)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -300,12 +287,8 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 // It resets ALL fields to their defaults so that no stale state leaks between calls.
 func (ctx *Context) reset() {
 	ctx.nPtr, ctx.nAgg = 0, 0
-	for k := range ctx.visited {
-		delete(ctx.visited, k)
-	}
-	for k := range ctx.visitedAgg {
-		delete(ctx.visitedAgg, k)
-	}
+	clear(ctx.visited)
+	clear(ctx.visitedAgg)
 	if len(ctx.memo) > maxPooledMemo {
 		ctx.memo = nil // don't pin a huge table in the pool
 	} else if len(ctx.memo) > 0 {
@@ -464,26 +447,22 @@ func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
 //	// existing.Name == "Alice", existing.Age == 30, existing.Email == "new@example.com"
 func Merge(dst, src any, options ...Option) error {
 	if len(options) == 0 {
-		// Fast path: use a dedicated pool for SkipZeroFields=true contexts,
-		// avoiding the []Option allocation that WithSkipZeroFields(true) would cause.
+		// Set the flag directly: building an option slice would allocate.
 		dstVal, srcVal, dstType, err := validateAndDeref(dst, src)
 		if err != nil {
 			return err
 		}
 
-		ctx := mergeCtxPool.Get().(*Context)
+		ctx := ctxPool.Get().(*Context)
 		ctx.SkipZeroFields = true
 		ctx.prepare()
 
 		plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-		if err != nil {
-			ctx.reset()
-			mergeCtxPool.Put(ctx)
-			return err
+		if err == nil {
+			err = plan.Copy(dstVal, srcVal, ctx)
 		}
-		err = plan.Copy(dstVal, srcVal, ctx)
 		ctx.reset()
-		mergeCtxPool.Put(ctx)
+		ctxPool.Put(ctx)
 		return err
 	}
 	opts := make([]Option, 0, len(options)+1)
