@@ -14,7 +14,7 @@ func RegisterTaggedContextCopier[Dst, Src any](fn func(dst *Dst, src *Src, c *fa
 	storePlan(reflect.TypeFor[Dst](), reflect.TypeFor[Src](), &ctxPlan[Dst, Src]{fn: fn, tag: tag})
 }
 
-// ctxPlan is a fastcopier.Plan around a generated copier that takes the call's Context.
+// ctxPlan is an engine plan around a generated copier that takes the call's Context.
 type ctxPlan[Dst, Src any] struct {
 	fn  func(*Dst, *Src, *fastcopier.Context) error
 	tag string
@@ -27,7 +27,7 @@ func (p *ctxPlan[Dst, Src]) CtxFree() bool { return false }
 
 func (p *ctxPlan[Dst, Src]) CtxFn() func(*Dst, *Src, *fastcopier.Context) error { return p.fn }
 
-// Copy implements fastcopier.Plan.
+// Copy implements the engine's plan interface.
 func (p *ctxPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *fastcopier.Context) error {
 	// dst is always addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())

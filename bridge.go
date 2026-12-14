@@ -51,7 +51,10 @@ func leaveAggHook(c *Context, ptr uintptr, n int, kind reflect.Kind) {
 	c.leaveAgg(aggKey{ptr: ptr, n: n, kind: kind})
 }
 
-func storePlan(dst, src reflect.Type, p Plan) {
+// storePlan spells out the plan interface because genrt asserts this exact func type and cannot name plan.
+func storePlan(dst, src reflect.Type, p interface {
+	Copy(dst, src reflect.Value, ctx *Context) error
+}) {
 	customRegistry.Store(customKey{dstType: dst, srcType: src}, p)
 }
 

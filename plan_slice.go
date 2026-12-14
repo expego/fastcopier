@@ -4,7 +4,7 @@ import "reflect"
 
 // slicePlan copies a slice or array to a slice or array.
 type slicePlan struct {
-	elem     Plan
+	elem     plan
 	fresh    freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
 	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer

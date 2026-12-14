@@ -20,6 +20,6 @@ var (
 	EnterAgg any
 	// LeaveAgg is func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind).
 	LeaveAgg any
-	// StorePlan is func(dst, src reflect.Type, p fastcopier.Plan).
+	// StorePlan is func(dst, src reflect.Type, p interface{ Copy(dst, src reflect.Value, ctx *fastcopier.Context) error }).
 	StorePlan any
 )

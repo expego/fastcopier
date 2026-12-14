@@ -119,9 +119,9 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	return ip, nil
 }
 
-// inspectPlan walks a Plan tree and populates ip.
-func inspectPlan(plan Plan, ip *InspectPlan, srcType, dstType reflect.Type) {
-	switch p := plan.(type) {
+// inspectPlan walks a plan tree and populates ip.
+func inspectPlan(pl plan, ip *InspectPlan, srcType, dstType reflect.Type) {
+	switch p := pl.(type) {
 	case *structPlan:
 		inspectStructPlan(p, ip, srcType, dstType)
 	case assignPlan, opaquePlan:
@@ -296,8 +296,8 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 	}
 }
 
-// classifyPlan returns a human-readable action string for a field-level Plan.
-func classifyPlan(p Plan, srcType reflect.Type) string {
+// classifyPlan returns a human-readable action string for a field-level plan.
+func classifyPlan(p plan, srcType reflect.Type) string {
 	if p == nil {
 		// nil elem in fieldPlan means a direct Set (same type, flat).
 		// Struct fields report "deep-copy" even when implemented as a single Set,

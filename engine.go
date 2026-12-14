@@ -6,7 +6,7 @@ import (
 	"unsafe"
 )
 
-// planKey uniquely identifies a Plan for a (dstType, srcType, flags) triple.
+// planKey uniquely identifies a plan for a (dstType, srcType, flags) triple.
 type planKey struct {
 	dstType reflect.Type
 	srcType reflect.Type
@@ -17,8 +17,8 @@ type planKey struct {
 // planCache is the interface satisfied by both shardedCache (global, concurrent-safe)
 // and simpleCache (per-call, lock-free).
 type planCache interface {
-	get(key planKey) (Plan, bool)
-	set(key planKey, p Plan)
+	get(key planKey) (plan, bool)
+	set(key planKey, p plan)
 	del(key planKey)
 }
 
@@ -28,7 +28,7 @@ const numShards = 64
 
 type planShard struct {
 	mu sync.RWMutex
-	m  map[planKey]Plan
+	m  map[planKey]plan
 }
 
 type shardedCache [numShards]planShard
@@ -36,7 +36,7 @@ type shardedCache [numShards]planShard
 func newShardedCache() *shardedCache {
 	sc := &shardedCache{}
 	for i := range sc {
-		sc[i].m = make(map[planKey]Plan, 4)
+		sc[i].m = make(map[planKey]plan, 4)
 	}
 	return sc
 }
@@ -58,7 +58,7 @@ func (sc *shardedCache) shard(key planKey) *planShard {
 	return &sc[h&(numShards-1)]
 }
 
-func (sc *shardedCache) get(key planKey) (Plan, bool) {
+func (sc *shardedCache) get(key planKey) (plan, bool) {
 	s := sc.shard(key)
 	s.mu.RLock()
 	p, ok := s.m[key]
@@ -66,7 +66,7 @@ func (sc *shardedCache) get(key planKey) (Plan, bool) {
 	return p, ok
 }
 
-func (sc *shardedCache) set(key planKey, p Plan) {
+func (sc *shardedCache) set(key planKey, p plan) {
 	s := sc.shard(key)
 	s.mu.Lock()
 	s.m[key] = p
@@ -83,7 +83,7 @@ func (sc *shardedCache) del(key planKey) {
 func (sc *shardedCache) clear() {
 	for i := range sc {
 		sc[i].mu.Lock()
-		sc[i].m = make(map[planKey]Plan, 4)
+		sc[i].m = make(map[planKey]plan, 4)
 		sc[i].mu.Unlock()
 	}
 }
@@ -96,14 +96,14 @@ var globalCache = newShardedCache()
 // resolution. It is never shared across goroutines so no locking is required.
 // Using a plain map is significantly cheaper than allocating the 64-shard
 // shardedCache for a temporary, single-use cache.
-type simpleCache map[planKey]Plan
+type simpleCache map[planKey]plan
 
-func (c simpleCache) get(key planKey) (Plan, bool) {
+func (c simpleCache) get(key planKey) (plan, bool) {
 	p, ok := c[key]
 	return p, ok
 }
 
-func (c simpleCache) set(key planKey, p Plan) {
+func (c simpleCache) set(key planKey, p plan) {
 	c[key] = p
 }
 
@@ -232,10 +232,10 @@ func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
 	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags, tagGen: ctx.tagGen}
 }
 
-// resolvePlan selects or builds the appropriate Plan for (dstType, srcType).
+// resolvePlan selects or builds the appropriate plan for (dstType, srcType).
 // It delegates to focused sub-functions for each source kind to keep each
 // decision path short and independently readable.
-func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if !ctx.tableEligible() {
 		return resolvePlanSlow(ctx, dstType, srcType)
 	}
@@ -263,18 +263,18 @@ func (ctx *Context) tableEligible() bool {
 
 // registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
 // Merge, WithFields and sharing cannot be honoured by registered functions, so they skip it.
-func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (Plan, bool) {
+func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool) {
 	if ctx.SkipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
 		return nil, false
 	}
 	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
-	if !ok || !registeredPlanApplies(p.(Plan), ctx) {
+	if !ok || !registeredPlanApplies(p.(plan), ctx) {
 		return nil, false
 	}
-	return p.(Plan), true
+	return p.(plan), true
 }
 
-func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
 		return p, nil
 	}
@@ -360,7 +360,7 @@ func (ctx *Context) markBuilding(key planKey) {
 func (ctx *Context) unmarkBuilding(key planKey) { delete(ctx.building, key) }
 
 // resolveScalarPlan handles scalar and func source types.
-func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType {
 		return defaultAssignPlan, nil
 	}
@@ -371,7 +371,7 @@ func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error
 }
 
 // resolveIfaceDstPlan handles an interface destination type.
-func resolveIfaceDstPlan(ctx *Context, key planKey, dstType, srcType reflect.Type) (Plan, error) {
+func resolveIfaceDstPlan(ctx *Context, key planKey, dstType, srcType reflect.Type) (plan, error) {
 	p := &ifaceDstPlan{}
 	if err := p.init(ctx, dstType, srcType); err != nil {
 		return nil, err
@@ -381,7 +381,7 @@ func resolveIfaceDstPlan(ctx *Context, key planKey, dstType, srcType reflect.Typ
 }
 
 // resolveIfaceSrcPlan handles an interface source type.
-func resolveIfaceSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type) (Plan, error) {
+func resolveIfaceSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type) (plan, error) {
 	p := &ifaceSrcPlan{}
 	if err := p.init(ctx, dstType, srcType); err != nil {
 		return nil, err
@@ -391,7 +391,7 @@ func resolveIfaceSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Typ
 }
 
 // resolvePointerPlan handles all combinations of pointer src/dst.
-func resolvePointerPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind, srcKind reflect.Kind) (Plan, error) {
+func resolvePointerPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind, srcKind reflect.Kind) (plan, error) {
 	if srcKind == reflect.Pointer {
 		if dstKind == reflect.Pointer {
 			p := &ptrPlan{}
@@ -424,7 +424,7 @@ func resolvePointerPlan(ctx *Context, key planKey, dstType, srcType reflect.Type
 }
 
 // resolveSlicePlan handles slice and array source types.
-func resolveSlicePlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind) (Plan, error) {
+func resolveSlicePlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind) (plan, error) {
 	if dstKind != reflect.Slice && dstKind != reflect.Array {
 		return nonCopyable(ctx, dstType, srcType)
 	}
@@ -437,7 +437,7 @@ func resolveSlicePlan(ctx *Context, key planKey, dstType, srcType reflect.Type, 
 }
 
 // resolveStructSrcPlan handles a struct source type copying to a struct or map dst.
-func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind, found bool) (Plan, error) {
+func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind, found bool) (plan, error) {
 	if dstKind == reflect.Struct {
 		// Reflection cannot set unexported fields one by one, so all-unexported types are copied whole.
 		if dstType == srcType && isOpaqueStruct(srcType) {
@@ -486,7 +486,7 @@ func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Ty
 }
 
 // resolveMapSrcPlan handles a map source type copying to a map or struct dst.
-func resolveMapSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind) (Plan, error) {
+func resolveMapSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind) (plan, error) {
 	if dstKind == reflect.Map {
 		p := &mapPlan{}
 		if err := p.init(ctx, dstType, srcType); err != nil {
@@ -506,7 +506,7 @@ func resolveMapSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type,
 	return nonCopyable(ctx, dstType, srcType)
 }
 
-func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if ctx.IgnoreNonCopyableTypes {
 		return defaultSkipPlan, nil
 	}

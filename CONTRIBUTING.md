@@ -122,11 +122,11 @@ go vet ./...
 - Core logic keeps at least 80% statement coverage (`go test -cover ./...`).
 - Behaviour that generated copiers share with the engine needs a parity test in `internal/gentest`.
 
-### Plans and the Plan interface
+### Plans and the plan interface
 
 When adding support for a new type pair:
 
-1. Implement the `Plan` interface (`Copy(dst, src reflect.Value, ctx *Context) error`).
+1. Implement the unexported `plan` interface (`Copy(dst, src reflect.Value, ctx *Context) error`).
 2. Add an `init(ctx *Context, dstType, srcType reflect.Type) error` method to build the plan.
 3. Register the new plan in `resolvePlan` inside `engine.go`.
 4. Add the plan to `inspectPlan` in `inspect.go` so `Inspect` produces correct output.

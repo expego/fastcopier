@@ -36,7 +36,7 @@ type slimFieldMeta struct {
 	required   bool
 	nilOnZero  bool
 	index      []int
-	cachedPlan Plan // pre-resolved at init time when map value type is known
+	cachedPlan plan // pre-resolved at init time when map value type is known
 }
 
 // applyTag parses the struct tag on m and fills in its configuration.

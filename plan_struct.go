@@ -17,7 +17,7 @@ import (
 // read from multiple goroutines without locking.
 type structPlan struct {
 	tagName      string
-	fields       []Plan
+	fields       []plan
 	deepFields   []*fieldPlan
 	dstSlices    []sliceField
 	srcSlices    []sliceField
@@ -133,7 +133,7 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dstDirect = mapDstDirect
 	p.dstInherited = mapDstInherited
 
-	p.fields = make([]Plan, 0, len(dstDirectKeys)+len(dstInhKeys))
+	p.fields = make([]plan, 0, len(dstDirectKeys)+len(dstInhKeys))
 	p.dstSlices = collectSlices(dstType, nil, nil)
 	p.srcSlices = collectSlices(srcType, nil, nil)
 	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
@@ -222,9 +222,9 @@ func (p *structPlan) addDeepField(field *fieldPlan, ft reflect.Type) {
 	}
 }
 
-// staleSafe reports whether plan overwrites a by-value field of type ft regardless of what dst held before.
-func staleSafe(plan Plan, ft reflect.Type) bool {
-	switch q := plan.(type) {
+// staleSafe reports whether p overwrites a by-value field of type ft regardless of what dst held before.
+func staleSafe(p plan, ft reflect.Type) bool {
+	switch q := p.(type) {
 	case assignPlan, opaquePlan, chanPlan, *ptrPlan, *mapPlan, *ifaceDstPlan:
 		return true
 	case *slicePlan:
@@ -317,7 +317,7 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect
 	return false
 }
 
-func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (Plan, error) {
+func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (plan, error) {
 	df, sf := dm.field, sm.field
 
 	// Same type and flat: a direct Set is a correct deep copy, no inner plan needed.
@@ -371,7 +371,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 //   - dm/sm.done       — managed by init() to prevent duplicate processing
 //   - dm/sm.field      — the reflect.StructField is only needed for type resolution
 //     and error messages in buildFieldPlan, not at copy time
-func makeFieldPlan(dm, sm *fieldMeta, cp Plan) Plan {
+func makeFieldPlan(dm, sm *fieldMeta, cp plan) plan {
 	return &fieldPlan{
 		elem:         cp,
 		dstIndex:     dm.index,
@@ -384,7 +384,7 @@ func makeFieldPlan(dm, sm *fieldMeta, cp Plan) Plan {
 
 // fieldPlan copies a single src field to a dst field within their parent structs.
 type fieldPlan struct {
-	elem         Plan
+	elem         plan
 	nested       *structPlan // by-value struct field a whole Set already copied; only its references need fixing
 	dstIndex     []int
 	dstNilOnZero bool

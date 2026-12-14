@@ -832,6 +832,8 @@ package {{.PkgName}}
 	{{.}}
 {{- end}}
 )
+{{end}}{{if .NeedsGenrt}}
+const _ = genrt.V1
 {{end}}{{if .NeedsRuntime}}
 func init() {
 {{- range .Funcs}}{{if not .Skip}}

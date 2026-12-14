@@ -4,7 +4,7 @@
 
 FastCopier is a two-phase deep-copy engine:
 
-1. **Plan phase** — inspect source/destination types once, build a tree of `Plan` objects, cache it.
+1. **Plan phase** — inspect source/destination types once, build a tree of `plan` objects, cache it.
 2. **Execute phase** — on every subsequent call, just run the cached plan tree against live values.
 
 ---
@@ -50,7 +50,7 @@ resolvePlan(dstType, srcType)
 │
 ├── Registered copier?  ──────────────────► registered function (zero reflection)
 │
-├── Cache hit?  ───────────────────────────► cached Plan  (O(1) sharded RW lock)
+├── Cache hit?  ───────────────────────────► cached plan  (O(1) sharded RW lock)
 │
 ├── src is scalar / func
 │   ├── dstType == srcType  ───────────────► assignPlan
@@ -149,7 +149,7 @@ parseStructFields(srcType)          parseStructFields(dstType)
 ┌─────────────────────────────────────────────────────┐
 │              globalCache (shardedCache)              │
 │                                                      │
-│  64 shards, each:  sync.RWMutex + map[planKey]Plan  │
+│  64 shards, each:  sync.RWMutex + map[planKey]plan  │
 │                                                      │
 │  planKey = (dstType, srcType, flags uint8)           │
 │                                                      │

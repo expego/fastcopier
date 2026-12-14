@@ -162,8 +162,13 @@ func TestRegisterTaggedContextCopier_UsedByCopyAndClone(t *testing.T) {
 		dst.V = 77
 		return nil
 	}, fastcopier.DefaultTagName)
-	sawCtx = false
-	if got, err := fastcopier.Clone(regSrc{V: 1}); err != nil || got.V != 77 || !sawCtx {
-		t.Errorf("Clone: %+v, %v, ctx=%v", got, err, sawCtx)
+	for range 2 {
+		sawCtx = false
+		if got, err := fastcopier.Clone(regSrc{V: 1}); err != nil || got.V != 77 || !sawCtx {
+			t.Errorf("Clone: %+v, %v, ctx=%v", got, err, sawCtx)
+		}
+	}
+	if got, err := fastcopier.Clone(regSrc{V: 1}, fastcopier.WithTagName("other")); err != nil || got.V != 1 {
+		t.Errorf("Clone with mismatched tag: %+v, %v, want reflection (1)", got, err)
 	}
 }

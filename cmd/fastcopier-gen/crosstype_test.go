@@ -24,6 +24,8 @@ const stubGenrt = `package genrt
 
 import "github.com/expego/fastcopier"
 
+const V1 = true
+
 func CopyInto(c *fastcopier.Context, dst, src any) error  { return nil }
 func EnterPtr(c *fastcopier.Context, p any) (bool, error) { return false, nil }
 func LeavePtr(c *fastcopier.Context, p any)               {}
