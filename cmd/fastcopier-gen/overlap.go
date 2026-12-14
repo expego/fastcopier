@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/types"
+	"maps"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ type overlapPlan struct {
 	order        []string          // dst paths in declaration order
 	used         map[string]bool
 	never        bool // too many checks: never reuse
+	cross        bool // dst and src types differ, so the copier has no dst == src guard
 	dst          []sliceRef
 	src          []sliceRef
 	nested       []string // declarations of the checks nestedResets emitted
@@ -87,7 +89,7 @@ func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
 func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	pkg := dst.(*types.Named).Obj().Pkg()
 	dp, sp := slicePaths(dst, "", pkg), slicePaths(src, "", pkg)
-	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}, dst: dp, src: sp}
+	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}, dst: dp, src: sp, cross: !types.Identical(dst, src)}
 	total := 0
 	for i, d := range dp {
 		var parts []string
@@ -126,24 +128,26 @@ func (p *overlapPlan) expr(dstPath string) string {
 	return v
 }
 
-// nestedWrites lists the dst slice paths under prefix that copying a struct value of type st into one
-// of type dt writes: matched fields only, so fields skipped by tag or absent from src are left alone.
-func nestedWrites(dt, st types.Type, prefix string) map[string]bool {
-	out := map[string]bool{}
+// nestedWrites maps the dst slice paths under dstPrefix that copying a struct value of type st into one
+// of type dt writes to their src paths, or to "" when the slice types differ. It lists matched fields
+// only, so fields skipped by tag or absent from src are left alone.
+func nestedWrites(dt, st types.Type, dstPrefix, srcPrefix string) map[string]string {
+	out := map[string]string{}
 	ds, ok1 := dt.Underlying().(*types.Struct)
 	ss, ok2 := st.Underlying().(*types.Struct)
 	if !ok1 || !ok2 {
 		return out
 	}
 	for _, fp := range matchStructFields(ds, ss) {
-		path := prefix + "." + fp.DstPath
+		path, from := dstPrefix+"."+fp.DstPath, srcPrefix+"."+fp.SrcPath
 		switch fp.DstField.Type().Underlying().(type) {
 		case *types.Slice:
-			out[path] = true
-		case *types.Struct:
-			for k := range nestedWrites(fp.DstField.Type(), fp.SrcField.Type(), path) {
-				out[k] = true
+			if !types.Identical(fp.DstField.Type(), fp.SrcField.Type()) {
+				from = ""
 			}
+			out[path] = from
+		case *types.Struct:
+			maps.Copy(out, nestedWrites(fp.DstField.Type(), fp.SrcField.Type(), path, from))
 		}
 	}
 	return out
@@ -154,10 +158,11 @@ func nestedWrites(dt, st types.Type, prefix string) map[string]bool {
 // other copier checks only its own struct's slices, so without this it would reuse the array and could write
 // into src. Its own checks are left to it. These checks have their own bound, so a struct with many outer
 // slices does not cost the nested slices their reuse; past it a slice is dropped without a check.
-func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string, writes map[string]bool) []string {
+func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string, writes map[string]string) []string {
 	var out []string
 	for _, d := range p.dst {
-		if !writes[d.path] {
+		from, written := writes[d.path]
+		if !written {
 			continue
 		}
 		var parts []string
@@ -179,6 +184,10 @@ func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string, writes map[strin
 			p.nestedChecks += len(parts)
 			cond = fmt.Sprintf("ovn%d", len(p.nested))
 			p.nested = append(p.nested, fmt.Sprintf("%s := cap(dst.%s) > 0 && (%s)", cond, d.path, strings.Join(parts, " || ")))
+		}
+		// Both paths can name one slice when the two types share memory; dropping it would lose the data.
+		if p.cross && from != "" {
+			cond += fmt.Sprintf(" && &dst.%s != &src.%s", d.path, from)
 		}
 		out = append(out, fmt.Sprintf("if %s {", cond), fmt.Sprintf("\tdst.%s = nil", d.path), "}")
 	}

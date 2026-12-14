@@ -34,10 +34,15 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if p.typed != nil && (dst.IsNil() || !ctx.SkipZeroFields) && p.typed(dst, src) {
 		return nil
 	}
-	if dst.IsNil() || !ctx.SkipZeroFields {
-		dst.Set(reflect.MakeMapWithSize(dst.Type(), src.Len()))
+	if !dst.IsNil() && ctx.SkipZeroFields {
+		return p.copyEntries(dst, src, ctx)
 	}
-	return p.copyEntries(dst, src, ctx)
+	m := reflect.MakeMapWithSize(dst.Type(), src.Len())
+	if err := p.copyEntries(m, src, ctx); err != nil {
+		return err
+	}
+	dst.Set(m) // only now: src may reach dst
+	return nil
 }
 
 func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) {
@@ -154,7 +159,7 @@ type mapEntryPlan struct {
 
 func (e *mapEntryPlan) copy(src reflect.Value, ctx *Context) (reflect.Value, error) {
 	dst := reflect.New(e.dstType).Elem()
-	return dst, copyPlanFresh(e.elem, dst, src, ctx)
+	return dst, ctx.copyDetached(e.elem, dst, src)
 }
 
 // scratchBuf is a map-iteration buffer kept on a pooled Context.

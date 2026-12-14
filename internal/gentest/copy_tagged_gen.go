@@ -29,17 +29,19 @@ func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
 	if err := CopyTaggedInnerToTaggedInner(&dst.Inner, &src.Inner); err != nil {
 		return err
 	}
-	if src.Rows != nil {
+	if from := src.Rows; from != nil {
+		to := dst.Rows
 		if dst.Rows != nil && cap(dst.Rows) >= len(src.Rows) && !ov0 {
-			dst.Rows = dst.Rows[:len(src.Rows)]
+			to = to[:len(from)]
 		} else {
-			dst.Rows = make([]TaggedInner, len(src.Rows))
+			to = make([]TaggedInner, len(from))
 		}
-		for i := range src.Rows {
-			if err := CopyTaggedInnerToTaggedInner(&dst.Rows[i], &src.Rows[i]); err != nil {
+		for i := range from {
+			if err := CopyTaggedInnerToTaggedInner(&to[i], &from[i]); err != nil {
 				return err
 			}
 		}
+		dst.Rows = to
 	} else {
 		dst.Rows = nil
 	}
@@ -55,21 +57,24 @@ func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
 	} else {
 		dst.Nil = nil
 	}
-	if src.Meta != nil {
-		dst.Meta = make(map[string]string, len(src.Meta))
-		for k, v := range src.Meta {
-			dst.Meta[k] = v
+	if from := src.Meta; from != nil {
+		to := make(map[string]string, len(from))
+		for k, v := range from {
+			to[k] = v
 		}
+		dst.Meta = to
 	} else {
 		dst.Meta = nil
 	}
 	if src.Tags != nil {
 		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov1 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
+			copy(dst.Tags, src.Tags)
 		} else {
-			dst.Tags = make([]string, len(src.Tags))
+			to := make([]string, len(src.Tags))
+			copy(to, src.Tags)
+			dst.Tags = to
 		}
-		copy(dst.Tags, src.Tags)
 	} else {
 		dst.Tags = nil
 	}

@@ -44,20 +44,24 @@ func CopyNestedToNested(dst *Nested, src *Nested) error {
 	if src.Tags != nil {
 		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
+			copy(dst.Tags, src.Tags)
 		} else {
-			dst.Tags = make([]string, len(src.Tags))
+			to := make([]string, len(src.Tags))
+			copy(to, src.Tags)
+			dst.Tags = to
 		}
-		copy(dst.Tags, src.Tags)
 	} else {
 		dst.Tags = nil
 	}
 	if src.Scores != nil {
 		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) && !ov1 {
 			dst.Scores = dst.Scores[:len(src.Scores)]
+			copy(dst.Scores, src.Scores)
 		} else {
-			dst.Scores = make([]int, len(src.Scores))
+			to := make([]int, len(src.Scores))
+			copy(to, src.Scores)
+			dst.Scores = to
 		}
-		copy(dst.Scores, src.Scores)
 	} else {
 		dst.Scores = nil
 	}
@@ -81,18 +85,21 @@ func CopyComplexToComplex(dst *Complex, src *Complex) error {
 	if src.Items != nil {
 		if dst.Items != nil && cap(dst.Items) >= len(src.Items) && !ov2 {
 			dst.Items = dst.Items[:len(src.Items)]
+			copy(dst.Items, src.Items)
 		} else {
-			dst.Items = make([]Simple, len(src.Items))
+			to := make([]Simple, len(src.Items))
+			copy(to, src.Items)
+			dst.Items = to
 		}
-		copy(dst.Items, src.Items)
 	} else {
 		dst.Items = nil
 	}
-	if src.Metadata != nil {
-		dst.Metadata = make(map[string]string, len(src.Metadata))
-		for k, v := range src.Metadata {
-			dst.Metadata[k] = v
+	if from := src.Metadata; from != nil {
+		to := make(map[string]string, len(from))
+		for k, v := range from {
+			to[k] = v
 		}
+		dst.Metadata = to
 	} else {
 		dst.Metadata = nil
 	}

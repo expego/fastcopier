@@ -49,10 +49,35 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) error {
-	if p.resize(dst, src, srcLen, ctx) && p.fresh != nil {
+	if srcLen == 0 {
+		p.resize(dst, src, 0, ctx)
+		return nil
+	}
+	if reusable(dst, src, srcLen, ctx) {
+		dst.SetLen(srcLen)
+		return p.copyRange(dst, src, srcLen, ctx)
+	}
+	if !ctx.detached {
+		return p.copyThenLink(dst, src, srcLen, ctx)
+	}
+	grow(dst, srcLen)
+	if p.fresh != nil {
 		return p.copyEachFresh(dst, src, srcLen, ctx)
 	}
 	return p.copyRange(dst, src, srcLen, ctx)
+}
+
+// copyThenLink gives dst its new array only once that is filled, as src may reach dst.
+func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *Context) error {
+	tmp, h := ctx.takeBuf(dst.Type()) // a pooled header avoids an allocation
+	defer ctx.giveBuf(h)
+	ctx.detached = true
+	err := p.copyElems(tmp, src, n, ctx)
+	ctx.detached = false
+	if err == nil {
+		dst.Set(tmp)
+	}
+	return err
 }
 
 // copyEachFresh copies into elements of a newly allocated array: no reuse, so no guard.
@@ -89,25 +114,30 @@ func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error 
 
 // resize sets dst to length n, reusing its array when cap allows and no other slice of the call shares it.
 // Grow avoids the header box reflect.MakeSlice allocates; an empty result stays non-nil so JSON keeps `[]`.
-// It reports whether a new array was allocated, whose elements are all zero.
-func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) (allocated bool) {
-	if n == 0 && dst.IsNil() {
+func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
+	switch {
+	case n == 0 && dst.IsNil():
 		dst.Set(p.empty)
-		return false
-	}
-	if dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst) {
+	case reusable(dst, src, n, ctx):
 		dst.SetLen(n)
-		return false
-	}
-	if n == 0 {
+	case n == 0:
 		dst.Set(p.empty)
-		return false
+	default:
+		grow(dst, n)
 	}
+}
+
+// reusable reports whether dst's array can hold n elements and no other slice of the call shares it.
+func reusable(dst, src reflect.Value, n int, ctx *Context) bool {
+	return dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst)
+}
+
+// grow gives dst a new array of n zero elements.
+func grow(dst reflect.Value, n int) {
 	dst.SetZero()
 	dst.Grow(n)
 	dst.SetLen(n)
 	dst.SetCap(n)
-	return true
 }
 
 // overlaps reports whether dst's array shares memory with src's, so reusing it would write into src.

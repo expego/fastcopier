@@ -27,10 +27,12 @@ func CopyOvNestInnerToOvNestInner(dst *OvNestInner, src *OvNestInner) error {
 	if src.G != nil {
 		if dst.G != nil && cap(dst.G) >= len(src.G) && !ov0 {
 			dst.G = dst.G[:len(src.G)]
+			copy(dst.G, src.G)
 		} else {
-			dst.G = make([]int, len(src.G))
+			to := make([]int, len(src.G))
+			copy(to, src.G)
+			dst.G = to
 		}
-		copy(dst.G, src.G)
 	} else {
 		dst.G = nil
 	}
@@ -50,10 +52,12 @@ func CopyOvNestOuterToOvNestOuter(dst *OvNestOuter, src *OvNestOuter) error {
 	if src.F != nil {
 		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
 			dst.F = dst.F[:len(src.F)]
+			copy(dst.F, src.F)
 		} else {
-			dst.F = make([]int, len(src.F))
+			to := make([]int, len(src.F))
+			copy(to, src.F)
+			dst.F = to
 		}
-		copy(dst.F, src.F)
 	} else {
 		dst.F = nil
 	}
@@ -86,10 +90,12 @@ func ctxCopyOvNestEngineToOvNestEngine(dst *OvNestEngine, src *OvNestEngine, c *
 	if src.F != nil {
 		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
 			dst.F = dst.F[:len(src.F)]
+			copy(dst.F, src.F)
 		} else {
-			dst.F = make([]int, len(src.F))
+			to := make([]int, len(src.F))
+			copy(to, src.F)
+			dst.F = to
 		}
-		copy(dst.F, src.F)
 	} else {
 		dst.F = nil
 	}
