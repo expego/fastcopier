@@ -109,9 +109,6 @@ func (ctx *Context) onPath(key ptrKey) bool {
 
 // enterPtr marks a non-nil src pointer as in progress; callers must defer leavePtr(key) unless skip or err is set.
 func (ctx *Context) enterPtr(src reflect.Value, typ uint32) (key ptrKey, skip bool, err error) {
-	if src.IsNil() {
-		return ptrKey{}, false, nil
-	}
 	key = ptrKey{src.Pointer(), typ}
 	if ctx.onPath(key) || ctx.visited[key] {
 		skip, err = ctx.cycle("pointer")
@@ -239,22 +236,20 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if p.share {
 		return p.copyShared(dst, src, ctx)
 	}
+	if src.IsNil() {
+		dst.SetZero()
+		return nil
+	}
 	key, skip, err := ctx.enterPtr(src, p.src)
 	if err != nil {
 		return err
 	}
 	if skip {
-		dst.Set(reflect.Zero(dst.Type()))
+		dst.SetZero()
 		return nil
 	}
-	if !src.IsNil() {
-		defer ctx.leavePtr(key)
-	}
+	defer ctx.leavePtr(key)
 	src = src.Elem()
-	if !src.IsValid() {
-		dst.Set(reflect.Zero(dst.Type()))
-		return nil
-	}
 	if !dst.IsNil() && ctx.SkipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
@@ -312,22 +307,20 @@ type derefPlan struct {
 }
 
 func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if src.IsNil() {
+		dst.SetZero()
+		return nil
+	}
 	key, skip, err := ctx.enterPtr(src, p.src)
 	if err != nil {
 		return err
 	}
 	if skip {
-		dst.Set(reflect.Zero(dst.Type()))
+		dst.SetZero()
 		return nil
 	}
-	if !src.IsNil() {
-		defer ctx.leavePtr(key)
-	}
+	defer ctx.leavePtr(key)
 	src = src.Elem()
-	if !src.IsValid() {
-		dst.Set(reflect.Zero(dst.Type()))
-		return nil
-	}
 	return p.elem.Copy(dst, src, ctx)
 }
 
