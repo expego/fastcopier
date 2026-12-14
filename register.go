@@ -57,9 +57,6 @@ func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string)
 }
 
 // registeredFuncPlan wraps a user-provided copy function as a plan.
-// It uses unsafe.Pointer for the hot path (zero allocation) and falls back
-// to reflect.Value.Interface() when src is not addressable (rare: the caller
-// passed a non-pointer value as src).
 type registeredFuncPlan[Dst, Src any] struct {
 	fn  func(*Dst, *Src) error
 	tag string // generation-time tag key; empty for hand-written copiers

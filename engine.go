@@ -92,10 +92,7 @@ var globalCache = newShardedCache()
 
 // ── Simple per-call cache (lock-free) ─────────────────────────────────────────
 
-// simpleCache is a lock-free plan cache used for non-global (per-call) plan
-// resolution. It is never shared across goroutines so no locking is required.
-// Using a plain map is significantly cheaper than allocating the 64-shard
-// shardedCache for a temporary, single-use cache.
+// simpleCache serves one call that cannot use the global cache, so it needs no lock and no shards.
 type simpleCache map[planKey]plan
 
 func (c simpleCache) get(key planKey) (plan, bool) {
@@ -114,11 +111,8 @@ func (c simpleCache) del(key planKey) {
 // flatCache memoises isFlatType results to avoid repeated field traversal.
 var flatCache sync.Map // map[reflect.Type]bool
 
-// isFlatType reports whether t contains no heap-allocated fields,
-// meaning reflect.Value.Set produces a correct deep copy.
-// Flat types: scalars (bool, int*, uint*, float*, complex*, string, uintptr, func),
-// arrays of flat elements, and structs whose every field is flat.
-// Slices, maps, pointers, interfaces, and channels are never flat.
+// isFlatType reports whether one reflect.Value.Set is a correct deep copy of t.
+// Func fields count as flat because funcs are shared; slices, maps, pointers, interfaces and channels never do.
 func isFlatType(t reflect.Type) bool {
 	if v, ok := flatCache.Load(t); ok {
 		return v.(bool)
@@ -167,21 +161,7 @@ var (
 )
 
 const (
-	// flagBit* constants are bit positions (shift amounts) used to build ctx.flags.
-	// Bits are intentionally non-contiguous to leave room for future flags without
-	// invalidating cached plan keys. The current uint8 flags field supports bit
-	// positions 0–7; if more than two additional boolean flags are needed, widen
-	// flags to uint16 and update planKey accordingly.
-	//
-	// Current layout (bit positions):
-	//   0 — unused (reserved)
-	//   1 — CopyBetweenPtrAndValue
-	//   2 — unused (reserved)
-	//   3 — IgnoreNonCopyableTypes
-	//   4 — unused (reserved)
-	//   5 — SkipZeroFields
-	//   6 — unused (reserved)
-	//   7 — PreserveSharing
+	// flagBit* are bit positions in Context.flags, which is part of every plan key; bits 0, 2, 4 and 6 are free.
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from

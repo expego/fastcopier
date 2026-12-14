@@ -8,12 +8,8 @@ import (
 
 // ── Struct → Struct ───────────────────────────────────────────────────────────
 
-// structPlan copies one struct to another by running a list of per-field plans.
-//
-// The four parsed field maps (srcDirect, srcInherited, dstDirect, dstInherited)
-// are stored here rather than re-computed on every Inspect call. They are
-// populated once during init and are read-only afterwards, so they are safe to
-// read from multiple goroutines without locking.
+// structPlan copies one struct to another field by field, or whole with its reference fields fixed up.
+// The parsed field maps stay for Inspect; they are read-only after init.
 type structPlan struct {
 	tagName      string
 	fields       []*fieldPlan
