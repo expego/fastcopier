@@ -21,11 +21,6 @@ func (r *registry) Store(k customKey, v any) {
 	resetPlans() // after the store: a racing insert read its epoch before it
 }
 
-func (r *registry) Delete(k customKey) {
-	r.m.Delete(k)
-	resetPlans()
-}
-
 // customRegistry maps (dstType, srcType) pairs to user-registered Plans.
 var customRegistry registry
 
@@ -58,12 +53,7 @@ func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string)
 	if fn == nil {
 		panic("fastcopier: registering a nil copy function")
 	}
-	var zeroDst Dst
-	var zeroSrc Src
-	dstType := reflect.TypeOf(&zeroDst).Elem()
-	srcType := reflect.TypeOf(&zeroSrc).Elem()
-	p := &registeredFuncPlan[Dst, Src]{fn: fn, tag: tag}
-	customRegistry.Store(customKey{dstType: dstType, srcType: srcType}, plan(p))
+	storePlan(reflect.TypeFor[Dst](), reflect.TypeFor[Src](), &registeredFuncPlan[Dst, Src]{fn: fn, tag: tag})
 }
 
 // registeredFuncPlan wraps a user-provided copy function as a plan.

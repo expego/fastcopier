@@ -506,8 +506,7 @@ func SetDefaultTagName(tag string) {
 			break
 		}
 	}
-	globalCache.clear() // drop plans keyed by the old generation
-	invalidatePlans()
+	resetPlans() // drop plans keyed by the old generation
 }
 
 // MustRegister pre-builds and validates the copy plan for the given (dst, src) type
@@ -552,7 +551,4 @@ func MustRegisterWithFields(dst, src any, fields ...string) {
 
 // ClearCache discards all cached copy plans. Useful in tests to force plan
 // rebuilds after changing options or tag names. Not needed in production.
-func ClearCache() {
-	globalCache.clear()
-	invalidatePlans()
-}
+func ClearCache() { resetPlans() }
