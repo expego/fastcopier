@@ -548,6 +548,10 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 		fn.Lines = append(fn.Lines, lines...)
 	}
 	fn.Lines = append(g.ov.prelude(), fn.Lines...)
+	if types.Identical(pair.Dst, pair.Src) {
+		// Copy(&x, &x): every field is already in place; the steps below would clear src first.
+		fn.Lines = append([]string{"if dst == src {", "\treturn nil", "}"}, fn.Lines...)
+	}
 	fn.Ctx = g.usesCtx
 	return fn, nil
 }
@@ -561,6 +565,9 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 		lines = g.identicalLines(st, dt)
 	} else {
 		lines = g.mismatchLines(st, dt)
+	}
+	if _, ok := dt.Underlying().(*types.Struct); ok {
+		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath)), lines...)
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {

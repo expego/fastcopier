@@ -18,6 +18,9 @@ func init() {
 // It is not registered: fastcopier.Copy already assigns this flat type directly.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchSimpleToBenchSimple(dst *BenchSimple, src *BenchSimple) error {
+	if dst == src {
+		return nil
+	}
 	dst.Name = src.Name
 	dst.Age = src.Age
 	dst.Email = src.Email
@@ -31,6 +34,9 @@ func CopyBenchSimpleToBenchSimple(dst *BenchSimple, src *BenchSimple) error {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
+	if dst == src {
+		return nil
+	}
 	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
 	ov1 := cap(dst.Scores) > 0 && (genrt.SlicesOverlap(dst.Scores, src.Scores))
 	dst.ID = src.ID
@@ -63,6 +69,9 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyBenchComplexToBenchComplex(dst *BenchComplex, src *BenchComplex) error {
+	if dst == src {
+		return nil
+	}
 	ov2 := cap(dst.Items) > 0 && (genrt.SlicesOverlap(dst.Items, src.Items))
 	dst.ID = src.ID
 	dst.Name = src.Name

@@ -141,8 +141,13 @@ type fieldPair struct {
 
 // matchFields pairs dst and src fields exactly like the engine's structPlan.initField.
 func matchFields(dst, src *types.Named) []fieldPair {
-	sf := parseFields(src.Underlying().(*types.Struct))
-	df := parseFields(dst.Underlying().(*types.Struct))
+	return matchStructFields(dst.Underlying().(*types.Struct), src.Underlying().(*types.Struct))
+}
+
+// matchStructFields is matchFields for struct types, named or not.
+func matchStructFields(dst, src *types.Struct) []fieldPair {
+	sf := parseFields(src)
+	df := parseFields(dst)
 	var pairs []fieldPair
 	for _, key := range append(append([]string(nil), sf.directKeys...), sf.inheritedKeys...) {
 		sm := sf.direct[key]

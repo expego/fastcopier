@@ -27,6 +27,9 @@ func CopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds) error {
 }
 
 func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
 	if src.T != nil {
 		skip, err := genrt.EnterPtr(c, src.T)
 		if err != nil {
