@@ -9,7 +9,7 @@ import (
 
 // structToMapPlan copies struct → map[string]V into a fresh map; only Merge keeps existing dst entries.
 type structToMapPlan struct {
-	fields []plan
+	fields []*field2MapPlan
 }
 
 func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -42,7 +42,7 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	srcDirectKeys, mapSrcDirect, srcInhKeys, mapSrcInherited := parseStructFields(srcType, ctx.effectiveTagName())
-	p.fields = make([]plan, 0, len(srcDirectKeys)+len(srcInhKeys))
+	p.fields = make([]*field2MapPlan, 0, len(srcDirectKeys)+len(srcInhKeys))
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
 		sm := lookupField(mapSrcDirect, mapSrcInherited, key)
@@ -65,7 +65,7 @@ func (p *structToMapPlan) buildFieldPlan(
 	mapKeyType, mapValType, srcStructType reflect.Type,
 	sm *fieldMeta,
 	needConvert bool,
-) (plan, error) {
+) (*field2MapPlan, error) {
 	sf := sm.field
 
 	mapKey := reflect.ValueOf(sm.key)
@@ -84,9 +84,6 @@ func (p *structToMapPlan) buildFieldPlan(
 
 	cp, err := resolvePlan(ctx, mapValType, sf.Type)
 	if err != nil {
-		if !sm.required && !sf.IsExported() {
-			return defaultSkipPlan, nil
-		}
 		return nil, err
 	}
 	if ctx.IgnoreNonCopyableTypes && sm.required {
@@ -97,23 +94,19 @@ func (p *structToMapPlan) buildFieldPlan(
 	return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: cp}), nil
 }
 
-func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) plan {
+func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) *field2MapPlan {
 	return &field2MapPlan{
-		key:         key,
-		entry:       ep,
-		srcIndex:    sm.index,
-		required:    sm.required,
-		skipOnError: !sm.field.IsExported(),
+		key:      key,
+		entry:    ep,
+		srcIndex: sm.index,
 	}
 }
 
 // field2MapPlan copies a struct field into a map entry.
 type field2MapPlan struct {
-	key         reflect.Value
-	entry       *mapEntryPlan
-	srcIndex    []int
-	required    bool // true when the field is tagged required
-	skipOnError bool // true when copy errors should be silently skipped (unexported fields)
+	key      reflect.Value
+	entry    *mapEntryPlan
+	srcIndex []int
 }
 
 func (p *field2MapPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
@@ -133,10 +126,7 @@ func (p *field2MapPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 
 	if p.entry != nil {
 		if src, err = p.entry.copy(src, ctx); err != nil {
-			if p.required || !p.skipOnError {
-				return err
-			}
-			return nil
+			return err
 		}
 	}
 	dst.SetMapIndex(p.key, src)

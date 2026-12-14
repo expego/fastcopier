@@ -133,12 +133,7 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 	// Build a set of src field names covered by the plan.
 	coveredSrcNames := make(map[string]struct{}, len(sp.fields))
 
-	for _, rawPlan := range sp.fields {
-		fp, ok := rawPlan.(*fieldPlan)
-		if !ok {
-			continue
-		}
-
+	for _, fp := range sp.fields {
 		// Resolve types via index (needed for Action classification).
 		srcField := srcType.FieldByIndex(fp.srcIndex)
 		dstField := dstType.FieldByIndex(fp.dstIndex)

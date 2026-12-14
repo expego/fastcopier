@@ -16,7 +16,7 @@ import (
 // read from multiple goroutines without locking.
 type structPlan struct {
 	tagName      string
-	fields       []plan
+	fields       []*fieldPlan
 	deepFields   []*fieldPlan
 	dstSlices    []sliceField
 	srcSlices    []sliceField
@@ -127,7 +127,7 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	dstDirectKeys, p.dstDirect, dstInhKeys, p.dstInherited = parseStructFields(dstType, p.tagName)
 	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
 
-	p.fields = make([]plan, 0, len(dstDirectKeys)+len(dstInhKeys))
+	p.fields = make([]*fieldPlan, 0, len(dstDirectKeys)+len(dstInhKeys))
 	p.dstSlices = collectSlices(dstType, nil, nil)
 	p.srcSlices = collectSlices(srcType, nil, nil)
 	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
@@ -183,10 +183,8 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		return err
 	}
 	p.fields = append(p.fields, fp)
-	if p.freshOK {
-		if field, ok := fp.(*fieldPlan); ok && field.elem != nil {
-			p.addDeepField(field, dm.field.Type)
-		}
+	if p.freshOK && fp.elem != nil {
+		p.addDeepField(fp, dm.field.Type)
 	}
 	dm.markDone()
 	sm.markDone()
@@ -299,7 +297,7 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect
 	return false
 }
 
-func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (plan, error) {
+func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (*fieldPlan, error) {
 	df, sf := dm.field, sm.field
 
 	// Same type and flat: a direct Set is a correct deep copy, no inner plan needed.
@@ -316,13 +314,9 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)
 	if err != nil {
-		if !dm.required && !sm.required && !df.IsExported() {
-			return defaultSkipPlan, nil
-		}
-		// Wrap with field-level context, preserving the original error sentinel.
-		// Use errors.As to extract the underlying sentinel if it's already a CopyError.
+		// Keep only the sentinel of a nested CopyError; this level adds its own field context.
 		if ce, ok := errors.AsType[*CopyError](err); ok {
-			return nil, newFieldCopyError(ce.Err, srcStructType, dstStructType, sf.Name, df.Name)
+			err = ce.Err
 		}
 		return nil, newFieldCopyError(err, srcStructType, dstStructType, sf.Name, df.Name)
 	}
@@ -337,21 +331,8 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	return makeFieldPlan(dm, sm, cp), nil
 }
 
-// makeFieldPlan builds a fieldPlan that copies a single field from src to dst.
-//
-// fieldMeta fields used:
-//   - dm.index, sm.index  — reflect index path to the field within its struct
-//   - dm.nilOnZero        — whether to nil the dst field when its value is zero
-//   - dm.key, sm.key      — tag-resolved names stored for Inspect/audit use
-//
-// fieldMeta fields intentionally ignored here (consulted earlier in buildFieldPlan):
-//   - dm/sm.required   — evaluated in init() and buildFieldPlan() before this call
-//   - dm/sm.ignored    — filtered out before makeFieldPlan is ever reached
-//   - dm/sm.renamed    — informational only; the resolved key is already in dm/sm.key
-//   - dm/sm.done       — managed by init() to prevent duplicate processing
-//   - dm/sm.field      — the reflect.StructField is only needed for type resolution
-//     and error messages in buildFieldPlan, not at copy time
-func makeFieldPlan(dm, sm *fieldMeta, cp plan) plan {
+// makeFieldPlan builds the copy step for one field pair; callers have already applied the skip and required tags.
+func makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 	return &fieldPlan{
 		elem:         cp,
 		dstIndex:     dm.index,
