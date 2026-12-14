@@ -29,16 +29,6 @@ func (m *fieldMeta) markDone() {
 	}
 }
 
-// slimFieldMeta is a lightweight field descriptor used for map↔struct operations.
-type slimFieldMeta struct {
-	fieldType  reflect.Type
-	key        string
-	required   bool
-	nilOnZero  bool
-	index      []int
-	cachedPlan plan // pre-resolved at init time when map value type is known
-}
-
 // applyTag parses the struct tag on m and fills in its configuration.
 func applyTag(m *fieldMeta, tagName string) {
 	tagValue, ok := m.field.Tag.Lookup(tagName)

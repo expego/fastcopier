@@ -9,8 +9,14 @@ import (
 
 // mapToStructPlan copies map[string]V → struct.
 type mapToStructPlan struct {
-	dstFields     map[string]*slimFieldMeta
+	dstFields     map[string]mapField
 	requiredCount int
+}
+
+// mapField is a dst field with its plan for the map's static value type; plan is nil when that failed to build.
+type mapField struct {
+	*fieldMeta
+	plan plan
 }
 
 func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) error {
@@ -30,17 +36,15 @@ func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) er
 		keyStr := iter.Key().String()
 		srcVal := iter.Value()
 
-		dm := p.dstFields[keyStr]
-		if dm == nil {
+		dm, ok := p.dstFields[keyStr]
+		if !ok {
 			continue
 		}
 
-		ep := dm.cachedPlan
+		ep := dm.plan
 		if ep == nil {
-			var buildErr error
-			ep, buildErr = p.buildEntryPlan(ctx, dstStructType, srcVal.Type(), dm)
-			if buildErr != nil {
-				return buildErr
+			if ep, err = p.buildEntryPlan(ctx, dstStructType, srcVal.Type(), dm.fieldMeta); err != nil {
+				return err
 			}
 		}
 		if err = ep.Copy(dstStruct, srcVal, ctx); err != nil {
@@ -73,7 +77,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	dkKeys, mapDkDirect, dkInhKeys, mapDkInherited := parseStructFields(dstType, ctx.effectiveTagName())
-	p.dstFields = make(map[string]*slimFieldMeta, len(dkKeys)+len(dkInhKeys))
+	p.dstFields = make(map[string]mapField, len(dkKeys)+len(dkInhKeys))
 
 	for _, key := range append(dkKeys, dkInhKeys...) {
 		dm := mapDkDirect[key]
@@ -83,40 +87,27 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		if dm == nil || dm.ignored || dm.done || dm.field.Anonymous || !dm.field.IsExported() {
 			continue
 		}
-		p.dstFields[dm.key] = &slimFieldMeta{
-			key:       dm.key,
-			fieldType: dm.field.Type,
-			required:  dm.required,
-			nilOnZero: dm.nilOnZero,
-			index:     dm.index,
-		}
+		// A build error is dropped here and returned by Copy if the map has the key.
+		cp, _ := p.buildEntryPlan(ctx, dstType, srcType.Elem(), dm)
+		p.dstFields[dm.key] = mapField{fieldMeta: dm, plan: cp}
 		if dm.required {
 			p.requiredCount++
-		}
-	}
-
-	// Pre-resolve entry plans using the map's static value type.
-	srcValType := srcType.Elem()
-	for key, dm := range p.dstFields {
-		cp, err := p.buildEntryPlan(ctx, dstType, srcValType, dm)
-		if err == nil {
-			p.dstFields[key].cachedPlan = cp
 		}
 	}
 	return nil
 }
 
-func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *slimFieldMeta) (plan, error) {
+func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *fieldMeta) (plan, error) {
 	if scalarKinds&(1<<srcValType.Kind()) > 0 {
-		if srcValType == dm.fieldType {
+		if srcValType == dm.field.Type {
 			return makeVal2FieldPlan(dm, nil), nil
 		}
-		if srcValType.ConvertibleTo(dm.fieldType) {
+		if srcValType.ConvertibleTo(dm.field.Type) {
 			return makeVal2FieldPlan(dm, defaultConvertPlan), nil
 		}
 	}
 
-	cp, err := resolvePlan(ctx, dm.fieldType, srcValType)
+	cp, err := resolvePlan(ctx, dm.field.Type, srcValType)
 	if err != nil {
 		if !dm.required {
 			return defaultSkipPlan, nil
@@ -131,7 +122,7 @@ func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType
 	return makeVal2FieldPlan(dm, cp), nil
 }
 
-func makeVal2FieldPlan(dm *slimFieldMeta, cp plan) plan {
+func makeVal2FieldPlan(dm *fieldMeta, cp plan) plan {
 	return &val2FieldPlan{
 		elem:         cp,
 		dstIndex:     dm.index,
