@@ -427,8 +427,6 @@ func (ctx *Context) copyDetached(p plan, dst, src reflect.Value) error {
 // ifaceSrcPlan copies from an interface src to a concrete dst.
 type ifaceSrcPlan struct{}
 
-func (p *ifaceSrcPlan) init(_ *Context, _, _ reflect.Type) error { return nil }
-
 func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	for src.Kind() == reflect.Interface {
 		src = src.Elem()
@@ -446,8 +444,6 @@ func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 // ifaceDstPlan copies a concrete src into an interface dst (clones the value first).
 type ifaceDstPlan struct{}
-
-func (p *ifaceDstPlan) init(_ *Context, _, _ reflect.Type) error { return nil }
 
 func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
