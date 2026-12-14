@@ -2,7 +2,6 @@ package fastcopier
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 )
@@ -124,14 +123,9 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
-	dstDirectKeys, mapDstDirect, dstInhKeys, mapDstInherited := parseStructFields(dstType, p.tagName)
-	srcDirectKeys, mapSrcDirect, srcInhKeys, mapSrcInherited := parseStructFields(srcType, p.tagName)
-
-	// Store parsed field maps for use by Inspect, avoiding a second parse there.
-	p.srcDirect = mapSrcDirect
-	p.srcInherited = mapSrcInherited
-	p.dstDirect = mapDstDirect
-	p.dstInherited = mapDstInherited
+	var dstDirectKeys, dstInhKeys, srcDirectKeys, srcInhKeys []string
+	dstDirectKeys, p.dstDirect, dstInhKeys, p.dstInherited = parseStructFields(dstType, p.tagName)
+	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
 
 	p.fields = make([]plan, 0, len(dstDirectKeys)+len(dstInhKeys))
 	p.dstSlices = collectSlices(dstType, nil, nil)
@@ -153,16 +147,11 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dynFresh = p.freshOK && (p.assignWhole || p.pure)
 	p.pure = p.assignWhole || p.pure
 
-	for _, dm := range mapDstDirect {
-		if !dm.done && dm.required {
-			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, dstType, dm.field.Name)
-		}
-	}
-	for _, dm := range mapDstInherited {
-		if !dm.done && dm.required {
-			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, dstType, dm.field.Name)
+	for _, dstFields := range []map[string]*fieldMeta{p.dstDirect, p.dstInherited} {
+		for _, dm := range dstFields {
+			if !dm.done && dm.required {
+				return newRequiredFieldError(dstType, dm.field.Name)
+			}
 		}
 	}
 	return nil
@@ -184,8 +173,7 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	dm := lookupField(p.dstDirect, p.dstInherited, key)
 	if dm == nil || dm.ignored || dm.done || !dm.field.IsExported() {
 		if sm.required {
-			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, srcType, sm.field.Name)
+			return newRequiredFieldError(srcType, sm.field.Name)
 		}
 		return nil
 	}
@@ -341,11 +329,9 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	if ctx.IgnoreNonCopyableTypes && (sm.required || dm.required) {
 		if _, isSkip := cp.(skipPlan); isSkip {
 			if dm.required {
-				return nil, fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-					ErrFieldRequireCopying, dstStructType, dm.field.Name)
+				return nil, newRequiredFieldError(dstStructType, dm.field.Name)
 			}
-			return nil, fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, srcStructType, sm.field.Name)
+			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
 	return makeFieldPlan(dm, sm, cp), nil

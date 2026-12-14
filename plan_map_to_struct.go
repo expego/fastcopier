@@ -55,8 +55,7 @@ func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) er
 		for _, dm := range p.dstFields {
 			if dm.required {
 				if _, ok := copied[dm.key]; !ok {
-					return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-						ErrFieldRequireCopying, dstStructType, dm.key)
+					return newRequiredFieldError(dstStructType, dm.key)
 				}
 			}
 		}
@@ -126,8 +125,7 @@ func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType
 	}
 	if ctx.IgnoreNonCopyableTypes && dm.required {
 		if _, isSkip := cp.(skipPlan); isSkip {
-			return nil, fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, dstStructType, dm.key)
+			return nil, newRequiredFieldError(dstStructType, dm.key)
 		}
 	}
 	return makeVal2FieldPlan(dm, cp), nil

@@ -91,8 +91,7 @@ func (p *structToMapPlan) buildFieldPlan(
 	}
 	if ctx.IgnoreNonCopyableTypes && sm.required {
 		if _, isSkip := cp.(skipPlan); isSkip {
-			return nil, fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, srcStructType, sm.field.Name)
+			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
 	return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: cp}), nil
