@@ -89,9 +89,3 @@ func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) 
 	v := src.Interface().(Src)
 	return p.fn(dstPtr, &v)
 }
-
-// resetPlans drops both plan caches: outer plans bake in nested plans, so a registry change must rebuild them.
-func resetPlans() {
-	globalCache.clear()
-	invalidatePlans()
-}

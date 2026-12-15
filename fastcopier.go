@@ -96,8 +96,12 @@ type Context struct {
 	// memo maps each src pointee to its dst copy when PreserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value
 
-	// building holds plan keys under construction so recursive types resolve to a deferredPlan.
-	building map[planKey]struct{}
+	// pending stacks the plans not yet published, oldest first; building maps their keys to indexes.
+	// low is the oldest index the plan being built relies on, epoch the plan epoch the build started in.
+	pending  []pendingPlan
+	building map[planKey]int
+	low      int
+	epoch    uint64
 
 	// bufs holds zeroed scratch values for map iteration; it deliberately survives reset for reuse.
 	bufs []scratchBuf
@@ -108,9 +112,6 @@ type Context struct {
 	detached bool
 
 	flags uint8
-
-	// resolveDepth is >0 while resolvePlan is building, so nested results stay out of the plan table.
-	resolveDepth int
 
 	// defTag/tagGen snapshot the default tag at prepare so plan keys and tag lookups agree.
 	defTag string
@@ -300,7 +301,6 @@ func (ctx *Context) reset() {
 	ctx.UseGlobalCache = true
 	ctx.flags = 0
 	ctx.detached = false
-	ctx.resolveDepth = 0
 	ctx.defTag = ""
 	ctx.tagGen = 0
 	ctx.cache = nil

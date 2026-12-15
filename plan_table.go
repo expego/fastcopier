@@ -36,7 +36,7 @@ type planTable struct {
 var (
 	tablePtr  atomic.Pointer[planTable]
 	tableMu   sync.Mutex
-	planEpoch atomic.Uint64 // bumped on every invalidation; inserts from an older epoch are dropped
+	planEpoch atomic.Uint64 // odd while resetPlans runs; inserts from an older or odd epoch are dropped
 )
 
 func tableHash(dst, src reflect.Type, flags uint8, tagGen uint32) uint64 {
@@ -108,12 +108,14 @@ func (t *planTable) put(e tableEntry) {
 	t.n++
 }
 
-// invalidatePlans drops the table; callers change the registry or plan cache first.
-func invalidatePlans() {
+// resetPlans drops all cached plans: outer plans bake in nested plans, so a registry change must rebuild them.
+func resetPlans() {
 	tableMu.Lock()
-	planEpoch.Add(1)
+	defer tableMu.Unlock()
+	planEpoch.Add(1) // odd: a build started from here on may still read old plans, so it is never stored
+	globalCache.clear()
 	tablePtr.Store(nil)
-	tableMu.Unlock()
+	planEpoch.Add(1)
 }
 
 // modeFor classifies plans under default flags.

@@ -115,3 +115,39 @@ func TestRecursiveTypes_ValueCycle(t *testing.T) {
 		}
 	})
 }
+
+// recSrc fails as a recA because of C, and as a recB because recB points back to recA.
+type (
+	recSrc struct {
+		Name string
+		A, B *recSrc
+		C    chan int
+	}
+	recA struct {
+		B *recB
+		C map[string]int
+	}
+	recB struct {
+		Name string
+		A    *recA
+	}
+)
+
+func TestRecursiveTypes_FailedBuildLeavesNoPlan(t *testing.T) {
+	ClearCache()
+	_, want := Inspect(&recB{}, &recSrc{})
+	ClearCache()
+	_, errA := Inspect(&recA{}, &recSrc{})
+	if _, err := Inspect(&recB{}, &recSrc{}); errA == nil || err == nil || err.Error() != want.Error() {
+		t.Errorf("recA: %v; then recB: %v, want %v", errA, err, want)
+	}
+
+	// Map to struct skips fields it cannot copy, so the failed A must not make B look copyable.
+	var d struct {
+		A recA
+		B recB
+	}
+	if err := Copy(&d, map[string]recSrc{"B": {Name: "n", A: &recSrc{}}}); err != nil || d.B.Name != "" {
+		t.Errorf("err = %v, dst = %+v; want B skipped", err, d)
+	}
+}

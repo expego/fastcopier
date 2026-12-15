@@ -61,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A `dst` slice that shares memory with a `src` slice or another `dst` slice (e.g. after `dst := src`) gets its own array instead of being written through (reflection path).
 - `fastcopier:"-"` is honoured for flat structs inside slices, arrays and map values.
 - Empty non-nil slices stay empty non-nil (JSON `[]`, not `null`) in both the engine and generated copiers.
+- A type pair that cannot be copied is rejected with the same error, before `dst` is written, when goroutines use it for the first time at once or after a failed build of a type it refers to; `Inspect` and `MustRegister` could accept it.
 - Recursive container types (`type T map[string]T`, `type L []L`, …) no longer overflow the stack while building the copy plan.
 - `Copy(&x, &x)` no longer empties maps, and under `WithPreserveSharing` no longer zeroes pointees or breaks sharing through interfaces.
 - Copying a cyclic value onto itself, or a value onto part of its own graph (`Copy(b.Next, b)`), no longer overflows the stack on the reflection path: new pointees, slices and maps are linked into `dst` only once filled, so a pointer cycle follows the circular-reference policy.
