@@ -181,8 +181,9 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - **Channels and funcs are copied by reference.**
 - **Overlapping copies are not atomic**: when `dst` and `src` are different parts of one graph (not a
   self-copy, e.g. `Copy(a.Next, a)`), `dst` may be read after it was written, so the result can mix old and
-  new values. On pointer-only structs a chain can come out shorter and a ring can end in nil. Overwriting a parent from its own slice element can also panic
-  in the reflection engine ([#15](https://github.com/expego/fastcopier/issues/15)).
+  new values. On pointer-only structs a chain can come out shorter and a ring can end in nil. The reflection
+  engine does overwrite a parent correctly from a pointer to its own slice element (`Copy(&q, &q.Kids[0])`), but a
+  shallow copy of that element (`Copy(&q, q.Kids[0])`) still shares arrays with `dst` and can mix values or panic.
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
   back-reference (pointer, map or slice) zero in `dst`. With `WithPreserveSharing(true)` pointer cycles are
   rebuilt; cycles made only of maps, slices and interfaces still follow the policy.

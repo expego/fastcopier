@@ -101,3 +101,65 @@ func TestCopy_CyclicOverlap(t *testing.T) {
 		}
 	}
 }
+
+type selfTree struct {
+	V   []int
+	In  struct{ Kids []selfTree }
+	Arr [2][]selfTree
+}
+
+// selfForest is a root of another type that owns SelfNode elements.
+type selfForest struct {
+	Kids []SelfNode
+	V    []int
+}
+
+// selfKids builds depth levels of three elements each, with a different V everywhere.
+func selfKids(depth int, n *int) []SelfNode {
+	if depth == 0 {
+		return nil
+	}
+	kids := make([]SelfNode, 3)
+	for i := range kids {
+		*n++
+		kids[i] = SelfNode{V: []int{*n}, Kids: selfKids(depth-1, n)}
+	}
+	return kids
+}
+
+func selfTrees(depth int, n *int) selfTree {
+	*n++
+	t := selfTree{V: []int{*n}}
+	for range min(depth, 1) * 3 {
+		t.In.Kids = append(t.In.Kids, selfTrees(depth-1, n))
+		t.Arr[1] = append(t.Arr[1], selfTrees(depth-1, n))
+	}
+	return t
+}
+
+func TestCopy_RootFromItsOwnSliceElement(t *testing.T) {
+	n := 0
+	for name, build := range map[string]func() (dst, src any){
+		"one level":         func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; return q, &q.Kids[0] },
+		"later element":     func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; return q, &q.Kids[1] },
+		"two levels":        func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; return q, &q.Kids[0].Kids[0] },
+		"two levels, later": func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; return q, &q.Kids[1].Kids[1] },
+		"three levels":      func() (any, any) { q := &SelfNode{Kids: selfKids(6, &n)}; return q, &q.Kids[0].Kids[0].Kids[0] },
+		"pointer variable":  func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; p := &q.Kids[0]; return q, &p },
+		"slice roots":       func() (any, any) { q := selfKids(4, &n); return &q, &q[0].Kids },
+		"nested struct":     func() (any, any) { q := selfTrees(3, &n); return &q, &q.In.Kids[0] },
+		"array":             func() (any, any) { q := selfTrees(4, &n); return &q, &q.Arr[1][1].Arr[1][1] },
+		"cross-type":        func() (any, any) { q := &selfForest{Kids: selfKids(4, &n)}; return q, &q.Kids[0] },
+		"cross-type, deep":  func() (any, any) { q := &selfForest{Kids: selfKids(4, &n)}; return q, &q.Kids[1].Kids[1] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dst, src := build()
+			want := reflect.New(reflect.TypeOf(dst).Elem()).Interface()
+			mustCopy(t, want, src)
+			mustCopy(t, dst, src)
+			if !reflect.DeepEqual(dst, want) {
+				t.Errorf("got  %+v\nwant %+v", dst, want)
+			}
+		})
+	}
+}

@@ -111,6 +111,9 @@ type Context struct {
 	// detached is set while filling fresh memory not yet linked into dst, which src therefore cannot reach.
 	detached bool
 
+	// src is the address of the root src value, or 0; a dst array holding it must stay unwritten.
+	src uintptr
+
 	flags uint8
 
 	// defTag/tagGen snapshot the default tag at prepare so plan keys and tag lookups agree.
@@ -175,6 +178,7 @@ func Copy(dst, src any, options ...Option) error {
 
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
 	if err == nil {
+		ctx.setSrc(srcVal)
 		err = plan.Copy(dstVal, srcVal, ctx)
 	}
 	ctx.reset()
@@ -229,6 +233,7 @@ func runEntry(e *tableEntry, dst, src reflect.Value) error {
 	}
 	ctx := ctxPool.Get().(*Context)
 	ctx.prepare()
+	ctx.setSrc(src)
 	err := e.plan.Copy(dst, src, ctx)
 	ctx.reset()
 	ctxPool.Put(ctx)
@@ -301,6 +306,7 @@ func (ctx *Context) reset() {
 	ctx.UseGlobalCache = true
 	ctx.flags = 0
 	ctx.detached = false
+	ctx.src = 0
 	ctx.defTag = ""
 	ctx.tagGen = 0
 	ctx.cache = nil
@@ -450,6 +456,7 @@ func Merge(dst, src any, options ...Option) error {
 
 		plan, err := resolvePlan(ctx, dstType, srcVal.Type())
 		if err == nil {
+			ctx.setSrc(srcVal)
 			err = plan.Copy(dstVal, srcVal, ctx)
 		}
 		ctx.reset()

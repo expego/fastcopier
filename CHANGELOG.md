@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- Copying a value from a pointer to an element of its own slices, at any depth (`Copy(&q, &q.Kids[0])`), no longer panics or corrupts the result in the reflection engine: a `dst` array that holds `src` is replaced instead of reused.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

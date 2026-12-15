@@ -136,3 +136,16 @@ func (ctx *Context) blocked(dst reflect.Value) bool {
 	}
 	return false
 }
+
+// setSrc records where the root src lives, looking through a pointer variable.
+func (ctx *Context) setSrc(src reflect.Value) {
+	if v := reflect.Indirect(src); v.CanAddr() {
+		ctx.src = v.UnsafeAddr()
+	}
+}
+
+// holdsSrc reports whether the root src is an element, or part of one, of the array behind slice dst.
+func (ctx *Context) holdsSrc(dst reflect.Value) bool {
+	d := sliceSpan(dst, dst.Type().Elem().Size())
+	return d.start <= ctx.src && ctx.src < d.end
+}

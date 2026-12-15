@@ -128,9 +128,9 @@ func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
 	}
 }
 
-// reusable reports whether dst's array can hold n elements and no other slice of the call shares it.
+// reusable reports whether dst's array can hold n elements, no other slice of the call shares it and src is not in it.
 func reusable(dst, src reflect.Value, n int, ctx *Context) bool {
-	return dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst)
+	return dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst) && !ctx.holdsSrc(dst)
 }
 
 // grow gives dst a new array of n zero elements.
