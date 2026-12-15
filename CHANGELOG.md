@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 - Copying a value from an element of its own slices, at any depth, by pointer (`Copy(&q, &q.Kids[0])`), by value or from a shallow copy, no longer panics or corrupts the result in the reflection engine. A `dst` slice whose elements can hold the `src` slice, as in recursive types, now always gets a new array, also when `dst` and `src` are separate, so repeated copies of such types allocate.
 - A registered or generated copier that the reflection engine calls for a nested struct value no longer writes into `src` when a `dst` slice in that struct shares its array with a slice outside it (`dst.In.G = src.F[:0]`): the shared `dst` slice gets its own copy of the elements first. Unexported slice fields are not covered.
+- The reflection engine no longer writes into `src` or mixes up `dst` when a slice held in an array field (`[2]struct{ G []int }`, `[2][]int`) shares its array with another slice of the struct (`dst.In[1].G = src.F[:0]`). A struct with slices in array fields and more than 64 slices in total gives each `dst` slice its own array on every copy, so repeated copies of such types allocate.
 
 ## [0.1.0] - 2026-12-16
 

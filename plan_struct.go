@@ -3,6 +3,7 @@ package fastcopier
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,8 @@ type structPlan struct {
 	deepFields   []*fieldPlan
 	dstSlices    []sliceField
 	srcSlices    []sliceField
+	hasArrays    bool // dst has slices in array fields
+	detachAll    bool // array fields hold too many slices to look for shared ones
 	assignWhole  bool
 	freshOK      bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
 	pure         bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
@@ -124,14 +127,21 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
 
 	p.fields = make([]*fieldPlan, 0, len(dstDirectKeys)+len(dstInhKeys))
-	p.dstSlices = collectSlices(dstType, nil, nil)
-	p.srcSlices = collectSlices(srcType, nil, nil)
+	p.dstSlices = collectSlices(dstType, nil, false, nil)
+	p.srcSlices = collectSlices(srcType, nil, false, nil)
+	inArray, outside := func(f sliceField) bool { return f.inArray }, func(f sliceField) bool { return !f.inArray }
+	p.hasArrays = slices.ContainsFunc(p.dstSlices, inArray)
+	p.detachAll = p.hasArrays && len(p.dstSlices) > arraySlicesMax ||
+		len(p.srcSlices) > arraySlicesMax && slices.ContainsFunc(p.srcSlices, inArray)
 	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
 	whole := canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
+	if whole && !slices.ContainsFunc(p.dstSlices, outside) {
+		p.dstSlices = nil // slices in arrays alone are not worth losing the whole Set, after which none is reused
+	}
 	p.assignWhole = whole && (len(p.dstSlices) == 0 || hasUnexported(dstType))
 	// Tagged types and slices in arrays stay field by field: key shadowing and array-element reuse are not modelled.
 	p.freshOK = p.assignWhole || (whole &&
-		!typeHasTag(dstType, p.tagName, make(map[reflect.Type]bool)) && !hasSliceInArray(dstType, false))
+		!typeHasTag(dstType, p.tagName, make(map[reflect.Type]bool)) && !p.hasArrays)
 	p.pure = true
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
@@ -207,23 +217,6 @@ func staleSafe(p plan, ft reflect.Type) bool {
 		return ft.Kind() == reflect.Slice || q.bulkCopy
 	case *structPlan:
 		return q.pure
-	}
-	return false
-}
-
-// hasSliceInArray reports whether t reaches a slice by value through an array.
-func hasSliceInArray(t reflect.Type, inArray bool) bool {
-	switch t.Kind() { //nolint:exhaustive
-	case reflect.Slice:
-		return inArray
-	case reflect.Array:
-		return hasSliceInArray(t.Elem(), true)
-	case reflect.Struct:
-		for field := range t.Fields() {
-			if hasSliceInArray(field.Type, inArray) {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -325,15 +318,17 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 		}
 	}
 	fp := makeFieldPlan(dm, sm, cp)
-	fp.detach = df.Type.Kind() == reflect.Struct && mayCallCopier(cp)
+	fp.detach = (df.Type.Kind() == reflect.Struct || df.Type.Kind() == reflect.Array) && mayCallCopier(cp)
 	return fp, nil
 }
 
-// mayCallCopier reports whether p may hand its own dst struct to a registered copier; a structPlan's fields decide for themselves.
+// mayCallCopier reports whether p may hand its own dst struct, or one in its dst array, to a registered copier; a structPlan's fields decide for themselves.
 func mayCallCopier(p plan) bool {
 	switch q := p.(type) {
 	case *derefPlan:
 		return mayCallCopier(q.elem)
+	case *slicePlan:
+		return !q.empty.IsValid() && mayCallCopier(q.elem) // only a slice dst has an empty value
 	case *structPlan, opaquePlan, skipPlan:
 		return false
 	}

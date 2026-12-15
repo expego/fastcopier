@@ -97,10 +97,11 @@ func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *Context) e
 	return nil
 }
 
-// copyRange copies the first n elements; struct elements get their own slice guard, as at a root.
+// copyRange copies the first n elements; struct elements get their own slice guard, as at a root,
+// unless dst is an array inside the guarded struct, whose guard covers them.
 func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error {
 	sp, ok := p.elem.(*structPlan)
-	if !ok || !ctx.guard.active || len(sp.dstSlices) == 0 {
+	if !ok || !ctx.guard.active || len(sp.dstSlices) == 0 || dst.Kind() == reflect.Array && ctx.guard.holds(dst) {
 		return p.copyEach(dst, src, n, ctx)
 	}
 	outer := ctx.guard

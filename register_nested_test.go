@@ -104,3 +104,59 @@ func TestRegisterCopier_NestedSharedSlices(t *testing.T) {
 		assertInts(t, "src.F", f, 1, 2, 3)
 	}
 }
+
+type rnArr struct {
+	F   []int
+	Raw [2][]int
+	Arr [2]rnIn
+	Mid struct {
+		V   []int
+		Arr [1]rnIn
+	}
+}
+type rnBig struct {
+	F   []int
+	Arr [2 * arraySlicesMax]rnRow
+}
+
+func TestCopy_SharedSlicesInArrayFields(t *testing.T) {
+	newSrc := func() rnArr {
+		s := rnArr{F: []int{1, 2, 3}, Raw: [2][]int{{4}, {5, 6}}}
+		s.Arr = [2]rnIn{{G: []int{7, 8}, Rows: []rnRow{{S: []int{9}}}}, {G: []int{10, 11}}}
+		s.Mid.Arr[0].G = []int{12}
+		return s
+	}
+	check := func(t *testing.T) {
+		for name, share := range map[string]func(d, s *rnArr){
+			"src slice":       func(d, s *rnArr) { d.Arr[1].G = s.F[:0] },
+			"src in an array": func(d, s *rnArr) { d.F = s.Arr[1].G[:0] },
+			"dst slice":       func(d, _ *rnArr) { d.F = make([]int, 0, 4); d.Arr[1].G = d.F },
+			"two elements":    func(d, _ *rnArr) { d.Arr[0].G = make([]int, 0, 4); d.Arr[1].G = d.Arr[0].G },
+			"plain":           func(d, s *rnArr) { d.Raw[1] = s.F[:0] },
+			"plain elements":  func(d, _ *rnArr) { d.Raw[0] = make([]int, 0, 4); d.Raw[1] = d.Raw[0] },
+			"nested struct":   func(d, s *rnArr) { d.Mid.Arr[0].G = s.Raw[1][:0] },
+		} {
+			d, s := rnArr{}, newSrc()
+			share(&d, &s)
+			mustCopy(t, &d, &s)
+			if want := fmt.Sprint(newSrc()); fmt.Sprint(s) != want || fmt.Sprint(d) != want {
+				t.Errorf("%s: src = %v\ndst = %v\nwant  %s", name, s, d, want)
+			}
+		}
+	}
+	t.Run("engine", check)
+	d, s := newSrc(), newSrc()
+	if n := testing.AllocsPerRun(10, func() { _ = Copy(&d, &s) }); n > 0 && !raceEnabled {
+		t.Errorf("%v allocs without sharing, want the arrays of dst reused", n)
+	}
+	big := rnBig{F: []int{1, 2}}
+	big.Arr[arraySlicesMax+1].S = []int{3, 4}
+	bigDst, want := rnBig{F: big.Arr[arraySlicesMax+1].S[:0]}, fmt.Sprint(big)
+	bigDst.Arr[arraySlicesMax+1].S = big.F[:0]
+	if mustCopy(t, &bigDst, &big); fmt.Sprint(big) != want || fmt.Sprint(bigDst) != want {
+		t.Errorf("large array: src = %v\ndst = %v\nwant  %s", big, bigDst, want)
+	}
+	RegisterCopier(copyRnIn)
+	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[rnIn](), srcType: reflectTypeOf[rnIn]()})
+	t.Run("registered copier", check)
+}
