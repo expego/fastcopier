@@ -77,6 +77,9 @@ func ctxCopyKeepBoxToKeepBox(dst *KeepBox, src *KeepBox, c *fastcopier.Context) 
 		return nil
 	}
 	ov0 := cap(dst.S) > 0 && (genrt.SlicesOverlap(dst.S, src.S))
+	ovn0 := cap(dst.N) > 0 && (genrt.SlicesOverlap(dst.N, src.M[0].Kids) || genrt.SlicesOverlap(dst.N, src.M[1].Kids) || genrt.SlicesOverlap(dst.N, dst.M[0].Kids) || genrt.SlicesOverlap(dst.N, dst.M[1].Kids))
+	ovn1 := cap(dst.M[0].Kids) > 0 && (genrt.SlicesOverlap(dst.M[0].Kids, src.N) || genrt.SlicesOverlap(dst.M[0].Kids, src.M[1].Kids) || genrt.SlicesOverlap(dst.M[0].Kids, dst.N) || genrt.SlicesOverlap(dst.M[0].Kids, dst.M[1].Kids))
+	ovn2 := cap(dst.M[1].Kids) > 0 && (genrt.SlicesOverlap(dst.M[1].Kids, src.N) || genrt.SlicesOverlap(dst.M[1].Kids, src.M[0].Kids) || genrt.SlicesOverlap(dst.M[1].Kids, dst.N) || genrt.SlicesOverlap(dst.M[1].Kids, dst.M[0].Kids))
 	if from := src.S; from != nil {
 		skip, err := genrt.EnterSlice(c, src.S)
 		if err != nil {
@@ -105,8 +108,17 @@ func ctxCopyKeepBoxToKeepBox(dst *KeepBox, src *KeepBox, c *fastcopier.Context) 
 	if err := genrt.CopyInto(c, &dst.R, &src.R); err != nil {
 		return err
 	}
+	if ovn0 {
+		dst.N = nil
+	}
 	if err := genrt.CopyInto(c, &dst.N, &src.N); err != nil {
 		return err
+	}
+	if ovn1 {
+		dst.M[0].Kids = nil
+	}
+	if ovn2 {
+		dst.M[1].Kids = nil
 	}
 	if err := genrt.CopyInto(c, &dst.M, &src.M); err != nil {
 		return err

@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Copying a value from an element of its own slices, at any depth, by pointer (`Copy(&q, &q.Kids[0])`), by value or from a shallow copy, no longer panics or corrupts the result. A `dst` slice whose elements can hold the `src` slice, as in recursive types, now always gets a new array, also when `dst` and `src` are separate, so repeated copies of such types allocate. Generated copiers follow the same rule once their files are regenerated with this version of `fastcopier-gen`; files from v0.1.0 still compile and work, but return a wrong result without an error for such copies.
 - A registered or generated copier that the reflection engine calls for a nested struct value no longer writes into `src` when a `dst` slice in that struct shares its array with a slice outside it (`dst.In.G = src.F[:0]`): the shared `dst` slice gets its own copy of the elements first. Unexported slice fields are not covered.
 - The reflection engine no longer writes into `src` or mixes up `dst` when a slice held in an array field (`[2]struct{ G []int }`, `[2][]int`) shares its array with another slice of the struct (`dst.In[1].G = src.F[:0]`). A struct with slices in array fields and more than 64 slices in total gives each `dst` slice its own array on every copy, so repeated copies of such types allocate.
+- Generated copiers make the same check for slices in array fields, and for slices that they hand to the engine (`[][]T`, or elements with skipped fields) when these share an array with another slice of the struct. Regenerate with this version of `fastcopier-gen` to get this fix.
+
+### Changed
+- `fastcopier-gen` leaves a type pair to the reflection engine, with a warning, when finding shared arrays would take more than 64 comparisons and the pair has slices in array fields (for example `[7]struct{ V []int }`) or slice elements with fields the copy leaves alone. For the latter, generated code dropped those fields even when `dst` and `src` were separate. Code that calls such a generated function by name has to call `fastcopier.Copy` instead.
 
 ## [0.1.0] - 2026-12-16
 

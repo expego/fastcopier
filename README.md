@@ -174,13 +174,13 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   not searched: each of its `dst` slices first gets its own copy of the elements, so repeated copies allocate.
   Not detected: sharing reached through pointers, maps or interfaces, with an array field itself (`dst.F =
   src.Arr[:0]`), across different elements, between a slice and one nested inside an element of another slice,
-  or between rows of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy,
-  but not to those in array fields; a slice of a nested struct value also gets a new array when it shares one
-  with a slice outside that struct. When the reflection path hands a nested struct value to a registered or
-  generated copier, it first gives each shared `dst` slice in it its own copy of the elements, so the copier
-  finds the same contents and does not write into the shared array. Unexported slice fields are the exception:
-  reflection cannot replace them, so a copier that reuses the array of one can still write into memory it
-  shares.
+  or between rows of a `[][]T`. Generated copiers follow the same rules, but past 64 comparisons they stop reusing
+  `dst` arrays. If such a type pair has slices in array fields, or slice elements with fields the copy leaves
+  alone, `fastcopier-gen` leaves it to the engine with a warning. When the reflection path hands a nested struct
+  value to a registered or generated copier, it first gives each shared `dst` slice in it its own copy of the
+  elements, so the copier finds the same contents and does not write into the shared array. Unexported slice
+  fields are the exception: reflection cannot replace them, so a copier that reuses the array of one can still
+  write into memory it shares.
 - **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
   cache. `register.go` and `genrt/register.go` call `reflect.Value.UnsafePointer` and cast the result to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.

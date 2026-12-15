@@ -564,8 +564,8 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	} else {
 		lines = g.mismatchLines(st, dt)
 	}
-	if _, ok := dt.Underlying().(*types.Struct); ok {
-		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath, fp.SrcPath)), lines...)
+	if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "&dst.@D@") }) { // another copier writes the field
+		lines = append(g.ov.nestedResets(dt, st, fp.DstPath, fp.SrcPath), lines...)
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {

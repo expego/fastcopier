@@ -21,7 +21,7 @@ func unsupportedReason(dst, src *types.Named) string {
 			return fmt.Sprintf("%s: %s", n.Obj().Name(), r)
 		}
 	}
-	return ""
+	return overlapReason(dst, src)
 }
 
 // structReason walks st like the engine's field discovery and reports the first construct generated code cannot mirror.

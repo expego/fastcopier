@@ -46,6 +46,13 @@ func TestNewOverlapPlan_TooManyChecksNeverReuses(t *testing.T) {
 		t.Errorf("expected reuse disabled, got:\n%s", code)
 	}
 	assertCompiles(t, b.String(), code)
+
+	// Dropping a slice unchecked would lose Skip, or reallocate slices in arrays.
+	for _, elems := range []string{"[7]struct{ V []int }", "[7][]struct{ V int; Skip int `fastcopier:\"-\"` }"} {
+		if code, warn := genCross(t, "package mypkg\ntype Big struct{ A "+elems+" }\n", "Big", "Big"); code != nil || !strings.Contains(warn, "too many slices") {
+			t.Errorf("%s: want the pair left to the engine, got warning %q and:\n%s", elems, warn, code)
+		}
+	}
 }
 
 func TestGenerate_NestedStructSlicesDroppedOnOuterOverlap(t *testing.T) {
