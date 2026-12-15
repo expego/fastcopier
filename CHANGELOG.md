@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
 ### Added
 - `Merge` — PATCH semantics: copies only non-zero source fields into destination.
 - `Inspect` / `InspectPlan` — builds and returns the copy plan for a type pair without executing it; useful for startup auditing and AI coding agents.
@@ -45,10 +47,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 - **Breaking:** minimum Go version raised from 1.21 to 1.27 in all modules; Go 1.21-1.26 are no longer supported or tested.
 - **Breaking:** `Plan` is unexported (`plan`); no exported root API took or returned it.
-- `Copy` into a pre-populated destination replaces maps and pointers instead of merging into them or writing through the old pointee; use `Merge` to keep existing data.
-- Fields behind an unexported embedded pointer are no longer promoted (reflection cannot set through it).
-- `Copy` of a struct into a pre-populated map replaces the map (stale keys are dropped); `Merge` still merges.
-- `Merge` and `WithFields` bypass registered copiers and use reflection, so their semantics hold for registered types.
+- **Breaking:** `Copy` into a pre-populated destination replaces maps and pointers instead of merging into them or writing through the old pointee; use `Merge` to keep existing data.
+- **Breaking:** fields behind an unexported embedded pointer are no longer promoted (reflection cannot set through it).
+- **Breaking:** `Copy` of a struct into a pre-populated map replaces the map (stale keys are dropped); `Merge` still merges.
+- **Breaking:** `Merge` and `WithFields` bypass registered copiers and use reflection, so their semantics hold for registered types.
 - `SetDefaultTagName` takes effect immediately for already-cached type pairs (no `ClearCache` needed) and is safe to call concurrently with `Copy`.
 - Code modernised with `go fix` for the 1.27 baseline.
 - Circular-reference errors name the cycle kind (`pointer cycle`, `map or slice cycle`); `errors.Is(err, ErrCircularReference)` still holds.
@@ -71,6 +73,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - An `Option` that sets `Context.TagName` directly, or `WithFields` followed by `WithGlobalCache(true)`, no longer stores plans built under that tag or field mask in the global cache, where later calls without them would reuse them.
 - An `Option` returned by `WithTagName` can be shared by goroutines without a data race.
 - `Merge` on a type with a registered copier no longer wipes destination fields.
+- `RegisterCopier` and `RegisterTaggedCopier` panic at registration on a nil copy function, not on first use.
+- A copier registered after plans were cached now applies to nested fields of those plans.
+- `Merge` keeps `dst` fields promoted through a nil embedded pointer in `src`.
+- A pointer to a struct's first field is no longer mistaken for a cycle.
+- `ReleaseContext` is idempotent.
 - Generated copiers no longer ignore `fastcopier:"-"` and renaming tags, and no longer panic on nil embedded pointers.
 - `fastcopier-gen` resolves shadowed and duplicate field keys like the engine (direct beats promoted, tag-renamed beats plain), removes a stale output file when there is nothing to generate, and its copiers follow the caller's options and circular-reference policy instead of overflowing the stack on pointer cycles.
 - `fastcopier-gen` calls a copier only when the same run generates it for exactly those types; other fields go through the engine instead of making the output fail to compile (e.g. `-src=A -dst=B` with a `*A` field, or a field type from another package with the same name).
@@ -89,4 +96,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-[Unreleased]: https://github.com/expego/fastcopier/compare/master...HEAD
+[Unreleased]: https://github.com/expego/fastcopier/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/expego/fastcopier/releases/tag/v0.1.0

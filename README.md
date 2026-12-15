@@ -16,6 +16,12 @@ go get github.com/expego/fastcopier
 
 Requires Go 1.27 or later. The root module has no external dependencies.
 
+Optional code generator (a separate module):
+
+```bash
+go install github.com/expego/fastcopier/cmd/fastcopier-gen@latest
+```
+
 ## Why teams pick FastCopier
 
 - Deep copy of exported fields (no accidental slice/map aliasing); the unexported-field rules are listed under [Copy semantics](#copy-semantics)
@@ -169,10 +175,13 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   covered: when the reflection path copies a struct and a nested struct value's type has a registered or
   generated copier, that copier does not see the outer struct's slices, so with `dst.In.G = src.F[:0]` the
   copy writes into `src.F`.
-- **`unsafe`** appears in two places only: `engine.go` reads a `reflect.Type`'s data pointer to hash it for the plan
-  cache, and `register.go` (with its twin in `genrt/register.go` for generated copiers) casts addressable `reflect.Value`s to typed pointers to call registered copiers without boxing.
+- **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
+  cache. `register.go` and `genrt/register.go` call `reflect.Value.UnsafePointer` and cast the result to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
 - **Channels and funcs are copied by reference.**
+- **Overlapping copies are not atomic**: when `dst` and `src` are different parts of one graph (not a
+  self-copy, e.g. `Copy(a.Next, a)`), `dst` may be read after it was written, so the result can mix old and
+  new values. On pointer-only structs a chain can come out shorter and a ring can end in nil.
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
   back-reference (pointer, map or slice) zero in `dst`. With `WithPreserveSharing(true)` pointer cycles are
   rebuilt; cycles made only of maps, slices and interfaces still follow the policy.

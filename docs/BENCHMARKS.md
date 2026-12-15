@@ -59,8 +59,9 @@ generator emits one) and `-tags fastcopier_no_gen` (pure reflection).
 | ulule/deepcopier | 2,481 / 5,712 / 62 | 1,748 / 3,744 / 41 | 2,517 / 5,712 / 62 |
 
 mapstructure leads on Complex only because it reuses the `map[string]string` instead of copying it.
-FastCopier with generated code is at parity with the hand-written copy on Complex; its 2 allocs are
-the new map.
+FastCopier with generated code is within 10 ns of the hand-written copy on Complex (169 vs 159 ns) and
+allocates less (2 allocs, the new map). The README tables come from a different CPU (the CI runner), so
+they are not comparable with these.
 
 Struct shapes (`benchmarks/bench_types.go`): Simple is 5 scalar fields; Nested adds a `Simple`, a
 3-element `[]string` and a 5-element `[]int`; Complex adds a `[]Simple` (3), a `map[string]string`
