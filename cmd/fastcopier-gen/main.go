@@ -2,12 +2,12 @@
 //
 // Usage (same-type copies):
 //
-//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.0 \
+//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 \
 //	    -types=Foo,Bar -out=copy_gen.go
 //
 // Usage (cross-type copy, matching field names):
 //
-//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.0 \
+//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 \
 //	    -src=UserEntity -dst=UserDTO -out=copy_gen.go
 //
 // The generated file registers copy functions with fastcopier.RegisterCopier in

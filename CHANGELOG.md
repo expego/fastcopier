@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
 ### Fixed
 - Copying a value from an element of its own slices, at any depth, by pointer (`Copy(&q, &q.Kids[0])`), by value or from a shallow copy, no longer panics or corrupts the result. A `dst` slice whose elements can hold the `src` slice, as in recursive types, now always gets a new array, also when `dst` and `src` are separate, so repeated copies of such types allocate. Generated copiers follow the same rule once their files are regenerated with this version of `fastcopier-gen`; files from v0.1.0 still compile and work, but return a wrong result without an error for such copies.
 - A registered or generated copier that the reflection engine calls for a nested struct value no longer writes into `src` when a `dst` slice in that struct shares its array with a slice outside it (`dst.In.G = src.F[:0]`): the shared `dst` slice gets its own copy of the elements first. Unexported slice fields are not covered.
@@ -105,5 +107,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-[Unreleased]: https://github.com/expego/fastcopier/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/expego/fastcopier/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/expego/fastcopier/releases/tag/v0.1.1
 [0.1.0]: https://github.com/expego/fastcopier/releases/tag/v0.1.0

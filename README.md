@@ -297,7 +297,7 @@ internal/user/
 ```go
 package user
 
-//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.0 -src=UserEntity -dst=UserDTO -out=mapper_gen.go
+//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 -src=UserEntity -dst=UserDTO -out=mapper_gen.go
 
 type UserEntity struct {
     ID    int64
