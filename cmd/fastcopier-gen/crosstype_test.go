@@ -204,3 +204,47 @@ type OuterDst struct {
 		}
 	})
 }
+
+func TestGenerate_CallsOnlyGeneratedCopiers(t *testing.T) {
+	const base = `
+type A struct{ V []int }
+type B struct{ V []int }
+type P struct{ N int }
+type Q struct{ N int }
+`
+	tests := []struct {
+		name, decls string
+		pairs       string // "Src Dst Src Dst ..."
+		want        string
+	}{
+		{"self-referencing pair", "type S struct{ Next *S; Kids []S }\ntype D struct{ Next *S; Kids []S }", "S D", "genrt.CopyInto(c, to, src.Next)"},
+		{"dst type in both", "type S struct{ Next *D; Kids []D }\ntype D struct{ Next *D; Kids []D }", "S D", "genrt.CopyInto(c, &to[i], &from[i])"},
+		{"pointer to src type", "type T struct{ F *A }", "A B T T", "genrt.CopyInto(c, to, src.F)"},
+		{"pointer to dst type", "type T struct{ F *B }", "A B T T", "genrt.CopyInto(c, to, src.F)"},
+		{"pointer to flat type", "type T struct{ F *P }", "P Q T T", "v := *src.F"},
+		{"slice of src type", "type T struct{ F []A }", "A B T T", "genrt.CopyInto(c, &to[i], &from[i])"},
+		{"slice of dst type", "type T struct{ F []B }", "A B T T", "genrt.CopyInto(c, &to[i], &from[i])"},
+		{"struct of src type", "type T struct{ F A }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{"struct of dst type", "type T struct{ F B }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{"map", "type T struct{ F map[string]A }", "A B T T", "genrt.CopyInto(c, &dstVal, &v)"},
+		{"array", "type T struct{ F [2]A }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{"same-type pair generated too", "type T struct{ F *A }", "A B A A T T", "CopyAToA(to, src.F)"},
+		{"slice of another package's namesake", "import \"net/url\"\ntype URL struct{ V []int }\ntype T struct{ F []url.URL }", "URL URL T T", "genrt.CopyInto(c, &to[i], &from[i])"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package mypkg\n" + tc.decls + base
+			code, warn := genCross(t, src, strings.Fields(tc.pairs)...)
+			if !strings.Contains(string(code), tc.want) || warn != "" {
+				t.Errorf("missing %q (warnings %q) in:\n%s", tc.want, warn, code)
+			}
+			assertCompiles(t, src, code)
+		})
+	}
+	t.Run("namesake of a pair's src is left to the engine", func(t *testing.T) {
+		src := "package mypkg\nimport \"net/url\"\ntype URL struct{ Kids []url.URL }\ntype D struct{ Kids []D }\n"
+		if code, warn := genCross(t, src, "URL", "D"); len(code) != 0 || !strings.Contains(warn, "skipping URL -> D") {
+			t.Errorf("pair must be skipped, warnings %q, got:\n%s", warn, code)
+		}
+	})
+}

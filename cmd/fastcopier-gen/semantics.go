@@ -139,10 +139,10 @@ func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
 }
 
 // mismatchReason reports why a field whose dst and src types differ cannot be generated exactly like the engine, or "".
-func mismatchReason(dst, src *types.Named, kept map[string]bool) string {
+func mismatchReason(dst, src *types.Named, copiers copierSet) string {
 	for _, fp := range matchFields(dst, src) {
 		st, dt := fp.SrcField.Type(), fp.DstField.Type()
-		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, kept) || knownSlicePair(st, dt, kept) {
+		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, copiers) || knownSlicePair(st, dt, copiers) {
 			continue
 		}
 		return fmt.Sprintf("field %s: %s -> %s is left to the engine", fp.DstField.Name(), st, dt)
@@ -169,20 +169,14 @@ func convertibleScalar(st, dt types.Type) bool {
 }
 
 // knownStructPair reports whether st -> dt is a struct pair with a generated copier.
-func knownStructPair(st, dt types.Type, kept map[string]bool) bool {
-	s, ok1 := st.(*types.Named)
-	d, ok2 := dt.(*types.Named)
-	if !ok1 || !ok2 {
-		return false
-	}
-	_, ok1 = s.Underlying().(*types.Struct)
-	_, ok2 = d.Underlying().(*types.Struct)
-	return ok1 && ok2 && kept[s.Obj().Name()+"->"+d.Obj().Name()]
+func knownStructPair(st, dt types.Type, copiers copierSet) bool {
+	_, ok := copiers[[2]types.Type{st, dt}]
+	return ok
 }
 
 // knownSlicePair reports whether both are slices whose element pair has a generated copier.
-func knownSlicePair(st, dt types.Type, kept map[string]bool) bool {
+func knownSlicePair(st, dt types.Type, copiers copierSet) bool {
 	s, ok1 := st.Underlying().(*types.Slice)
 	d, ok2 := dt.Underlying().(*types.Slice)
-	return ok1 && ok2 && knownStructPair(s.Elem(), d.Elem(), kept)
+	return ok1 && ok2 && knownStructPair(s.Elem(), d.Elem(), copiers)
 }

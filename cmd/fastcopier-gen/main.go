@@ -382,22 +382,24 @@ func (d genData) NeedsGenrt() bool {
 
 // generator builds the code for a set of type pairs.
 type generator struct {
-	pkg        *pkgInfo
-	knownTypes map[string]bool   // same-type names with generated copy funcs
-	knownPairs map[string]string // "SrcName->DstName" → generated func name for cross-type pairs
-	ctxFuncs   map[string]bool   // generated funcs (by public name) that take a Context
-	usesCtx    bool              // the func being generated references the Context
-	ov         *overlapPlan      // overlap checks of the func being generated
-	imports    map[string]string // import path -> package name used by typeStr
+	pkg      *pkgInfo
+	copiers  copierSet
+	ctxFuncs map[string]bool   // generated funcs (by public name) that take a Context
+	usesCtx  bool              // the func being generated references the Context
+	ov       *overlapPlan      // overlap checks of the func being generated
+	imports  map[string]string // import path -> package name used by typeStr
 }
 
-// isKnown reports whether t is a type of this package that has a generated same-type copier.
-func (g *generator) isKnown(t types.Type) bool {
-	n, ok := t.(*types.Named)
-	if !ok || (n.Obj().Pkg() != nil && n.Obj().Pkg().Path() != g.pkg.path) {
-		return false
+// copierSet maps each {src, dst} this run generates to its func name.
+// Keys are types, not names: another package may have a type of the same name.
+type copierSet map[[2]types.Type]string
+
+func newCopierSet(pairs []typePair) copierSet {
+	set := make(copierSet, len(pairs))
+	for _, p := range pairs {
+		set[[2]types.Type{p.Src, p.Dst}] = "Copy" + p.Src.Obj().Name() + "To" + p.Dst.Obj().Name()
 	}
-	return g.knownTypes[n.Obj().Name()]
+	return set
 }
 
 // ctxName is the Context-taking implementation behind a public copier.
@@ -416,6 +418,14 @@ func (g *generator) callExpr(fn, dst, src string) string {
 func (g *generator) engineExpr(dst, src string) string {
 	g.usesCtx = true
 	return fmt.Sprintf("genrt.CopyInto(c, %s, %s)", dst, src)
+}
+
+// copyExpr calls the copier this run generates for st -> dt, or the engine when there is none.
+func (g *generator) copyExpr(st, dt types.Type, dst, src string) string {
+	if fn, ok := g.copiers[[2]types.Type{st, dt}]; ok {
+		return g.callExpr(fn, dst, src)
+	}
+	return g.engineExpr(dst, src)
 }
 
 func checked(call string) string { return "if err := " + call + "; err != nil { return err }" }
@@ -456,19 +466,7 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 	if len(pairs) == 0 {
 		return nil, nil
 	}
-	// Build the set of known type names up front so cross-references work.
-	known := make(map[string]bool, len(pairs))
-	knownPairs := make(map[string]string, len(pairs))
-	for _, p := range pairs {
-		srcName := p.Src.Obj().Name()
-		dstName := p.Dst.Obj().Name()
-		known[dstName] = true
-		known[srcName] = true
-		funcName := "Copy" + srcName + "To" + dstName
-		knownPairs[srcName+"->"+dstName] = funcName
-	}
-
-	g := &generator{pkg: pkg, knownTypes: known, knownPairs: knownPairs}
+	g := &generator{pkg: pkg, copiers: newCopierSet(pairs)}
 
 	data := genData{PkgName: pkg.name, Tag: tagName}
 
@@ -584,7 +582,7 @@ func (g *generator) mismatchLines(st, dt types.Type) []string {
 	if _, isSlice := st.Underlying().(*types.Slice); isSlice {
 		return g.sliceStructLines(st, dt)
 	}
-	if fn, ok := g.knownPairs[typeName(st)+"->"+typeName(dt)]; ok {
+	if fn, ok := g.copiers[[2]types.Type{st, dt}]; ok {
 		return []string{checked(g.callExpr(fn, "&dst.@D@", "&src.@S@"))}
 	}
 	return []string{fmt.Sprintf("dst.@D@ = %s(src.@S@)", g.typeStr(dt))}
@@ -607,7 +605,7 @@ func (g *generator) identicalLines(st, dt types.Type) []string {
 	case kindPointer:
 		lines = g.pointerLines(st)
 	case kindStruct:
-		lines = g.structLines(st)
+		lines = []string{checked(g.copyExpr(st, dt, "&dst.@D@", "&src.@S@"))}
 	default:
 		lines = []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
 	}
@@ -632,16 +630,8 @@ func (g *generator) sliceFlatLines(t types.Type) []string {
 }
 
 func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
-	srcElemName := typeName(srcType.Underlying().(*types.Slice).Elem())
-	dstElemName := typeName(dstType.Underlying().(*types.Slice).Elem())
-	var copyLine string
-	if fn, ok := g.knownPairs[srcElemName+"->"+dstElemName]; ok {
-		copyLine = checked(g.callExpr(fn, "&to[i]", "&from[i]"))
-	} else if g.isKnown(srcType.Underlying().(*types.Slice).Elem()) && srcElemName == dstElemName {
-		copyLine = checked(g.callExpr("Copy"+srcElemName+"To"+srcElemName, "&to[i]", "&from[i]"))
-	} else {
-		copyLine = checked(g.engineExpr("&to[i]", "&from[i]"))
-	}
+	elem := srcType.Underlying().(*types.Slice).Elem()
+	copyLine := checked(g.copyExpr(elem, dstType.Underlying().(*types.Slice).Elem(), "&to[i]", "&from[i]"))
 	lines := []string{
 		"to := dst.@D@",
 		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
@@ -654,7 +644,6 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 		"}",
 		"dst.@D@ = to",
 	}
-	elem := srcType.Underlying().(*types.Slice).Elem()
 	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
 }
 
@@ -733,13 +722,12 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 
 func (g *generator) pointerLines(t types.Type) []string {
 	pt := t.Underlying().(*types.Pointer)
-	elemName := typeName(pt.Elem())
-	known := g.isKnown(pt.Elem())
+	_, known := g.copiers[[2]types.Type{pt.Elem(), pt.Elem()}]
 	if known && isFlatGoType(pt.Elem()) {
 		return []string{
 			"if src.@S@ != nil {",
 			fmt.Sprintf("  to := new(%s)", g.typeStr(pt.Elem())),
-			"  " + checked(g.callExpr("Copy"+elemName+"To"+elemName, "to", "src.@S@")),
+			"  " + checked(g.copyExpr(pt.Elem(), pt.Elem(), "to", "src.@S@")),
 			"  dst.@D@ = to",
 			"} else {",
 			"  dst.@D@ = nil",
@@ -756,10 +744,7 @@ func (g *generator) pointerLines(t types.Type) []string {
 			"}",
 		}
 	}
-	call := g.engineExpr("to", "src.@S@")
-	if known {
-		call = g.callExpr("Copy"+elemName+"To"+elemName, "to", "src.@S@")
-	}
+	call := g.copyExpr(pt.Elem(), pt.Elem(), "to", "src.@S@")
 	g.usesCtx = true
 	// Pointers are where cycles close, so they are tracked exactly like the engine's pointer plan.
 	return []string{
@@ -779,35 +764,6 @@ func (g *generator) pointerLines(t types.Type) []string {
 		"  dst.@D@ = nil",
 		"}",
 	}
-}
-
-func (g *generator) structLines(t types.Type) []string {
-	sname := typeName(t)
-	if g.isKnown(t) {
-		return []string{checked(g.callExpr("Copy"+sname+"To"+sname, "&dst.@D@", "&src.@S@"))}
-	}
-	return []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
-}
-
-// ── Type name helpers ─────────────────────────────────────────────────────────
-
-// typeName returns just the unqualified base name of a type,
-// used when constructing generated function names (e.g. "Copy" + typeName + "To" + typeName).
-func typeName(t types.Type) string {
-	switch u := t.(type) {
-	case *types.Named:
-		return u.Obj().Name()
-	case *types.Pointer:
-		if n, ok := u.Elem().(*types.Named); ok {
-			return n.Obj().Name()
-		}
-	}
-	// For unnamed types, fall back to TypeString and strip package prefix.
-	s := types.TypeString(t, nil)
-	if dot := strings.LastIndex(s, "."); dot >= 0 {
-		s = s[dot+1:]
-	}
-	return s
 }
 
 // ── Templates ─────────────────────────────────────────────────────────────────
@@ -888,13 +844,10 @@ func supportedPairs(pairs []typePair) []typePair {
 	// Dropping a pair can orphan a field that relied on its copier, so iterate to a fixpoint.
 	for changed := true; changed; {
 		changed = false
-		names := make(map[string]bool, len(kept))
-		for _, p := range kept {
-			names[p.Src.Obj().Name()+"->"+p.Dst.Obj().Name()] = true
-		}
+		copiers := newCopierSet(kept)
 		next := make([]typePair, 0, len(kept))
 		for _, p := range kept {
-			if r := mismatchReason(p.Dst, p.Src, names); r != "" {
+			if r := mismatchReason(p.Dst, p.Src, copiers); r != "" {
 				warnSkip(p, r)
 				changed = true
 				continue

@@ -72,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `Merge` on a type with a registered copier no longer wipes destination fields.
 - Generated copiers no longer ignore `fastcopier:"-"` and renaming tags, and no longer panic on nil embedded pointers.
 - `fastcopier-gen` resolves shadowed and duplicate field keys like the engine (direct beats promoted, tag-renamed beats plain), removes a stale output file when there is nothing to generate, and its copiers follow the caller's options and circular-reference policy instead of overflowing the stack on pointer cycles.
+- `fastcopier-gen` calls a copier only when the same run generates it for exactly those types; other fields go through the engine instead of making the output fail to compile (e.g. `-src=A -dst=B` with a `*A` field, or a field type from another package with the same name).
 
 ### Performance
 - Zero allocations for repeated copies of structs and slices without pointer or map fields.

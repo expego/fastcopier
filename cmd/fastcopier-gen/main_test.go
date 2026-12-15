@@ -132,30 +132,6 @@ func TestClassifyType(t *testing.T) {
 	}
 }
 
-// ── typeName ──────────────────────────────────────────────────────────────────
-
-func TestTypeName(t *testing.T) {
-	// Named type.
-	pkg := types.NewPackage("example.com/foo", "foo")
-	obj := types.NewTypeName(0, pkg, "MyStruct", nil)
-	named := types.NewNamed(obj, types.NewStruct(nil, nil), nil)
-	if got := typeName(named); got != "MyStruct" {
-		t.Errorf("typeName(Named) = %q, want %q", got, "MyStruct")
-	}
-
-	// Pointer to named.
-	ptr := types.NewPointer(named)
-	if got := typeName(ptr); got != "MyStruct" {
-		t.Errorf("typeName(*Named) = %q, want %q", got, "MyStruct")
-	}
-
-	// Unnamed type (e.g. []int) — TypeString without package qualifier.
-	sl := types.NewSlice(types.Typ[types.Int])
-	if got := typeName(sl); got != "[]int" {
-		t.Errorf("typeName([]int) = %q, want %q", got, "[]int")
-	}
-}
-
 // ── loadPackage + lookupStruct + matchFields integration ─────────────────────
 
 // makeTmpPkg writes src as "types.go" in a temp dir and returns the dir path.
@@ -447,24 +423,6 @@ func TestGenerate_SameTypeShadowedKeyLeftToEngine(t *testing.T) {
 	}
 	if !strings.Contains(warn.String(), "share one key") {
 		t.Errorf("warning = %q", warn.String())
-	}
-}
-
-// TestTypeName_TypeStringWithDot covers the "strip package prefix" branch in
-// typeName when types.TypeString returns a qualified name like "pkg.TypeName".
-func TestTypeName_TypeStringWithDot(t *testing.T) {
-	// Build a fake "time" package and a slice of time.Time.
-	// TypeString([]time.Time, nil) returns "[]time.Time" which contains a dot.
-	fakePkg := types.NewPackage("time", "time")
-	obj := types.NewTypeName(0, fakePkg, "Time", nil)
-	namedTime := types.NewNamed(obj, types.NewStruct(nil, nil), nil)
-
-	// Slice of time.Time — unnamed, so the switch falls through to TypeString.
-	sl := types.NewSlice(namedTime)
-	got := typeName(sl)
-	// TypeString = "[]time.Time"; after stripping at last dot → "Time".
-	if got != "Time" {
-		t.Errorf("typeName([]time.Time) = %q, want %q", got, "Time")
 	}
 }
 
