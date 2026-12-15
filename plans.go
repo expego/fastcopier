@@ -195,7 +195,9 @@ func (ctx *Context) leaveAgg(key aggKey) {
 
 // needsAggTrack reports whether a value of type t can reach a map, slice or
 // interface without crossing a pointer; cycles through pointers are caught by ptrPlan.
-func needsAggTrack(t reflect.Type) bool {
+func needsAggTrack(t reflect.Type) bool { return memoByType(&aggCache, t, computeAggTrack) }
+
+func computeAggTrack(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Interface, reflect.Map, reflect.Slice:
 		return true

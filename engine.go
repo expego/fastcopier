@@ -108,17 +108,20 @@ func (c simpleCache) publish(_ uint64, group []pendingPlan) {
 	}
 }
 
-// flatCache memoises isFlatType results to avoid repeated field traversal.
-var flatCache sync.Map // map[reflect.Type]bool
+// Results of isFlatType, needsAggTrack and heldTypes per type, to avoid repeated field traversal.
+var flatCache, aggCache, heldCache sync.Map
 
 // isFlatType reports whether one reflect.Value.Set is a correct deep copy of t.
 // Func fields count as flat because funcs are shared; slices, maps, pointers, interfaces and channels never do.
-func isFlatType(t reflect.Type) bool {
-	if v, ok := flatCache.Load(t); ok {
-		return v.(bool)
+func isFlatType(t reflect.Type) bool { return memoByType(&flatCache, t, computeFlatType) }
+
+// memoByType returns f(t), remembered in cache; f must depend on nothing but t.
+func memoByType[V any](cache *sync.Map, t reflect.Type, f func(reflect.Type) V) V {
+	if v, ok := cache.Load(t); ok {
+		return v.(V)
 	}
-	result := computeFlatType(t)
-	flatCache.Store(t, result)
+	result := f(t)
+	cache.Store(t, result)
 	return result
 }
 

@@ -203,31 +203,37 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		return nil
 	}
 	p.track = needsAggTrack(srcElem)
-	for t := range heldTypes(dstElem, make(map[reflect.Type]bool)) {
-		p.nested = p.nested || isList(t.Kind()) && t.Elem() == srcElem
-		p.keep = p.keep || ctx.SkipZeroFields || dstElem != srcElem ||
-			t.Kind() == reflect.Struct && !canAssignWholeStruct(ctx, t, t, ctx.effectiveTagName())
+	held := memoByType(&heldCache, dstElem, func(t reflect.Type) map[reflect.Type]bool {
+		return heldTypes(t, make(map[reflect.Type]bool))
+	})
+	if p.nested = held[srcElem]; p.nested {
+		p.keep = ctx.SkipZeroFields || dstElem != srcElem
+		for t := range held {
+			p.keep = p.keep || t.Kind() == reflect.Struct && !canAssignWholeStruct(ctx, t, t, ctx.effectiveTagName())
+		}
 	}
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)
 	p.fresh, _ = p.elem.(freshCopier)
 	return
 }
 
-// heldTypes returns seen plus every type that t holds by value or in slices, also slices behind a pointer or in a map.
-func heldTypes(t reflect.Type, seen map[reflect.Type]bool) map[reflect.Type]bool {
-	if seen[t] {
-		return seen
+// heldTypes adds to held every type that t holds by value or in slices, also slices behind a pointer or in a map.
+// The value is true for an element type of such a slice or of an array.
+func heldTypes(t reflect.Type, held map[reflect.Type]bool) map[reflect.Type]bool {
+	if _, ok := held[t]; ok {
+		return held
 	}
-	seen[t] = true
+	held[t] = false
 	switch t.Kind() { //nolint:exhaustive
 	case reflect.Struct:
 		for field := range t.Fields() {
-			heldTypes(field.Type, seen)
+			heldTypes(field.Type, held)
 		}
 	case reflect.Slice, reflect.Array, reflect.Pointer, reflect.Map:
 		if isList(t.Kind()) || t.Elem().Kind() != reflect.Struct {
-			heldTypes(t.Elem(), seen)
+			heldTypes(t.Elem(), held)
+			held[t.Elem()] = held[t.Elem()] || isList(t.Kind())
 		}
 	}
-	return seen
+	return held
 }
