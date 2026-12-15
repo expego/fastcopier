@@ -238,8 +238,7 @@ func ExampleCopyError() {
 
 	err := fastcopier.Copy(&dst, &src)
 
-	var ce *fastcopier.CopyError
-	if errors.As(err, &ce) {
+	if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 		fmt.Println(errors.Is(ce, fastcopier.ErrTypeNonCopyable))
 	}
 	// Output: true

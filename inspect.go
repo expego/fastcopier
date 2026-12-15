@@ -74,31 +74,12 @@ func (p *InspectPlan) String() string {
 //	}
 //	fmt.Print(plan)
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
-	if dst == nil || src == nil {
-		return nil, fmt.Errorf("%w: source and destination must be non-nil", ErrValueInvalid)
+	_, srcVal, dstType, err := validateAndDeref(dst, src)
+	if err != nil {
+		return nil, err
 	}
 
-	dstVal := reflect.ValueOf(dst)
-	srcVal := reflect.ValueOf(src)
-	dstType := dstVal.Type()
-
-	if dstType.Kind() != reflect.Pointer {
-		return nil, fmt.Errorf("%w: destination must be a pointer", ErrTypeInvalid)
-	}
-	dstVal = dstVal.Elem()
-	dstType = dstType.Elem()
-
-	if !dstVal.IsValid() {
-		return nil, fmt.Errorf("%w: destination must be non-nil", ErrValueInvalid)
-	}
-	if srcVal.Kind() == reflect.Pointer {
-		if srcVal.IsNil() {
-			return nil, fmt.Errorf("%w: source must be non-nil", ErrValueInvalid)
-		}
-		srcVal = srcVal.Elem()
-	}
-
-	ctx := defaultCtx()
+	ctx := ctxPool.Get().(*Context)
 	for _, opt := range options {
 		opt(ctx)
 	}
@@ -119,115 +100,32 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	return ip, nil
 }
 
-// inspectPlan walks a Plan tree and populates ip.
-func inspectPlan(plan Plan, ip *InspectPlan, srcType, dstType reflect.Type) {
-	switch p := plan.(type) {
+// inspectPlan walks a plan tree and populates ip; plans it does not know, such as registered copiers, add no entry.
+func inspectPlan(pl plan, ip *InspectPlan, srcType, dstType reflect.Type) {
+	switch p := pl.(type) {
 	case *structPlan:
 		inspectStructPlan(p, ip, srcType, dstType)
-	case assignPlan:
-		// top-level assign (e.g. Copy(&string, &string))
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "assign",
-		})
+	case assignPlan, opaquePlan:
+		ip.addWhole(srcType, dstType, "assign")
 	case convertPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "convert",
-		})
-	case *slicePlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
-	case *mapPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
-	case *structToMapPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
-	case *mapToStructPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
-	case *ifaceSrcPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
-	case *ifaceDstPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
-	case *deferredPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "deep-copy",
-		})
+		ip.addWhole(srcType, dstType, "convert")
+	case *slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
+		ip.addWhole(srcType, dstType, "deep-copy")
 	case skipPlan:
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: srcType.String(),
-			DstField: dstType.String(),
-			SrcType:  srcType.String(),
-			DstType:  dstType.String(),
-			Action:   "skip",
-		})
+		ip.addWhole(srcType, dstType, "skip")
 	case *ptrPlan:
-		// Unwrap one pointer level and recurse.
-		dstElem, srcElem := dstType, srcType
-		if dstType.Kind() == reflect.Pointer {
-			dstElem = dstType.Elem()
-		}
-		if srcType.Kind() == reflect.Pointer {
-			srcElem = srcType.Elem()
-		}
-		inspectPlan(p.elem, ip, srcElem, dstElem)
+		inspectPlan(p.elem, ip, srcType.Elem(), dstType.Elem())
 	case *derefPlan:
-		srcElem := srcType
-		if srcType.Kind() == reflect.Pointer {
-			srcElem = srcType.Elem()
-		}
-		inspectPlan(p.elem, ip, srcElem, dstType)
+		inspectPlan(p.elem, ip, srcType.Elem(), dstType)
 	case *addrPlan:
-		dstElem := dstType
-		if dstType.Kind() == reflect.Pointer {
-			dstElem = dstType.Elem()
-		}
-		inspectPlan(p.elem, ip, srcType, dstElem)
+		inspectPlan(p.elem, ip, srcType, dstType.Elem())
 	}
+}
+
+// addWhole records a mapping between two non-struct values, which have type names instead of field names.
+func (p *InspectPlan) addWhole(srcType, dstType reflect.Type, action string) {
+	src, dst := srcType.String(), dstType.String()
+	p.Fields = append(p.Fields, FieldMapping{SrcField: src, DstField: dst, SrcType: src, DstType: dst, Action: action})
 }
 
 // inspectStructPlan walks a structPlan's field list and classifies each fieldPlan.
@@ -235,69 +133,36 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 	// Build a set of src field names covered by the plan.
 	coveredSrcNames := make(map[string]struct{}, len(sp.fields))
 
-	for _, rawPlan := range sp.fields {
-		fp, ok := rawPlan.(*fieldPlan)
-		if !ok {
-			continue
-		}
-
+	for _, fp := range sp.fields {
 		// Resolve types via index (needed for Action classification).
 		srcField := srcType.FieldByIndex(fp.srcIndex)
 		dstField := dstType.FieldByIndex(fp.dstIndex)
 
-		srcName := fieldNameByIndex(srcType, fp.srcIndex)
-		coveredSrcNames[srcName] = struct{}{}
-
-		action := classifyPlan(fp.elem, srcField.Type, dstField.Type)
+		coveredSrcNames[srcField.Name] = struct{}{}
 
 		ip.Fields = append(ip.Fields, FieldMapping{
 			SrcField: fp.srcKey,
 			DstField: fp.dstKey,
 			SrcType:  srcField.Type.String(),
 			DstType:  dstField.Type.String(),
-			Action:   action,
+			Action:   classifyPlan(fp.elem, srcField.Type),
 		})
 	}
 
-	// Collect skipped src fields: fields with no dst match.
-	// Use the maps cached in structPlan at plan-build time to avoid re-parsing.
-	srcDirect := sp.srcDirect
-	srcInherited := sp.srcInherited
-	dstDirect := sp.dstDirect
-	dstInherited := sp.dstInherited
-
-	allSrcKeys := make([]string, 0, len(srcDirect)+len(srcInherited))
-	for k := range srcDirect {
-		allSrcKeys = append(allSrcKeys, k)
-	}
-	for k := range srcInherited {
-		if _, already := srcDirect[k]; !already {
-			allSrcKeys = append(allSrcKeys, k)
-		}
-	}
-
-	for _, key := range allSrcKeys {
-		sm := srcDirect[key]
-		if sm == nil {
-			sm = srcInherited[key]
-		}
-		if sm == nil || sm.ignored {
-			continue
-		}
-		if _, covered := coveredSrcNames[sm.field.Name]; !covered {
-			dm := dstDirect[key]
-			if dm == nil {
-				dm = dstInherited[key]
-			}
-			if dm == nil {
+	// Direct fields are listed before promoted ones; a direct field hides a promoted one with the same key.
+	for _, srcFields := range []map[string]*fieldMeta{sp.srcDirect, sp.srcInherited} {
+		for key, sm := range srcFields {
+			_, covered := coveredSrcNames[sm.field.Name]
+			hidden := lookupField(sp.srcDirect, sp.srcInherited, key) != sm
+			if !covered && !hidden && lookupField(sp.dstDirect, sp.dstInherited, key) == nil {
 				ip.Skipped = append(ip.Skipped, key)
 			}
 		}
 	}
 }
 
-// classifyPlan returns a human-readable action string for a field-level Plan.
-func classifyPlan(p Plan, srcType, dstType reflect.Type) string {
+// classifyPlan returns a human-readable action string for a field-level plan.
+func classifyPlan(p plan, srcType reflect.Type) string {
 	if p == nil {
 		// nil elem in fieldPlan means a direct Set (same type, flat).
 		// Struct fields report "deep-copy" even when implemented as a single Set,
@@ -318,21 +183,4 @@ func classifyPlan(p Plan, srcType, dstType reflect.Type) string {
 		// Pointer plans, slice plans, struct plans, map plans — all are deep-copy.
 		return "deep-copy"
 	}
-}
-
-// fieldNameByIndex resolves the struct field name from a field index path.
-func fieldNameByIndex(t reflect.Type, index []int) string {
-	if len(index) == 0 {
-		return ""
-	}
-	f := t.Field(index[0])
-	if len(index) == 1 {
-		return f.Name
-	}
-	// Embedded: return the leaf field name.
-	ft := f.Type
-	if ft.Kind() == reflect.Pointer {
-		ft = ft.Elem()
-	}
-	return fieldNameByIndex(ft, index[1:])
 }

@@ -6,19 +6,27 @@ import (
 	"unsafe"
 )
 
-// planKey uniquely identifies a Plan for a (dstType, srcType, flags) triple.
+// planKey uniquely identifies a plan for a (dstType, srcType, flags) triple.
 type planKey struct {
 	dstType reflect.Type
 	srcType reflect.Type
 	flags   uint8
+	tagGen  uint32 // default-tag generation; see SetDefaultTagName
 }
 
 // planCache is the interface satisfied by both shardedCache (global, concurrent-safe)
 // and simpleCache (per-call, lock-free).
 type planCache interface {
-	get(key planKey) (Plan, bool)
-	set(key planKey, p Plan)
-	del(key planKey)
+	get(key planKey) plan
+	// publish stores finished plans whose nested plans are all finished too.
+	publish(epoch uint64, group []pendingPlan)
+}
+
+// pendingPlan is a plan that one Context is building; no other goroutine sees it before publish.
+type pendingPlan struct {
+	key  planKey
+	plan plan // nil until its own init succeeded
+	low  int  // oldest index in Context.pending this plan relies on
 }
 
 // ── Sharded plan cache (global) ───────────────────────────────────────────────
@@ -27,7 +35,7 @@ const numShards = 64
 
 type planShard struct {
 	mu sync.RWMutex
-	m  map[planKey]Plan
+	m  map[planKey]plan
 }
 
 type shardedCache [numShards]planShard
@@ -35,7 +43,7 @@ type shardedCache [numShards]planShard
 func newShardedCache() *shardedCache {
 	sc := &shardedCache{}
 	for i := range sc {
-		sc[i].m = make(map[planKey]Plan, 4)
+		sc[i].m = make(map[planKey]plan, 4)
 	}
 	return sc
 }
@@ -57,32 +65,30 @@ func (sc *shardedCache) shard(key planKey) *planShard {
 	return &sc[h&(numShards-1)]
 }
 
-func (sc *shardedCache) get(key planKey) (Plan, bool) {
+func (sc *shardedCache) get(key planKey) plan {
 	s := sc.shard(key)
 	s.mu.RLock()
-	p, ok := s.m[key]
-	s.mu.RUnlock()
-	return p, ok
+	defer s.mu.RUnlock()
+	return s.m[key]
 }
 
-func (sc *shardedCache) set(key planKey, p Plan) {
-	s := sc.shard(key)
-	s.mu.Lock()
-	s.m[key] = p
-	s.mu.Unlock()
-}
-
-func (sc *shardedCache) del(key planKey) {
-	s := sc.shard(key)
-	s.mu.Lock()
-	delete(s.m, key)
-	s.mu.Unlock()
+// publish skips plans whose build overlapped an invalidation. The check holds the shard lock:
+// resetPlans bumps the epoch before it clears a shard, so it removes any plan stored just before.
+func (sc *shardedCache) publish(epoch uint64, group []pendingPlan) {
+	for i := range group {
+		s := sc.shard(group[i].key)
+		s.mu.Lock()
+		if epoch%2 == 0 && planEpoch.Load() == epoch {
+			s.m[group[i].key] = group[i].plan
+		}
+		s.mu.Unlock()
+	}
 }
 
 func (sc *shardedCache) clear() {
 	for i := range sc {
 		sc[i].mu.Lock()
-		sc[i].m = make(map[planKey]Plan, 4)
+		sc[i].m = make(map[planKey]plan, 4)
 		sc[i].mu.Unlock()
 	}
 }
@@ -91,33 +97,22 @@ var globalCache = newShardedCache()
 
 // ── Simple per-call cache (lock-free) ─────────────────────────────────────────
 
-// simpleCache is a lock-free plan cache used for non-global (per-call) plan
-// resolution. It is never shared across goroutines so no locking is required.
-// Using a plain map is significantly cheaper than allocating the 64-shard
-// shardedCache for a temporary, single-use cache.
-type simpleCache map[planKey]Plan
+// simpleCache serves one call that cannot use the global cache, so it needs no lock and no shards.
+type simpleCache map[planKey]plan
 
-func (c simpleCache) get(key planKey) (Plan, bool) {
-	p, ok := c[key]
-	return p, ok
-}
+func (c simpleCache) get(key planKey) plan { return c[key] }
 
-func (c simpleCache) set(key planKey, p Plan) {
-	c[key] = p
-}
-
-func (c simpleCache) del(key planKey) {
-	delete(c, key)
+func (c simpleCache) publish(_ uint64, group []pendingPlan) {
+	for i := range group {
+		c[group[i].key] = group[i].plan
+	}
 }
 
 // flatCache memoises isFlatType results to avoid repeated field traversal.
 var flatCache sync.Map // map[reflect.Type]bool
 
-// isFlatType reports whether t contains no heap-allocated fields,
-// meaning reflect.Value.Set produces a correct deep copy.
-// Flat types: scalars (bool, int*, uint*, float*, complex*, string, uintptr, func),
-// arrays of flat elements, and structs whose every field is flat.
-// Slices, maps, pointers, interfaces, and channels are never flat.
+// isFlatType reports whether one reflect.Value.Set is a correct deep copy of t.
+// Func fields count as flat because funcs are shared; slices, maps, pointers, interfaces and channels never do.
 func isFlatType(t reflect.Type) bool {
 	if v, ok := flatCache.Load(t); ok {
 		return v.(bool)
@@ -130,8 +125,8 @@ func isFlatType(t reflect.Type) bool {
 func computeFlatType(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Struct:
-		for i := 0; i < t.NumField(); i++ {
-			if !isFlatType(t.Field(i).Type) {
+		for field := range t.Fields() {
+			if !isFlatType(field.Type) {
 				return false
 			}
 		}
@@ -166,71 +161,97 @@ var (
 )
 
 const (
-	// flagBit* constants are bit positions (shift amounts) used to build ctx.flags.
-	// Bits are intentionally non-contiguous to leave room for future flags without
-	// invalidating cached plan keys. The current uint8 flags field supports bit
-	// positions 0–7; if more than two additional boolean flags are needed, widen
-	// flags to uint16 and update planKey accordingly.
-	//
-	// Current layout (bit positions):
-	//   0 — unused (reserved)
-	//   1 — CopyBetweenPtrAndValue
-	//   2 — unused (reserved)
-	//   3 — IgnoreNonCopyableTypes
-	//   4 — unused (reserved)
-	//   5 — SkipZeroFields
-	//   6,7 — unused (reserved)
+	// flagBit* are bit positions in Context.flags, which is part of every plan key; bits 0, 2, 4 and 6 are free.
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
 	// regular Copy plans.  The flat-struct fast path must be skipped when this flag
 	// is set so that per-field zero checks are evaluated at runtime.
 	flagBitSkipZeroFields = 5
+	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
+	flagBitPreserveSharing = 7
 )
 
-func defaultCtx() *Context {
-	// Pull from the pool so callers that apply options also benefit from pooling.
-	// The caller is responsible for calling ctx.reset() and returning ctx to ctxPool.
-	return ctxPool.Get().(*Context)
-}
-
 func (ctx *Context) prepare() {
-	if ctx.UseGlobalCache {
+	ts := defaultTagState.Load()
+	ctx.defTag, ctx.tagGen = ts.name, ts.gen
+	// Plans built under a per-call tag key or field mask must not land in the global cache, which is
+	// keyed by neither.
+	if ctx.UseGlobalCache && ctx.TagName == "" && ctx.fieldMask == nil {
 		ctx.cache = globalCache
 	} else {
 		ctx.cache = make(simpleCache, 8)
 	}
 
-	ctx.flags = 0
+	// Built in a local and stored once: prepare must stay within the inlining budget.
+	var f uint8
 	if ctx.CopyBetweenPtrAndValue {
-		ctx.flags |= 1 << flagBitCopyBetweenPtrAndValue
+		f |= 1 << flagBitCopyBetweenPtrAndValue
 	}
 	if ctx.IgnoreNonCopyableTypes {
-		ctx.flags |= 1 << flagBitIgnoreNonCopyableTypes
+		f |= 1 << flagBitIgnoreNonCopyableTypes
 	}
 	if ctx.SkipZeroFields {
-		ctx.flags |= 1 << flagBitSkipZeroFields
+		f |= 1 << flagBitSkipZeroFields
+	} else if ctx.PreserveSharing {
+		f |= 1 << flagBitPreserveSharing
 	}
+	ctx.flags = f
 }
+
+// sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
+func (ctx *Context) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
 
 func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
-	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags}
+	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags, tagGen: ctx.tagGen}
 }
 
-// resolvePlan selects or builds the appropriate Plan for (dstType, srcType).
-// It delegates to focused sub-functions for each source kind to keep each
-// decision path short and independently readable.
-func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
-	// ① User-registered zero-reflection copier — highest priority.
-	// Registered functions bypass the plan cache and the entire reflection engine.
-	if p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType}); ok {
-		return p.(Plan), nil
+// resolvePlan returns the plan for (dstType, srcType), building it on first use.
+func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	eligible := ctx.tableEligible()
+	if eligible {
+		if e := tableGet(dstType, srcType, ctx.flags, ctx.tagGen); e != nil {
+			return e.plan, nil
+		}
+	}
+	top := len(ctx.pending) == 0
+	if top {
+		ctx.epoch = planEpoch.Load() // before any registry or cache read, so a later invalidation is noticed
+	}
+	p, err := resolvePlanSlow(ctx, dstType, srcType)
+	// Only outermost results are stored: nested builds would turn first use into repeated table copies.
+	if err == nil && top && eligible {
+		tableInsert(ctx.epoch, dstType, srcType, ctx.flags, ctx.tagGen, p)
+	}
+	return p, err
+}
+
+// tableEligible reports whether ctx's plans are fully described by the table key.
+func (ctx *Context) tableEligible() bool {
+	return ctx.fieldMask == nil && ctx.TagName == "" && ctx.cache == planCache(globalCache)
+}
+
+// registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
+// Merge, WithFields and sharing cannot be honoured by registered functions, so they skip it.
+func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool) {
+	if ctx.SkipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
+		return nil, false
+	}
+	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
+	if !ok || !registeredPlanApplies(p.(plan), ctx) {
+		return nil, false
+	}
+	return p.(plan), true
+}
+
+func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
+		return p, nil
 	}
 
 	key := ctx.keyFor(dstType, srcType)
-	cached, found := ctx.cache.get(key)
-	if cached != nil {
-		return cached, nil
+	if p := ctx.cache.get(key); p != nil {
+		return p, nil
 	}
 
 	dstKind, srcKind := dstType.Kind(), srcType.Kind()
@@ -245,39 +266,90 @@ func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
 		return defaultChanPlan, nil
 	}
 
-	// Interface dst / src — wrap with a runtime-dispatch plan.
+	// Interface dst / src: stateless plans that dispatch at run time.
 	if dstKind == reflect.Interface {
-		return resolveIfaceDstPlan(ctx, key, dstType, srcType)
+		return &ifaceDstPlan{}, nil
 	}
 	if srcKind == reflect.Interface {
-		return resolveIfaceSrcPlan(ctx, key, dstType, srcType)
+		return &ifaceSrcPlan{}, nil
 	}
 
-	// Pointer kinds.
-	if srcKind == reflect.Pointer || dstKind == reflect.Pointer {
-		return resolvePointerPlan(ctx, key, dstType, srcType, dstKind, srcKind)
+	if i, ok := ctx.building[key]; ok {
+		b := &ctx.pending[i]
+		ctx.low = min(ctx.low, b.low)
+		if b.plan != nil {
+			return b.plan, nil
+		}
+		return &deferredPlan{dstType: dstType, srcType: srcType}, nil
 	}
+	return ctx.buildPending(key)
+}
 
-	// Slice / Array.
-	if srcKind == reflect.Slice || srcKind == reflect.Array {
-		return resolveSlicePlan(ctx, key, dstType, srcType, dstKind)
+// buildPending builds key's plan and publishes it once everything it relies on is finished.
+// Plans in a cycle wait for the oldest of them, as in Tarjan's algorithm; if that one fails, all are dropped.
+func (ctx *Context) buildPending(key planKey) (plan, error) {
+	idx, outerLow := len(ctx.pending), ctx.low
+	if ctx.building == nil {
+		ctx.building = make(map[planKey]int, 4)
 	}
+	ctx.building[key] = idx
+	ctx.pending = append(ctx.pending, pendingPlan{key: key, low: idx})
+	ctx.low = idx
 
-	// Struct source.
-	if srcKind == reflect.Struct {
-		return resolveStructSrcPlan(ctx, key, dstType, srcType, dstKind, found)
+	p, err := newPlan(ctx, key)
+	if err == nil {
+		ctx.pending[idx].plan, ctx.pending[idx].low = p, ctx.low
+		if ctx.low < idx {
+			ctx.low = min(ctx.low, outerLow)
+			return p, nil
+		}
+		ctx.cache.publish(ctx.epoch, ctx.pending[idx:])
 	}
-
-	// Map source.
-	if srcKind == reflect.Map {
-		return resolveMapSrcPlan(ctx, key, dstType, srcType, dstKind)
+	for i := idx; i < len(ctx.pending); i++ {
+		delete(ctx.building, ctx.pending[i].key)
 	}
+	clear(ctx.pending[idx:]) // a pooled Context must not keep dropped plans alive
+	ctx.pending, ctx.low = ctx.pending[:idx], outerLow
+	return p, err
+}
 
-	return nonCopyable(ctx, dstType, srcType)
+// newPlan builds the plan for a pair that has nested plans or is worth caching.
+func newPlan(ctx *Context, key planKey) (plan, error) {
+	dstKind, srcKind := key.dstType.Kind(), key.srcType.Kind()
+	switch {
+	case srcKind == reflect.Pointer || dstKind == reflect.Pointer:
+		return newPointerPlan(ctx, key, dstKind, srcKind)
+	case srcKind == reflect.Struct && dstKind == reflect.Struct:
+		return newStructPlan(ctx, key)
+	case srcKind == reflect.Struct && dstKind == reflect.Map:
+		return initPlan(ctx, key, &structToMapPlan{})
+	case srcKind == reflect.Map && dstKind == reflect.Map:
+		return initPlan(ctx, key, &mapPlan{})
+	case srcKind == reflect.Map && dstKind == reflect.Struct:
+		return initPlan(ctx, key, &mapToStructPlan{})
+	case isList(srcKind) && isList(dstKind):
+		return initPlan(ctx, key, &slicePlan{})
+	}
+	return nonCopyable(ctx, key.dstType, key.srcType)
+}
+
+func isList(k reflect.Kind) bool { return k == reflect.Slice || k == reflect.Array }
+
+// buildablePlan is a plan that resolves its nested plans in init.
+type buildablePlan interface {
+	plan
+	init(ctx *Context, dstType, srcType reflect.Type) error
+}
+
+func initPlan(ctx *Context, key planKey, p buildablePlan) (plan, error) {
+	if err := p.init(ctx, key.dstType, key.srcType); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 // resolveScalarPlan handles scalar and func source types.
-func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType {
 		return defaultAssignPlan, nil
 	}
@@ -287,137 +359,40 @@ func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (Plan, error
 	return nonCopyable(ctx, dstType, srcType)
 }
 
-// resolveIfaceDstPlan handles an interface destination type.
-func resolveIfaceDstPlan(ctx *Context, key planKey, dstType, srcType reflect.Type) (Plan, error) {
-	p := &ifaceDstPlan{}
-	if err := p.init(ctx, dstType, srcType); err != nil {
-		return nil, err
+// newPointerPlan handles pairs where at least one side is a pointer.
+func newPointerPlan(ctx *Context, key planKey, dstKind, srcKind reflect.Kind) (plan, error) {
+	switch {
+	case srcKind == dstKind:
+		return initPlan(ctx, key, &ptrPlan{})
+	case !ctx.CopyBetweenPtrAndValue:
+		return nonCopyable(ctx, key.dstType, key.srcType)
+	case srcKind == reflect.Pointer:
+		return initPlan(ctx, key, &derefPlan{})
+	default:
+		return initPlan(ctx, key, &addrPlan{})
 	}
-	ctx.cache.set(key, p)
-	return p, nil
 }
 
-// resolveIfaceSrcPlan handles an interface source type.
-func resolveIfaceSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type) (Plan, error) {
-	p := &ifaceSrcPlan{}
-	if err := p.init(ctx, dstType, srcType); err != nil {
-		return nil, err
+// newStructPlan handles struct → struct.
+func newStructPlan(ctx *Context, key planKey) (plan, error) {
+	dstType, srcType := key.dstType, key.srcType
+	// Reflection cannot set unexported fields one by one, so all-unexported types are copied whole.
+	if dstType == srcType && isOpaqueStruct(srcType) {
+		return defaultOpaquePlan, nil
 	}
-	ctx.cache.set(key, p)
-	return p, nil
+	// A flat type has no heap-allocated fields, so one Set is a correct deep copy.
+	// Merge, WithFields and tags decide per field, so they cannot use it.
+	if dstType == srcType && isFlatType(srcType) &&
+		ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
+		ctx.fieldMask == nil &&
+		!typeHasTag(srcType, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
+		return defaultAssignPlan, nil
+	}
+
+	return initPlan(ctx, key, &structPlan{})
 }
 
-// resolvePointerPlan handles all combinations of pointer src/dst.
-func resolvePointerPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind, srcKind reflect.Kind) (Plan, error) {
-	if srcKind == reflect.Pointer {
-		if dstKind == reflect.Pointer {
-			p := &ptrPlan{}
-			if err := p.init(ctx, dstType, srcType); err != nil {
-				return nil, err
-			}
-			ctx.cache.set(key, p)
-			return p, nil
-		}
-		if ctx.CopyBetweenPtrAndValue {
-			p := &derefPlan{}
-			if err := p.init(ctx, dstType, srcType); err != nil {
-				return nil, err
-			}
-			ctx.cache.set(key, p)
-			return p, nil
-		}
-		return nonCopyable(ctx, dstType, srcType)
-	}
-	// dstKind == reflect.Pointer, srcKind != reflect.Pointer
-	if ctx.CopyBetweenPtrAndValue {
-		p := &addrPlan{}
-		if err := p.init(ctx, dstType, srcType); err != nil {
-			return nil, err
-		}
-		ctx.cache.set(key, p)
-		return p, nil
-	}
-	return nonCopyable(ctx, dstType, srcType)
-}
-
-// resolveSlicePlan handles slice and array source types.
-func resolveSlicePlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind) (Plan, error) {
-	if dstKind != reflect.Slice && dstKind != reflect.Array {
-		return nonCopyable(ctx, dstType, srcType)
-	}
-	p := &slicePlan{}
-	if err := p.init(ctx, dstType, srcType); err != nil {
-		return nil, err
-	}
-	ctx.cache.set(key, p)
-	return p, nil
-}
-
-// resolveStructSrcPlan handles a struct source type copying to a struct or map dst.
-func resolveStructSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind, found bool) (Plan, error) {
-	if dstKind == reflect.Struct {
-		// Fast path: same type, every field is flat → a single Set is a correct deep copy.
-		// Flat types have no heap-allocated fields (no slices, maps, pointers, interfaces,
-		// channels), so Set is equivalent to a manual field-by-field assignment and avoids
-		// N per-field reflect calls entirely.
-		//
-		// Skip this optimisation when per-field evaluation is required:
-		//   • SkipZeroFields (Merge) needs to check each source field for zero-ness.
-		//   • fieldMask (WithFields) needs to skip fields not in the mask.
-		if dstType == srcType && isFlatType(srcType) &&
-			ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
-			ctx.fieldMask == nil {
-			ctx.cache.set(key, defaultAssignPlan)
-			return defaultAssignPlan, nil
-		}
-
-		// Circular reference guard: nil sentinel signals in-progress.
-		if found {
-			return &deferredPlan{dstType: dstType, srcType: srcType}, nil
-		}
-		ctx.cache.set(key, nil)
-
-		p := &structPlan{}
-		if err := p.init(ctx, dstType, srcType); err != nil {
-			ctx.cache.del(key)
-			return nil, err
-		}
-		ctx.cache.set(key, p)
-		return p, nil
-	}
-	if dstKind == reflect.Map {
-		p := &structToMapPlan{}
-		if err := p.init(ctx, dstType, srcType); err != nil {
-			return nil, err
-		}
-		ctx.cache.set(key, p)
-		return p, nil
-	}
-	return nonCopyable(ctx, dstType, srcType)
-}
-
-// resolveMapSrcPlan handles a map source type copying to a map or struct dst.
-func resolveMapSrcPlan(ctx *Context, key planKey, dstType, srcType reflect.Type, dstKind reflect.Kind) (Plan, error) {
-	if dstKind == reflect.Map {
-		p := &mapPlan{}
-		if err := p.init(ctx, dstType, srcType); err != nil {
-			return nil, err
-		}
-		ctx.cache.set(key, p)
-		return p, nil
-	}
-	if dstKind == reflect.Struct {
-		p := &mapToStructPlan{}
-		if err := p.init(ctx, dstType, srcType); err != nil {
-			return nil, err
-		}
-		ctx.cache.set(key, p)
-		return p, nil
-	}
-	return nonCopyable(ctx, dstType, srcType)
-}
-
-func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (Plan, error) {
+func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if ctx.IgnoreNonCopyableTypes {
 		return defaultSkipPlan, nil
 	}

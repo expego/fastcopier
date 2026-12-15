@@ -6,19 +6,23 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
+const _ = genrt.V1
+
 func init() {
-	fastcopier.RegisterCopier(CopySimpleToSimple)
-	fastcopier.RegisterCopier(CopyNestedToNested)
-	fastcopier.RegisterCopier(CopyComplexToComplex)
+	fastcopier.RegisterTaggedCopier(CopyNestedToNested, "fastcopier")
+	fastcopier.RegisterTaggedCopier(CopyComplexToComplex, "fastcopier")
 }
 
 // CopySimpleToSimple copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
-// fastcopier.Copy(&dst, &src) routes here automatically.
+// It is not registered: fastcopier.Copy already assigns this flat type directly.
 // You may also call it directly for the lowest possible overhead.
 func CopySimpleToSimple(dst *Simple, src *Simple) error {
+	if dst == src {
+		return nil
+	}
 	dst.Name = src.Name
 	dst.Age = src.Age
 	dst.Email = src.Email
@@ -28,29 +32,38 @@ func CopySimpleToSimple(dst *Simple, src *Simple) error {
 }
 
 // CopyNestedToNested copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyNestedToNested(dst *Nested, src *Nested) error {
+	if dst == src {
+		return nil
+	}
+	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
+	ov1 := cap(dst.Scores) > 0 && (genrt.SlicesOverlap(dst.Scores, src.Scores))
 	dst.ID = src.ID
 	dst.Profile = src.Profile
 	if src.Tags != nil {
-		if cap(dst.Tags) >= len(src.Tags) {
+		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
 			dst.Tags = dst.Tags[:len(src.Tags)]
+			copy(dst.Tags, src.Tags)
 		} else {
-			dst.Tags = make([]string, len(src.Tags))
+			to := make([]string, len(src.Tags))
+			copy(to, src.Tags)
+			dst.Tags = to
 		}
-		copy(dst.Tags, src.Tags)
 	} else {
 		dst.Tags = nil
 	}
 	if src.Scores != nil {
-		if cap(dst.Scores) >= len(src.Scores) {
+		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) && !ov1 {
 			dst.Scores = dst.Scores[:len(src.Scores)]
+			copy(dst.Scores, src.Scores)
 		} else {
-			dst.Scores = make([]int, len(src.Scores))
+			to := make([]int, len(src.Scores))
+			copy(to, src.Scores)
+			dst.Scores = to
 		}
-		copy(dst.Scores, src.Scores)
 	} else {
 		dst.Scores = nil
 	}
@@ -58,30 +71,37 @@ func CopyNestedToNested(dst *Nested, src *Nested) error {
 }
 
 // CopyComplexToComplex copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyComplexToComplex(dst *Complex, src *Complex) error {
+	if dst == src {
+		return nil
+	}
+	ov2 := cap(dst.Items) > 0 && (genrt.SlicesOverlap(dst.Items, src.Items))
 	dst.ID = src.ID
 	dst.Name = src.Name
 	if err := CopyNestedToNested(&dst.Nested, &src.Nested); err != nil {
 		return err
 	}
 	if src.Items != nil {
-		if cap(dst.Items) >= len(src.Items) {
+		if dst.Items != nil && cap(dst.Items) >= len(src.Items) && !ov2 {
 			dst.Items = dst.Items[:len(src.Items)]
+			copy(dst.Items, src.Items)
 		} else {
-			dst.Items = make([]Simple, len(src.Items))
+			to := make([]Simple, len(src.Items))
+			copy(to, src.Items)
+			dst.Items = to
 		}
-		copy(dst.Items, src.Items)
 	} else {
 		dst.Items = nil
 	}
-	if src.Metadata != nil {
-		dst.Metadata = make(map[string]string, len(src.Metadata))
-		for k, v := range src.Metadata {
-			dst.Metadata[k] = v
+	if from := src.Metadata; from != nil {
+		to := make(map[string]string, len(from))
+		for k, v := range from {
+			to[k] = v
 		}
+		dst.Metadata = to
 	} else {
 		dst.Metadata = nil
 	}

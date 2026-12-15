@@ -1,6 +1,9 @@
 package benchmarks
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+)
 
 // ── Simple / Nested / Complex ─────────────────────────────────────────────────
 // These three types are the generator's primary targets.
@@ -193,9 +196,7 @@ func copyEmployee(src *Employee, visited map[*Employee]*Employee) *Employee {
 		dst.Roles[i] = copyRole(r)
 	}
 	dst.Tags = make(map[string]string, len(src.Tags))
-	for k, v := range src.Tags {
-		dst.Tags[k] = v
-	}
+	maps.Copy(dst.Tags, src.Tags)
 	dst.Scores = make([]float64, len(src.Scores))
 	copy(dst.Scores, src.Scores)
 	dst.Department = copyDepartment(src.Department, visited)

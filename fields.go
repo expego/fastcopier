@@ -5,11 +5,7 @@ import (
 	"strings"
 )
 
-var (
-	errType   = reflect.TypeOf((*error)(nil)).Elem()
-	ifaceType = reflect.TypeOf((*any)(nil)).Elem()
-	strType   = reflect.TypeOf((*string)(nil)).Elem()
-)
+var strType = reflect.TypeFor[string]()
 
 // fieldMeta holds copying configuration for a single struct field.
 type fieldMeta struct {
@@ -31,16 +27,6 @@ func (m *fieldMeta) markDone() {
 	for _, f := range m.nestedFields {
 		f.markDone()
 	}
-}
-
-// slimFieldMeta is a lightweight field descriptor used for map↔struct operations.
-type slimFieldMeta struct {
-	fieldType  reflect.Type
-	key        string
-	required   bool
-	nilOnZero  bool
-	index      []int
-	cachedPlan Plan // pre-resolved at init time when map value type is known
 }
 
 // applyTag parses the struct tag on m and fills in its configuration.
@@ -88,7 +74,7 @@ func parseStructFields(typ reflect.Type, tagName string) (
 	inheritedKeys = make([]string, 0, n)
 	inherited = make(map[string]*fieldMeta, n)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sf := typ.Field(i)
 		m := &fieldMeta{field: &sf, index: []int{i}}
 		applyTag(m, tagName)
@@ -104,7 +90,7 @@ func parseStructFields(typ reflect.Type, tagName string) (
 			direct[m.key] = m
 		}
 
-		if sf.Anonymous {
+		if canPromoteThrough(&sf) {
 			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
 				inheritedKeys = append(inheritedKeys, key)
 				inherited[key] = detail
@@ -113,6 +99,19 @@ func parseStructFields(typ reflect.Type, tagName string) (
 		}
 	}
 	return
+}
+
+// lookupField finds the field for key; a direct field outranks a promoted one.
+func lookupField(direct, inherited map[string]*fieldMeta, key string) *fieldMeta {
+	if m := direct[key]; m != nil {
+		return m
+	}
+	return inherited[key]
+}
+
+// canPromoteThrough reports whether fields promoted via sf can be set; reflect cannot allocate through an unexported embedded pointer.
+func canPromoteThrough(sf *reflect.StructField) bool {
+	return sf.Anonymous && (sf.IsExported() || sf.Type.Kind() != reflect.Pointer)
 }
 
 // parseNestedFields recursively collects promoted fields from an embedded struct.
@@ -130,7 +129,7 @@ func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string
 	// ambiguous tracks keys that appeared more than once (collision → skip).
 	ambiguous := make(map[string]bool)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sf := typ.Field(i)
 		idx := make([]int, len(index)+1)
 		copy(idx, index)
@@ -150,7 +149,7 @@ func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string
 			continue
 		}
 		result[m.key] = m
-		if sf.Anonymous {
+		if canPromoteThrough(&sf) {
 			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
 				if ambiguous[key] {
 					continue
@@ -184,9 +183,13 @@ func fieldByIndexInit(v reflect.Value, index []int) reflect.Value {
 
 // fieldSetZero sets a nested field to its zero value, ignoring nil-pointer traversal errors.
 func fieldSetZero(v reflect.Value, index []int) {
+	if len(index) == 1 {
+		v.Field(index[0]).SetZero()
+		return
+	}
 	f, err := v.FieldByIndexErr(index)
 	if err == nil && f.IsValid() {
-		f.Set(reflect.Zero(f.Type()))
+		f.SetZero()
 	}
 }
 

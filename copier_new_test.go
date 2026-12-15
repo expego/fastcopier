@@ -114,7 +114,6 @@ func TestClone_NilPointer(t *testing.T) {
 
 func TestMap_Error(t *testing.T) {
 	type Src struct{ Ch chan int }
-	type Dst struct{ Ch chan int }
 	src := []Src{{Ch: make(chan int)}}
 	// chan fields are copyable (chanPlan), so use a truly incompatible type.
 	type DstBad struct{ Ch string }
@@ -141,8 +140,8 @@ func TestFieldByIndexInit_NilEmbedded(t *testing.T) {
 	if dst.Inner == nil {
 		t.Fatal("expected Inner to be initialised")
 	}
-	if dst.Inner.Value != 7 {
-		t.Fatalf("expected Value=7, got %d", dst.Inner.Value)
+	if dst.Value != 7 {
+		t.Fatalf("expected Value=7, got %d", dst.Value)
 	}
 }
 
@@ -161,32 +160,8 @@ func TestFieldSetZero_NilEmbedded(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Inner is nil in src; dst.Inner.Value should be zeroed (fieldSetZero path).
-	if dst.Inner != nil && dst.Inner.Value != 0 {
-		t.Fatalf("expected Value=0 after nil-src embedded, got %d", dst.Inner.Value)
-	}
-}
-
-// ── 5.9: CircularRefSkip policy ───────────────────────────────────────────────
-
-func TestCircularRefSkip(t *testing.T) {
-	type Node struct {
-		Val  int
-		Next *Node
-	}
-	n := &Node{Val: 1}
-	n.Next = n // cycle
-
-	var dst Node
-	err := fastcopier.Copy(&dst, n, fastcopier.WithCircularReferencePolicy(fastcopier.CircularRefSkip))
-	if err != nil {
-		t.Fatalf("expected no error with CircularRefSkip, got %v", err)
-	}
-	// The first level copies fine; the back-pointer (cycle) is set to nil.
-	if dst.Val != 1 {
-		t.Fatalf("expected Val=1, got %d", dst.Val)
-	}
-	if dst.Next != nil && dst.Next.Next != nil {
-		t.Fatal("expected cycle to be broken (back-pointer nil)")
+	if dst.Inner != nil && dst.Value != 0 {
+		t.Fatalf("expected Value=0 after nil-src embedded, got %d", dst.Value)
 	}
 }
 

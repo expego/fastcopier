@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -12,49 +13,21 @@ type Node struct {
 	Next  *Node
 }
 
-func TestCopyCircularReferenceSelfReferencing(t *testing.T) {
-	src := &Node{Value: 1}
-	src.Next = src // Self-referencing
+func TestCopyCircularReference(t *testing.T) {
+	for n := 1; n <= 3; n++ {
+		first := &Node{Value: 1}
+		last := first
+		for i := 2; i <= n; i++ {
+			last.Next = &Node{Value: i}
+			last = last.Next
+		}
+		last.Next = first
 
-	var dst Node
-	err := Copy(&dst, src)
-	if err == nil {
-		t.Fatal("Expected circular reference error, got nil")
-	}
-	if !strings.Contains(err.Error(), "circular reference") {
-		t.Errorf("Expected circular reference error, got: %v", err)
-	}
-}
-
-func TestCopyCircularReferenceMutual(t *testing.T) {
-	// Create a circular reference through a chain
-	node1 := &Node{Value: 1}
-	node2 := &Node{Value: 2}
-	node3 := &Node{Value: 3}
-
-	node1.Next = node2
-	node2.Next = node3
-	node3.Next = node1 // Circular back to node1
-
-	var dst Node
-	err := Copy(&dst, node1)
-	if err == nil {
-		t.Error("Expected circular reference error, got nil")
-	}
-	if err != nil && !strings.Contains(err.Error(), "circular reference") {
-		t.Errorf("Expected circular reference error, got: %v", err)
-	}
-}
-
-func TestCopyCircularReferenceInSlice(t *testing.T) {
-	src := &Node{Value: 1}
-	src.Next = &Node{Value: 2}
-	src.Next.Next = src // Circular through slice
-
-	var dst Node
-	err := Copy(&dst, src)
-	if err == nil {
-		t.Error("Expected circular reference error, got nil")
+		var dst Node
+		err := Copy(&dst, first)
+		if !errors.Is(err, ErrCircularReference) || !strings.Contains(err.Error(), "circular reference") {
+			t.Errorf("ring of %d: got %v, want a circular reference error", n, err)
+		}
 	}
 }
 
@@ -78,7 +51,7 @@ func TestCopyEmbeddedStruct(t *testing.T) {
 	}
 
 	src := Source{
-		Base:  Base{ID: 1, Name: "John"},
+		ID: 1, Name: "John",
 		Email: "john@example.com",
 	}
 
@@ -116,7 +89,7 @@ func TestCopyEmbeddedStructBothSides(t *testing.T) {
 	}
 
 	src := Source{
-		Base:  Base{ID: 1, Name: "John"},
+		ID: 1, Name: "John",
 		Email: "john@example.com",
 	}
 
@@ -172,11 +145,11 @@ func TestCopyEmbeddedStructNameCollision(t *testing.T) {
 
 func TestCopyInterfaceField(t *testing.T) {
 	type Source struct {
-		Value interface{}
+		Value any
 	}
 
 	type Destination struct {
-		Value interface{}
+		Value any
 	}
 
 	src := Source{Value: "test string"}
@@ -194,11 +167,11 @@ func TestCopyInterfaceField(t *testing.T) {
 
 func TestCopyNilInterface(t *testing.T) {
 	type Source struct {
-		Value interface{}
+		Value any
 	}
 
 	type Destination struct {
-		Value interface{}
+		Value any
 	}
 
 	src := Source{Value: nil}
@@ -220,11 +193,11 @@ func TestCopyInterfaceWithStruct(t *testing.T) {
 	}
 
 	type Source struct {
-		Value interface{}
+		Value any
 	}
 
 	type Destination struct {
-		Value interface{}
+		Value any
 	}
 
 	src := Source{Value: Inner{Name: "test"}}

@@ -9,11 +9,11 @@ import (
 )
 
 func init() {
-	fastcopier.RegisterCopier(CopyUserEntityToUserDTO)
+	fastcopier.RegisterTaggedCopier(CopyUserEntityToUserDTO, "fastcopier")
 }
 
 // CopyUserEntityToUserDTO copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterCopier so that
+// It is auto-registered with fastcopier.RegisterTaggedCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyUserEntityToUserDTO(dst *UserDTO, src *UserEntity) error {
