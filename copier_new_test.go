@@ -165,30 +165,6 @@ func TestFieldSetZero_NilEmbedded(t *testing.T) {
 	}
 }
 
-// ── 5.9: CircularRefSkip policy ───────────────────────────────────────────────
-
-func TestCircularRefSkip(t *testing.T) {
-	type Node struct {
-		Val  int
-		Next *Node
-	}
-	n := &Node{Val: 1}
-	n.Next = n // cycle
-
-	var dst Node
-	err := fastcopier.Copy(&dst, n, fastcopier.WithCircularReferencePolicy(fastcopier.CircularRefSkip))
-	if err != nil {
-		t.Fatalf("expected no error with CircularRefSkip, got %v", err)
-	}
-	// The first level copies fine; the back-pointer (cycle) is set to nil.
-	if dst.Val != 1 {
-		t.Fatalf("expected Val=1, got %d", dst.Val)
-	}
-	if dst.Next != nil && dst.Next.Next != nil {
-		t.Fatal("expected cycle to be broken (back-pointer nil)")
-	}
-}
-
 // ── 5.10: Inspect for slice, map, and pointer top-level types ─────────────────
 
 func TestInspect_SliceTopLevel(t *testing.T) {

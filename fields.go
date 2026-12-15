@@ -29,16 +29,6 @@ func (m *fieldMeta) markDone() {
 	}
 }
 
-// slimFieldMeta is a lightweight field descriptor used for map↔struct operations.
-type slimFieldMeta struct {
-	fieldType  reflect.Type
-	key        string
-	required   bool
-	nilOnZero  bool
-	index      []int
-	cachedPlan plan // pre-resolved at init time when map value type is known
-}
-
 // applyTag parses the struct tag on m and fills in its configuration.
 func applyTag(m *fieldMeta, tagName string) {
 	tagValue, ok := m.field.Tag.Lookup(tagName)
@@ -109,6 +99,14 @@ func parseStructFields(typ reflect.Type, tagName string) (
 		}
 	}
 	return
+}
+
+// lookupField finds the field for key; a direct field outranks a promoted one.
+func lookupField(direct, inherited map[string]*fieldMeta, key string) *fieldMeta {
+	if m := direct[key]; m != nil {
+		return m
+	}
+	return inherited[key]
 }
 
 // canPromoteThrough reports whether fields promoted via sf can be set; reflect cannot allocate through an unexported embedded pointer.

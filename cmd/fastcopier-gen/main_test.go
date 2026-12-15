@@ -194,51 +194,24 @@ func TestLoadPackage_NoPackage(t *testing.T) {
 	}
 }
 
-func TestLookupStruct_Found(t *testing.T) {
-	dir := makeTmpPkg(t, `package mypkg
+func TestLookupStruct(t *testing.T) {
+	pkg, err := loadPackage(makeTmpPkg(t, `package mypkg
 
 type Foo struct{ X int }
 type Bar struct{ Y string }
-`)
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatalf("loadPackage: %v", err)
-	}
-	named := lookupStruct(pkg.scope, "Foo")
-	if named == nil {
-		t.Fatal("lookupStruct(Foo) returned nil")
-	}
-	if named.Obj().Name() != "Foo" {
-		t.Errorf("name = %q, want Foo", named.Obj().Name())
-	}
-}
-
-func TestLookupStruct_NotFound(t *testing.T) {
-	dir := makeTmpPkg(t, `package mypkg
-
-type Foo struct{ X int }
-`)
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatalf("loadPackage: %v", err)
-	}
-	if got := lookupStruct(pkg.scope, "NoSuchType"); got != nil {
-		t.Errorf("lookupStruct(NoSuchType) = %v, want nil", got)
-	}
-}
-
-func TestLookupStruct_NotAStruct(t *testing.T) {
-	dir := makeTmpPkg(t, `package mypkg
-
 type MyInt int
-`)
-	pkg, err := loadPackage(dir)
+func Helper() {}
+`))
 	if err != nil {
 		t.Fatalf("loadPackage: %v", err)
 	}
-	// MyInt is a Named type but not a struct — should return nil.
-	if got := lookupStruct(pkg.scope, "MyInt"); got != nil {
-		t.Errorf("lookupStruct(MyInt) = %v, want nil", got)
+	if named := lookupStruct(pkg.scope, "Foo"); named == nil || named.Obj().Name() != "Foo" {
+		t.Errorf("lookupStruct(Foo) = %v", named)
+	}
+	for _, name := range []string{"NoSuchType", "MyInt", "Helper"} {
+		if got := lookupStruct(pkg.scope, name); got != nil {
+			t.Errorf("lookupStruct(%s) = %v, want nil: not a struct type", name, got)
+		}
 	}
 }
 
@@ -294,35 +267,11 @@ type Dst struct {
 
 // ── generate integration tests ────────────────────────────────────────────────
 
-// testGenerate is a helper that generates code for the given Go source and
-// returns the output as a string.
+// testGenerate returns the code generated for same-type copiers of typeNames.
 func testGenerate(t *testing.T, src string, typeNames ...string) string {
 	t.Helper()
-	dir := makeTmpPkg(t, src)
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatalf("loadPackage: %v", err)
-	}
-	return testGenerateFromPkg(t, pkg, typeNames...)
-}
-
-// testGenerateFromPkg generates code from a pre-loaded package.
-func testGenerateFromPkg(t *testing.T, pkg *pkgInfo, typeNames ...string) string {
-	t.Helper()
-	var pairs []typePair
-	for _, name := range typeNames {
-		tp := lookupStruct(pkg.scope, name)
-		if tp == nil {
-			t.Fatalf("type %q not found", name)
-		}
-		pairs = append(pairs, typePair{Dst: tp, Src: tp, SameType: true})
-	}
-
-	out, err := generate(pkg, pairs)
-	if err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	return string(out)
+	code, _ := genWithWarnings(t, src, typeNames...)
+	return code
 }
 
 func TestGenerate_FlatFields(t *testing.T) {
@@ -369,124 +318,41 @@ func TestGenerate_FlatTypesNeedingEngineSemanticsStayRegistered(t *testing.T) {
 	}
 }
 
-func TestGenerate_SliceFlatField(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type WithSlice struct {
-	Items []int
-}
-`, "WithSlice")
-
-	// Flat slice uses builtin copy.
-	if !strings.Contains(out, "copy(dst.Items, src.Items)") {
-		t.Errorf("expected copy() call for flat slice, got:\n%s", out)
+// One case per statement shape. Strings must name a field or local: the file template prints the copier names itself.
+func TestGenerate_FieldStatements(t *testing.T) {
+	const (
+		flat   = "type In struct{ V int }\n"
+		nested = "type In struct{ V []int }\n"
+	)
+	tests := []struct {
+		name, decls, want string
+		types             []string // default T
+	}{
+		{name: "flat slice", decls: "type T struct{ F []int }", want: "copy(dst.F, src.F)"},
+		{name: "slice of another package's type", decls: "import \"time\"\ntype T struct{ F []time.Duration }", want: "make([]time.Duration, len(src.F))"},
+		{name: "flat map", decls: "type T struct{ F map[string]int }", want: "to[k] = v"},
+		{name: "map of non-flat values", decls: "type T struct{ F map[string][]int }", want: "genrt.CopyInto(c, &dstVal, &v)"},
+		{name: "pointer to flat", decls: "type T struct{ F *int }", want: "v := *src.F"},
+		{name: "chan", decls: "type T struct{ F chan int }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
+		// A flat element type is bulk-copied even when it has its own copier.
+		{name: "slice of known flat struct", decls: flat + "type T struct{ F []In }", want: "copy(to, src.F)", types: []string{"In", "T"}},
+		{name: "slice of known struct", decls: nested + "type T struct{ F []In }", want: "CopyInToIn(&to[i], &from[i])", types: []string{"In", "T"}},
+		{name: "slice of unknown struct", decls: nested + "type T struct{ F []In }", want: "genrt.CopyInto(c, &to[i], &from[i])"},
+		{name: "pointer to known flat struct", decls: flat + "type T struct{ F *In }", want: "CopyInToIn(to, src.F)", types: []string{"In", "T"}},
+		{name: "pointer to unknown struct", decls: nested + "type T struct{ F *In }", want: "genrt.CopyInto(c, to, src.F)"},
+		{name: "known struct", decls: nested + "type T struct{ F In }", want: "CopyInToIn(&dst.F, &src.F)", types: []string{"In", "T"}},
+		{name: "unknown struct", decls: nested + "type T struct{ F In }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
 	}
-}
-
-func TestGenerate_MapFlatField(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type WithMap struct {
-	Tags map[string]int
-}
-`, "WithMap")
-
-	// Flat map uses direct value assignment in range.
-	if !strings.Contains(out, "to[k] = v") {
-		t.Errorf("expected direct map value assignment, got:\n%s", out)
-	}
-}
-
-func TestGenerate_MapComplexField(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type WithComplexMap struct {
-	Data map[string][]int
-}
-`, "WithComplexMap")
-
-	// Complex map value uses fastcopier fallback.
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for complex map, got:\n%s", out)
-	}
-}
-
-func TestGenerate_PointerFlatField(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type WithPtr struct {
-	Count *int
-}
-`, "WithPtr")
-
-	// Flat pointer: dereference copy.
-	if !strings.Contains(out, "v := *src.Count") {
-		t.Errorf("expected dereference copy for flat pointer, got:\n%s", out)
-	}
-}
-
-func TestGenerate_FallbackField(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type WithChan struct {
-	Ch chan int
-}
-`, "WithChan")
-
-	// Channel (kindFallback) uses fastcopier.Copy.
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for chan field, got:\n%s", out)
-	}
-}
-
-func TestGenerate_SliceStructKnownType(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type Item struct {
-	V int
-}
-type WithItems struct {
-	Items []Item
-}
-`, "Item", "WithItems")
-
-	// Slice of known struct type uses generated copy function.
-	if !strings.Contains(out, "CopyItemToItem") {
-		t.Errorf("expected CopyItemToItem call for []Item, got:\n%s", out)
-	}
-}
-
-func TestGenerate_PointerKnownType(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type Child struct {
-	V int
-}
-type Parent struct {
-	Child *Child
-}
-`, "Child", "Parent")
-
-	// Pointer to known struct type uses generated copy function.
-	if !strings.Contains(out, "CopyChildToChild") {
-		t.Errorf("expected CopyChildToChild for *Child field, got:\n%s", out)
-	}
-}
-
-func TestGenerate_StructKnownType(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type Inner struct {
-	V []int
-}
-type Outer struct {
-	Inner Inner
-}
-`, "Inner", "Outer")
-
-	// Known non-flat struct field uses generated copy function.
-	if !strings.Contains(out, "CopyInnerToInner") {
-		t.Errorf("expected CopyInnerToInner for Inner field, got:\n%s", out)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			names := tc.types
+			if names == nil {
+				names = []string{"T"}
+			}
+			if out := testGenerate(t, "package mypkg\n"+tc.decls, names...); !strings.Contains(out, tc.want) {
+				t.Errorf("missing %q in:\n%s", tc.want, out)
+			}
+		})
 	}
 }
 
@@ -519,7 +385,7 @@ type UserDTO struct {
 	code := string(out)
 
 	// Function name should reflect Src→Dst.
-	if !strings.Contains(code, "CopyUserEntityToUserDTO") {
+	if !strings.Contains(code, "func CopyUserEntityToUserDTO(dst *UserDTO, src *UserEntity) error") {
 		t.Errorf("expected CopyUserEntityToUserDTO, got:\n%s", code)
 	}
 	// Only shared fields (Name, Email) should appear.
@@ -532,78 +398,6 @@ type UserDTO struct {
 	// Age is not in UserDTO and should NOT appear.
 	if strings.Contains(code, "Age") {
 		t.Error("Age should not appear in cross-type output (not in dst)")
-	}
-}
-
-func TestGenerate_StructUnknownType(t *testing.T) {
-	// Non-flat struct field where only the outer type is generated (not the inner).
-	// The field should fall back to fastcopier.Copy.
-	out := testGenerate(t, `package mypkg
-
-type Inner struct {
-	Nested []int
-}
-type Outer struct {
-	Inner Inner
-}
-`, "Outer") // Inner is NOT in the pairs, so it's unknown.
-
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for unknown struct field, got:\n%s", out)
-	}
-}
-
-func TestGenerate_SliceStructUnknownType(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type Item struct {
-	Tags []string
-}
-type WithItems struct {
-	Items []Item
-}
-`, "WithItems") // Item is NOT in pairs → fallback copy in loop.
-
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for unknown []struct, got:\n%s", out)
-	}
-}
-
-func TestGenerate_PointerUnknownStructType(t *testing.T) {
-	out := testGenerate(t, `package mypkg
-
-type Child struct {
-	Tags []string
-}
-type Parent struct {
-	Child *Child
-}
-`, "Parent") // Child is NOT in pairs → fall back for unknown non-flat pointer.
-
-	if !strings.Contains(out, "fastcopier.Copy") {
-		t.Errorf("expected fastcopier.Copy fallback for *UnknownStruct, got:\n%s", out)
-	}
-}
-
-// TestGenerate_SliceStructNonFlatKnownType exercises sliceStructLines with a
-// non-flat struct element type that IS in the known-types set.  This covers the
-// "g.knownTypes[elemName] == true" branch of sliceStructLines.
-func TestGenerate_SliceStructNonFlatKnownType(t *testing.T) {
-	// Item has a slice field → non-flat → []Item uses kindSliceStruct.
-	// Both Item and Container are in the generated set → known type path.
-	out := testGenerate(t, `package mypkg
-
-type Item struct {
-	Tags []string
-}
-type Container struct {
-	Items []Item
-}
-`, "Item", "Container")
-
-	// Loop should use the generated CopyItemToItem helper, not fastcopier.
-	if !strings.Contains(out, "CopyItemToItem") {
-		t.Errorf("expected CopyItemToItem for non-flat []Item (known type), got:\n%s", out)
 	}
 }
 
@@ -653,47 +447,6 @@ func TestGenerate_SameTypeShadowedKeyLeftToEngine(t *testing.T) {
 	}
 	if !strings.Contains(warn.String(), "share one key") {
 		t.Errorf("warning = %q", warn.String())
-	}
-}
-
-// TestLookupStruct_FunctionName covers the !ok branch in lookupStruct when the
-// looked-up name resolves to a non-Named type (e.g. a function).
-func TestLookupStruct_FunctionName(t *testing.T) {
-	dir := makeTmpPkg(t, `package mypkg
-
-func Helper() {}
-`)
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatalf("loadPackage: %v", err)
-	}
-	// "Helper" is a function, not a Named struct type → should return nil.
-	if got := lookupStruct(pkg.scope, "Helper"); got != nil {
-		t.Errorf("lookupStruct(Helper) = %v, want nil", got)
-	}
-}
-
-// TestTypeStr_ExternalPackage exercises the external-package qualifier branch
-// of typeStr (p.Path() != g.pkg.path → return p.Name()).
-// []time.Duration is a flat slice whose element type comes from an external
-// package; sliceFlatLines calls g.typeStr(t) for the make() expression.
-func TestTypeStr_ExternalPackage(t *testing.T) {
-	dir := makeTmpPkg(t, `package mypkg
-
-import "time"
-
-type WithDurations struct {
-	Items []time.Duration
-}
-`)
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatalf("loadPackage: %v", err)
-	}
-	out := testGenerateFromPkg(t, pkg, "WithDurations")
-	// sliceFlatLines uses g.typeStr([]time.Duration) → "[]time.Duration".
-	if !strings.Contains(out, "time.Duration") {
-		t.Errorf("expected 'time.Duration' in generated code (external pkg qualifier), got:\n%s", out)
 	}
 }
 
@@ -838,7 +591,7 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 			if strings.Contains(code, "CopyTToT") {
 				t.Errorf("T must not be generated:\n%s", code)
 			}
-			if !strings.Contains(warn, "T") || !strings.Contains(warn, tc.reason) {
+			if !strings.Contains(warn, "skipping T -> T") || !strings.Contains(warn, tc.reason) {
 				t.Errorf("warning %q must name T and mention %q", warn, tc.reason)
 			}
 		})

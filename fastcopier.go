@@ -15,13 +15,6 @@ var ctxPool = sync.Pool{
 	},
 }
 
-// mergeCtxPool reuses Context objects for Merge (SkipZeroFields=true) calls.
-var mergeCtxPool = sync.Pool{
-	New: func() any {
-		return newContext()
-	},
-}
-
 // maxPooledMemo caps the sharing memo a pooled Context keeps between calls.
 const maxPooledMemo = 1024
 
@@ -180,12 +173,9 @@ func Copy(dst, src any, options ...Option) error {
 	}
 
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	if err != nil {
-		ctx.reset()
-		ctxPool.Put(ctx)
-		return err
+	if err == nil {
+		err = plan.Copy(dstVal, srcVal, ctx)
 	}
-	err = plan.Copy(dstVal, srcVal, ctx)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -219,12 +209,9 @@ func copyFreshResolved(dstVal, srcVal reflect.Value, dstType reflect.Type, optio
 	}
 
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	if err != nil {
-		ctx.reset()
-		ctxPool.Put(ctx)
-		return err
+	if err == nil {
+		err = ctx.copyDetached(plan, dstVal, srcVal)
 	}
-	err = ctx.copyDetached(plan, dstVal, srcVal)
 	ctx.reset()
 	ctxPool.Put(ctx)
 	return err
@@ -260,14 +247,7 @@ func runEntryFresh(e *tableEntry, dst, src reflect.Value) error {
 	return err
 }
 
-// validateAndDeref performs the pre-flight checks shared by Copy and Merge:
-//   - both dst and src must be non-nil
-//   - dst must be a non-nil pointer
-//   - src must be non-nil (if a pointer)
-//   - src is dereferenced once so callers always receive a non-pointer srcVal
-//
-// On success it returns the dereferenced dst value, the dereferenced src value,
-// and the element type of dst. On failure it returns a descriptive wrapped error.
+// validateAndDeref checks a root (dst, src) pair and dereferences both sides once; dstType is dst's element type.
 func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType reflect.Type, err error) {
 	if dst == nil || src == nil {
 		err = fmt.Errorf("%w: source and destination must be non-nil", ErrValueInvalid)
@@ -300,12 +280,8 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 // It resets ALL fields to their defaults so that no stale state leaks between calls.
 func (ctx *Context) reset() {
 	ctx.nPtr, ctx.nAgg = 0, 0
-	for k := range ctx.visited {
-		delete(ctx.visited, k)
-	}
-	for k := range ctx.visitedAgg {
-		delete(ctx.visitedAgg, k)
-	}
+	clear(ctx.visited)
+	clear(ctx.visitedAgg)
 	if len(ctx.memo) > maxPooledMemo {
 		ctx.memo = nil // don't pin a huge table in the pool
 	} else if len(ctx.memo) > 0 {
@@ -361,11 +337,9 @@ func WithTagName(tag string) Option {
 
 // WithFields restricts copying to only the named fields (matched by key after tag resolution).
 //
-// WARNING: WithFields bypasses the global plan cache on every call. Do NOT use it in
-// hot loops — each call rebuilds the field-filtered plan from scratch. For repeated
-// use with the same field set, call MustRegister (or Inspect) once at startup and
-// then use Copy without options; the cached plan already covers only the fields you
-// registered.
+// WARNING: WithFields bypasses the global plan cache, so every call rebuilds its plan.
+// Do NOT use it in hot loops, and note that MustRegister cannot help: a plan restricted
+// to some fields is never cached, and Copy without this option copies all fields.
 func WithFields(fields ...string) Option {
 	return func(ctx *Context) {
 		if len(fields) == 0 {
@@ -436,8 +410,8 @@ func cloneRegisteredCtx[T any](fn func(*T, *T, *Context) error, src T) (T, error
 // It is a generic convenience wrapper around Copy for the common []Src → []Dst
 // pattern, eliminating the need to pre-declare the destination slice.
 //
-// Note: passing options disables the global plan cache for this call (a fresh plan is
-// built each time). For hot-loop use, call MustRegister at startup and omit options.
+// Options work as for Copy; WithFields, WithTagName and WithGlobalCache(false) bypass the
+// global plan cache, so the plan is rebuilt on each call.
 //
 // Example:
 //
@@ -464,26 +438,22 @@ func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
 //	// existing.Name == "Alice", existing.Age == 30, existing.Email == "new@example.com"
 func Merge(dst, src any, options ...Option) error {
 	if len(options) == 0 {
-		// Fast path: use a dedicated pool for SkipZeroFields=true contexts,
-		// avoiding the []Option allocation that WithSkipZeroFields(true) would cause.
+		// Set the flag directly: building an option slice would allocate.
 		dstVal, srcVal, dstType, err := validateAndDeref(dst, src)
 		if err != nil {
 			return err
 		}
 
-		ctx := mergeCtxPool.Get().(*Context)
+		ctx := ctxPool.Get().(*Context)
 		ctx.SkipZeroFields = true
 		ctx.prepare()
 
 		plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-		if err != nil {
-			ctx.reset()
-			mergeCtxPool.Put(ctx)
-			return err
+		if err == nil {
+			err = plan.Copy(dstVal, srcVal, ctx)
 		}
-		err = plan.Copy(dstVal, srcVal, ctx)
 		ctx.reset()
-		mergeCtxPool.Put(ctx)
+		ctxPool.Put(ctx)
 		return err
 	}
 	opts := make([]Option, 0, len(options)+1)
@@ -506,15 +476,15 @@ func SetDefaultTagName(tag string) {
 			break
 		}
 	}
-	globalCache.clear() // drop plans keyed by the old generation
-	invalidatePlans()
+	resetPlans() // drop plans keyed by the old generation
 }
 
 // MustRegister pre-builds and validates the copy plan for the given (dst, src) type
 // pair, panicking if the plan cannot be constructed. Call this in init() or main()
 // to catch field mapping errors at startup rather than at runtime.
 //
-// It is a no-op if the plan is already cached from a previous call.
+// The plan is cached for later copies made with the same options. With WithFields,
+// WithTagName or WithGlobalCache(false) it is only validated, never cached.
 //
 // Example:
 //
@@ -535,8 +505,7 @@ func MustRegister(dst, src any, options ...Option) {
 // operations at startup rather than at runtime.
 //
 // Note: because WithFields bypasses the global plan cache, callers still pay
-// plan-build cost on each Copy call that uses WithFields. For hot paths, consider
-// pre-registering the full plan with MustRegister and avoiding WithFields at runtime.
+// plan-build cost on each Copy call that uses WithFields. Avoid it on hot paths.
 //
 // Example:
 //
@@ -552,7 +521,4 @@ func MustRegisterWithFields(dst, src any, fields ...string) {
 
 // ClearCache discards all cached copy plans. Useful in tests to force plan
 // rebuilds after changing options or tag names. Not needed in production.
-func ClearCache() {
-	globalCache.clear()
-	invalidatePlans()
-}
+func ClearCache() { resetPlans() }

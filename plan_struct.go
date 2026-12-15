@@ -2,22 +2,17 @@ package fastcopier
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 )
 
 // ── Struct → Struct ───────────────────────────────────────────────────────────
 
-// structPlan copies one struct to another by running a list of per-field plans.
-//
-// The four parsed field maps (srcDirect, srcInherited, dstDirect, dstInherited)
-// are stored here rather than re-computed on every Inspect call. They are
-// populated once during init and are read-only afterwards, so they are safe to
-// read from multiple goroutines without locking.
+// structPlan copies one struct to another field by field, or whole with its reference fields fixed up.
+// The parsed field maps stay for Inspect; they are read-only after init.
 type structPlan struct {
 	tagName      string
-	fields       []plan
+	fields       []*fieldPlan
 	deepFields   []*fieldPlan
 	dstSlices    []sliceField
 	srcSlices    []sliceField
@@ -124,16 +119,11 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
-	dstDirectKeys, mapDstDirect, dstInhKeys, mapDstInherited := parseStructFields(dstType, p.tagName)
-	srcDirectKeys, mapSrcDirect, srcInhKeys, mapSrcInherited := parseStructFields(srcType, p.tagName)
+	var dstDirectKeys, dstInhKeys, srcDirectKeys, srcInhKeys []string
+	dstDirectKeys, p.dstDirect, dstInhKeys, p.dstInherited = parseStructFields(dstType, p.tagName)
+	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
 
-	// Store parsed field maps for use by Inspect, avoiding a second parse there.
-	p.srcDirect = mapSrcDirect
-	p.srcInherited = mapSrcInherited
-	p.dstDirect = mapDstDirect
-	p.dstInherited = mapDstInherited
-
-	p.fields = make([]plan, 0, len(dstDirectKeys)+len(dstInhKeys))
+	p.fields = make([]*fieldPlan, 0, len(dstDirectKeys)+len(dstInhKeys))
 	p.dstSlices = collectSlices(dstType, nil, nil)
 	p.srcSlices = collectSlices(srcType, nil, nil)
 	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
@@ -153,16 +143,11 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dynFresh = p.freshOK && (p.assignWhole || p.pure)
 	p.pure = p.assignWhole || p.pure
 
-	for _, dm := range mapDstDirect {
-		if !dm.done && dm.required {
-			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, dstType, dm.field.Name)
-		}
-	}
-	for _, dm := range mapDstInherited {
-		if !dm.done && dm.required {
-			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, dstType, dm.field.Name)
+	for _, dstFields := range []map[string]*fieldMeta{p.dstDirect, p.dstInherited} {
+		for _, dm := range dstFields {
+			if !dm.done && dm.required {
+				return newRequiredFieldError(dstType, dm.field.Name)
+			}
 		}
 	}
 	return nil
@@ -176,22 +161,15 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		}
 	}
 
-	sm := p.srcDirect[key]
-	if sm == nil {
-		sm = p.srcInherited[key]
-	}
+	sm := lookupField(p.srcDirect, p.srcInherited, key)
 	if sm == nil || sm.ignored || sm.done || !sm.field.IsExported() {
 		return nil
 	}
 
-	dm := p.dstDirect[key]
-	if dm == nil {
-		dm = p.dstInherited[key]
-	}
+	dm := lookupField(p.dstDirect, p.dstInherited, key)
 	if dm == nil || dm.ignored || dm.done || !dm.field.IsExported() {
 		if sm.required {
-			return fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, srcType, sm.field.Name)
+			return newRequiredFieldError(srcType, sm.field.Name)
 		}
 		return nil
 	}
@@ -201,10 +179,8 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		return err
 	}
 	p.fields = append(p.fields, fp)
-	if p.freshOK {
-		if field, ok := fp.(*fieldPlan); ok && field.elem != nil {
-			p.addDeepField(field, dm.field.Type)
-		}
+	if p.freshOK && fp.elem != nil {
+		p.addDeepField(fp, dm.field.Type)
 	}
 	dm.markDone()
 	sm.markDone()
@@ -317,7 +293,7 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect
 	return false
 }
 
-func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (plan, error) {
+func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (*fieldPlan, error) {
 	df, sf := dm.field, sm.field
 
 	// Same type and flat: a direct Set is a correct deep copy, no inner plan needed.
@@ -334,44 +310,25 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)
 	if err != nil {
-		if !dm.required && !sm.required && !df.IsExported() {
-			return defaultSkipPlan, nil
-		}
-		// Wrap with field-level context, preserving the original error sentinel.
-		// Use errors.As to extract the underlying sentinel if it's already a CopyError.
+		// Keep only the sentinel of a nested CopyError; this level adds its own field context.
 		if ce, ok := errors.AsType[*CopyError](err); ok {
-			return nil, newFieldCopyError(ce.Err, srcStructType, dstStructType, sf.Name, df.Name)
+			err = ce.Err
 		}
 		return nil, newFieldCopyError(err, srcStructType, dstStructType, sf.Name, df.Name)
 	}
 	if ctx.IgnoreNonCopyableTypes && (sm.required || dm.required) {
 		if _, isSkip := cp.(skipPlan); isSkip {
 			if dm.required {
-				return nil, fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-					ErrFieldRequireCopying, dstStructType, dm.field.Name)
+				return nil, newRequiredFieldError(dstStructType, dm.field.Name)
 			}
-			return nil, fmt.Errorf("%w: struct field '%v[%s]' requires copying",
-				ErrFieldRequireCopying, srcStructType, sm.field.Name)
+			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
 	return makeFieldPlan(dm, sm, cp), nil
 }
 
-// makeFieldPlan builds a fieldPlan that copies a single field from src to dst.
-//
-// fieldMeta fields used:
-//   - dm.index, sm.index  — reflect index path to the field within its struct
-//   - dm.nilOnZero        — whether to nil the dst field when its value is zero
-//   - dm.key, sm.key      — tag-resolved names stored for Inspect/audit use
-//
-// fieldMeta fields intentionally ignored here (consulted earlier in buildFieldPlan):
-//   - dm/sm.required   — evaluated in init() and buildFieldPlan() before this call
-//   - dm/sm.ignored    — filtered out before makeFieldPlan is ever reached
-//   - dm/sm.renamed    — informational only; the resolved key is already in dm/sm.key
-//   - dm/sm.done       — managed by init() to prevent duplicate processing
-//   - dm/sm.field      — the reflect.StructField is only needed for type resolution
-//     and error messages in buildFieldPlan, not at copy time
-func makeFieldPlan(dm, sm *fieldMeta, cp plan) plan {
+// makeFieldPlan builds the copy step for one field pair; callers have already applied the skip and required tags.
+func makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 	return &fieldPlan{
 		elem:         cp,
 		dstIndex:     dm.index,

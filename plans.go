@@ -90,11 +90,12 @@ func typeID(t reflect.Type) uint32 {
 	return nextType
 }
 
-func (ctx *Context) cycle() (skip bool, err error) {
+// cycle applies the caller's policy to a cycle through what.
+func (ctx *Context) cycle(what string) (skip bool, err error) {
 	if ctx.CircularRef == CircularRefSkip {
 		return true, nil
 	}
-	return false, fmt.Errorf("%w: pointer cycle", ErrCircularReference)
+	return false, fmt.Errorf("%w: %s cycle", ErrCircularReference, what)
 }
 
 func (ctx *Context) onPath(key ptrKey) bool {
@@ -108,12 +109,9 @@ func (ctx *Context) onPath(key ptrKey) bool {
 
 // enterPtr marks a non-nil src pointer as in progress; callers must defer leavePtr(key) unless skip or err is set.
 func (ctx *Context) enterPtr(src reflect.Value, typ uint32) (key ptrKey, skip bool, err error) {
-	if src.IsNil() {
-		return ptrKey{}, false, nil
-	}
 	key = ptrKey{src.Pointer(), typ}
 	if ctx.onPath(key) || ctx.visited[key] {
-		skip, err = ctx.cycle()
+		skip, err = ctx.cycle("pointer")
 		return key, skip, err
 	}
 	if ctx.nPtr < maxPathDepth {
@@ -161,23 +159,20 @@ type aggKey struct {
 }
 
 // enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
-func (ctx *Context) enterAgg(key aggKey) (aggKey, bool, error) {
+func (ctx *Context) enterAgg(key aggKey) (skip bool, err error) {
 	if ctx.aggOnPath(key) {
-		if ctx.CircularRef == CircularRefSkip {
-			return key, true, nil
-		}
-		return key, false, fmt.Errorf("%w: map or slice cycle", ErrCircularReference)
+		return ctx.cycle("map or slice")
 	}
 	if ctx.nAgg < maxPathDepth {
 		ctx.aggPath[ctx.nAgg] = key
 		ctx.nAgg++
-		return key, false, nil
+		return false, nil
 	}
 	if ctx.visitedAgg == nil {
 		ctx.visitedAgg = make(map[aggKey]struct{}, 4)
 	}
 	ctx.visitedAgg[key] = struct{}{}
-	return key, false, nil
+	return false, nil
 }
 
 func (ctx *Context) aggOnPath(key aggKey) bool {
@@ -241,22 +236,20 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if p.share {
 		return p.copyShared(dst, src, ctx)
 	}
+	if src.IsNil() {
+		dst.SetZero()
+		return nil
+	}
 	key, skip, err := ctx.enterPtr(src, p.src)
 	if err != nil {
 		return err
 	}
 	if skip {
-		dst.Set(reflect.Zero(dst.Type()))
+		dst.SetZero()
 		return nil
 	}
-	if !src.IsNil() {
-		defer ctx.leavePtr(key)
-	}
+	defer ctx.leavePtr(key)
 	src = src.Elem()
-	if !src.IsValid() {
-		dst.Set(reflect.Zero(dst.Type()))
-		return nil
-	}
 	if !dst.IsNil() && ctx.SkipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
@@ -314,22 +307,20 @@ type derefPlan struct {
 }
 
 func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if src.IsNil() {
+		dst.SetZero()
+		return nil
+	}
 	key, skip, err := ctx.enterPtr(src, p.src)
 	if err != nil {
 		return err
 	}
 	if skip {
-		dst.Set(reflect.Zero(dst.Type()))
+		dst.SetZero()
 		return nil
 	}
-	if !src.IsNil() {
-		defer ctx.leavePtr(key)
-	}
+	defer ctx.leavePtr(key)
 	src = src.Elem()
-	if !src.IsValid() {
-		dst.Set(reflect.Zero(dst.Type()))
-		return nil
-	}
 	return p.elem.Copy(dst, src, ctx)
 }
 
@@ -427,8 +418,6 @@ func (ctx *Context) copyDetached(p plan, dst, src reflect.Value) error {
 // ifaceSrcPlan copies from an interface src to a concrete dst.
 type ifaceSrcPlan struct{}
 
-func (p *ifaceSrcPlan) init(_ *Context, _, _ reflect.Type) error { return nil }
-
 func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	for src.Kind() == reflect.Interface {
 		src = src.Elem()
@@ -446,8 +435,6 @@ func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 // ifaceDstPlan copies a concrete src into an interface dst (clones the value first).
 type ifaceDstPlan struct{}
-
-func (p *ifaceDstPlan) init(_ *Context, _, _ reflect.Type) error { return nil }
 
 func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {

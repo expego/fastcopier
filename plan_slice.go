@@ -35,7 +35,8 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 
 	if p.track && srcLen > 0 && src.Kind() == reflect.Slice {
-		key, skip, err := ctx.enterAgg(aggKeyOf(src))
+		key := aggKeyOf(src)
+		skip, err := ctx.enterAgg(key)
 		if err != nil {
 			return err
 		}
@@ -185,10 +186,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	if dstType.Kind() == reflect.Slice {
 		p.empty = reflect.MakeSlice(dstType, 0, 0)
 	}
-	// Bulk-copy path: same element type and flat (no heap-allocated fields).
-	// This covers scalars (string, int, float64, …), flat arrays, and flat structs.
-	// reflect.Copy is equivalent to a single memcpy of the backing array, which is a
-	// correct deep copy when the element type contains no pointers.
+	// Flat elements hold no references, so one reflect.Copy of the array is a correct deep copy.
 	if dstElem == srcElem && isFlatType(srcElem) &&
 		!typeHasTag(srcElem, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
 		p.bulkCopy = true

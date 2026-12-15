@@ -6,6 +6,12 @@ import (
 	"testing"
 )
 
+// Delete undoes a registration so tests do not affect each other.
+func (r *registry) Delete(k customKey) {
+	r.m.Delete(k)
+	resetPlans()
+}
+
 // ── RegisterCopier tests ──────────────────────────────────────────────────────
 
 type regSrc struct{ X, Y int }

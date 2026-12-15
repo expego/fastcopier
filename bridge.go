@@ -13,8 +13,10 @@ func init() {
 	genbridge.CopyInto = copyInto
 	genbridge.EnterPtr = enterPtr
 	genbridge.LeavePtr = leavePtr
-	genbridge.EnterAgg = enterAggHook
-	genbridge.LeaveAgg = leaveAggHook
+	genbridge.EnterAgg = func(c *Context, ptr uintptr, n int, kind reflect.Kind) (bool, error) {
+		return c.enterAgg(aggKey{ptr, n, kind})
+	}
+	genbridge.LeaveAgg = func(c *Context, ptr uintptr, n int, kind reflect.Kind) { c.leaveAgg(aggKey{ptr, n, kind}) }
 	genbridge.StorePlan = storePlan
 }
 
@@ -27,7 +29,7 @@ func enterPtr(c *Context, p any) (skip bool, err error) {
 	}
 	key := ptrKey{v.Pointer(), typeID(v.Type())}
 	if c.onPath(key) || c.visited[key] {
-		return c.cycle()
+		return c.cycle("pointer")
 	}
 	if c.visited == nil {
 		c.visited = make(map[ptrKey]bool, 4)
@@ -40,15 +42,6 @@ func leavePtr(c *Context, p any) {
 	if v := reflect.ValueOf(p); v.Kind() == reflect.Pointer && !v.IsNil() {
 		delete(c.visited, ptrKey{v.Pointer(), typeID(v.Type())})
 	}
-}
-
-func enterAggHook(c *Context, ptr uintptr, n int, kind reflect.Kind) (skip bool, err error) {
-	_, skip, err = c.enterAgg(aggKey{ptr: ptr, n: n, kind: kind})
-	return skip, err
-}
-
-func leaveAggHook(c *Context, ptr uintptr, n int, kind reflect.Kind) {
-	c.leaveAgg(aggKey{ptr: ptr, n: n, kind: kind})
 }
 
 // storePlan spells out the plan interface because genrt asserts this exact func type and cannot name plan.

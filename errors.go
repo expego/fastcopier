@@ -68,3 +68,8 @@ func newCopyError(err error, srcType, dstType reflect.Type) *CopyError {
 func newFieldCopyError(err error, srcType, dstType reflect.Type, srcField, dstField string) *CopyError {
 	return &CopyError{Err: err, SrcType: srcType.String(), DstType: dstType.String(), SrcField: srcField, DstField: dstField}
 }
+
+// newRequiredFieldError reports that a field tagged required cannot be copied.
+func newRequiredFieldError(structType reflect.Type, field string) error {
+	return fmt.Errorf("%w: struct field '%v[%s]' requires copying", ErrFieldRequireCopying, structType, field)
+}
