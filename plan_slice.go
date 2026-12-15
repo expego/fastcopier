@@ -8,6 +8,8 @@ type slicePlan struct {
 	fresh    freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
 	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer
+	nested   bool          // dst's elements can hold src, so dst always gets a new array
+	keep     bool          // the copy can leave parts of dst's elements alone, so a new array starts with them
 	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
 	typed    typedSliceFn  // native copier for common flat slice types
 }
@@ -54,7 +56,7 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 		p.resize(dst, src, 0, ctx)
 		return nil
 	}
-	if reusable(dst, src, srcLen, ctx) {
+	if reusable(dst, src, srcLen, ctx) && (!p.nested || ctx.detached) {
 		dst.SetLen(srcLen)
 		return p.copyRange(dst, src, srcLen, ctx)
 	}
@@ -73,6 +75,10 @@ func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *Context) er
 	tmp, h := ctx.takeBuf(dst.Type()) // a pooled header avoids an allocation
 	defer ctx.giveBuf(h)
 	ctx.detached = true
+	if p.keep && reusable(dst, src, n, ctx) {
+		tmp.Set(dst)
+		ctx.detachShared(tmp, make(map[[2]any]reflect.Value))
+	}
 	err := p.copyElems(tmp, src, n, ctx)
 	ctx.detached = false
 	if err == nil {
@@ -128,9 +134,9 @@ func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
 	}
 }
 
-// reusable reports whether dst's array can hold n elements, no other slice of the call shares it and src is not in it.
+// reusable reports whether dst's array can hold n elements and no other slice of the call shares it.
 func reusable(dst, src reflect.Value, n int, ctx *Context) bool {
-	return dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst) && !ctx.holdsSrc(dst)
+	return dst.Cap() >= n && !overlaps(dst, src) && !ctx.blocked(dst)
 }
 
 // grow gives dst a new array of n zero elements.
@@ -197,7 +203,31 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		return nil
 	}
 	p.track = needsAggTrack(srcElem)
+	for t := range heldTypes(dstElem, make(map[reflect.Type]bool)) {
+		p.nested = p.nested || isList(t.Kind()) && t.Elem() == srcElem
+		p.keep = p.keep || ctx.SkipZeroFields || dstElem != srcElem ||
+			t.Kind() == reflect.Struct && !canAssignWholeStruct(ctx, t, t, ctx.effectiveTagName())
+	}
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)
 	p.fresh, _ = p.elem.(freshCopier)
 	return
+}
+
+// heldTypes returns seen plus every type that t holds by value or in slices, also slices behind a pointer or in a map.
+func heldTypes(t reflect.Type, seen map[reflect.Type]bool) map[reflect.Type]bool {
+	if seen[t] {
+		return seen
+	}
+	seen[t] = true
+	switch t.Kind() { //nolint:exhaustive
+	case reflect.Struct:
+		for field := range t.Fields() {
+			heldTypes(field.Type, seen)
+		}
+	case reflect.Slice, reflect.Array, reflect.Pointer, reflect.Map:
+		if isList(t.Kind()) || t.Elem().Kind() != reflect.Struct {
+			heldTypes(t.Elem(), seen)
+		}
+	}
+	return seen
 }

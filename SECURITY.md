@@ -28,7 +28,7 @@ FastCopier is a pure Go library with no network access, no file system access, a
 
 - **Unsafe pointer operations** — `engine.go` uses `unsafe.Pointer` to extract the data pointer from a `reflect.Type` interface value for hashing. This is a read-only operation and does not expose memory to callers.
 - **`register.go` and `genrt/register.go` cast `reflect.Value.UnsafePointer()`** — `registeredFuncPlan.Copy` uses it to convert `reflect.Value.Addr()` to a typed pointer. This is sound when `dst` is addressable (guaranteed by the calling convention in `Copy`) and `src` is addressable (the common case). The rare non-addressable path falls back to a safe `Interface()` call.
-- **Reflection panics** — all `reflect` operations are guarded; no known panic paths exist for well-formed inputs, except a `src` that is a shallow copy of an element in `dst`'s own slices (`Copy(&q, q.Kids[0])`); pass a pointer to the element or `Clone` it first.
+- **Reflection panics** — all `reflect` operations are guarded; no known panic paths exist for well-formed inputs. Recursive types always get new slice arrays, so copying a value from an element of its own slices (`Copy(&q, q.Kids[0])`) does not panic in the reflection engine.
 - **Infinite loops / stack overflows** — circular reference detection is built-in; in-progress pointers, maps and slices are tracked per call, so cycles return `ErrCircularReference` or are cut by policy.
 
 ## Out of Scope

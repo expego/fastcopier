@@ -165,7 +165,9 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so
-  other references to that array see the new contents. On the reflection path, a `dst` slice whose array is
+  other references to that array see the new contents. On the reflection path, recursive types
+  always get new arrays: a `dst` slice whose elements can hold the `src` slice (`type Node struct{ Kids []Node }`),
+  and every slice inside it. `Merge` copies the old elements into the new array first. A `dst` slice whose array is
   shared with a `src` slice or another `dst` slice of the same struct (or of the same struct element of a
   slice or array) gets a new array instead; so does every `dst` array once more than 8 distinct shared
   arrays are found in one call. Not detected: sharing reached through pointers, maps, interfaces or array
@@ -183,8 +185,10 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - **Overlapping copies are not atomic**: when `dst` and `src` are different parts of one graph (not a
   self-copy, e.g. `Copy(a.Next, a)`), `dst` may be read after it was written, so the result can mix old and
   new values. On pointer-only structs a chain can come out shorter and a ring can end in nil. The reflection
-  engine does overwrite a parent correctly from a pointer to its own slice element (`Copy(&q, &q.Kids[0])`), but a
-  shallow copy of that element (`Copy(&q, q.Kids[0])`) still shares arrays with `dst` and can mix values or panic.
+  engine does overwrite a parent correctly from its own slice element, passed by pointer or by value
+  (`Copy(&q, &q.Kids[0])`, `Copy(&q, q.Kids[0])`). Exceptions, which can mix values: an element that reaches the
+  slice being copied through an interface or a dereferenced struct pointer, `Merge` of elements that hold pointers
+  or maps (it writes through those), and generated copiers.
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
   back-reference (pointer, map or slice) zero in `dst`. With `WithPreserveSharing(true)` pointer cycles are
   rebuilt; cycles made only of maps, slices and interfaces still follow the policy.

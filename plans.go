@@ -193,20 +193,9 @@ func (ctx *Context) leaveAgg(key aggKey) {
 	delete(ctx.visitedAgg, key)
 }
 
-var aggCache sync.Map // map[reflect.Type]bool
-
 // needsAggTrack reports whether a value of type t can reach a map, slice or
 // interface without crossing a pointer; cycles through pointers are caught by ptrPlan.
 func needsAggTrack(t reflect.Type) bool {
-	if v, ok := aggCache.Load(t); ok {
-		return v.(bool)
-	}
-	result := computeAggTrack(t)
-	aggCache.Store(t, result)
-	return result
-}
-
-func computeAggTrack(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Interface, reflect.Map, reflect.Slice:
 		return true

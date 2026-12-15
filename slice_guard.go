@@ -137,7 +137,7 @@ func (ctx *Context) blocked(dst reflect.Value) bool {
 	return false
 }
 
-// detachShared gives each blocked slice in v its own copy of the elements, as code that ignores the guard may write there.
+// detachShared gives each blocked slice in v, or every slice when own is set, its own copy of the elements.
 // Slices inside those elements are shared too, so they are copied as well; own maps each slice header to its copy and ends cycles.
 func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) {
 	switch v.Kind() { //nolint:exhaustive
@@ -157,27 +157,15 @@ func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) 
 			v.Set(c)
 			return
 		}
-		c := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		reflect.Copy(c, v)
-		own[key] = c
-		v.Set(c)
+		c := reflect.MakeSlice(v.Type(), v.Cap(), v.Cap()) // a longer src can bring back elements past len
+		reflect.Copy(c, v.Slice(0, v.Cap()))
+		own[key] = c.Slice(0, v.Len())
+		v.Set(own[key])
+		v = c
 		fallthrough
 	case reflect.Array:
 		for i := 0; i < v.Len() && !isFlatType(v.Type().Elem()); i++ {
 			ctx.detachShared(v.Index(i), own)
 		}
 	}
-}
-
-// setSrc records where the root src lives, looking through a pointer variable.
-func (ctx *Context) setSrc(src reflect.Value) {
-	if v := reflect.Indirect(src); v.CanAddr() {
-		ctx.src = v.UnsafeAddr()
-	}
-}
-
-// holdsSrc reports whether the root src is an element, or part of one, of the array behind slice dst.
-func (ctx *Context) holdsSrc(dst reflect.Value) bool {
-	d := sliceSpan(dst, dst.Type().Elem().Size())
-	return d.start <= ctx.src && ctx.src < d.end
 }

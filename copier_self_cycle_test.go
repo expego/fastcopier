@@ -138,6 +138,14 @@ func selfTrees(depth int, n *int) selfTree {
 }
 
 func TestCopy_RootFromItsOwnSliceElement(t *testing.T) {
+	type grove struct {
+		Kids []selfForest
+		V    []int
+	}
+	type list struct {
+		Kids *[]list
+		V    []int
+	}
 	n := 0
 	for name, build := range map[string]func() (dst, src any){
 		"one level":         func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; return q, &q.Kids[0] },
@@ -151,6 +159,21 @@ func TestCopy_RootFromItsOwnSliceElement(t *testing.T) {
 		"array":             func() (any, any) { q := selfTrees(4, &n); return &q, &q.Arr[1][1].Arr[1][1] },
 		"cross-type":        func() (any, any) { q := &selfForest{Kids: selfKids(4, &n)}; return q, &q.Kids[0] },
 		"cross-type, deep":  func() (any, any) { q := &selfForest{Kids: selfKids(4, &n)}; return q, &q.Kids[1].Kids[1] },
+		"by value":          func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; return q, q.Kids[0] },
+		"by value, deep":    func() (any, any) { q := &SelfNode{Kids: selfKids(6, &n)}; return q, q.Kids[1].Kids[1] },
+		"shallow copy":      func() (any, any) { q := &SelfNode{Kids: selfKids(4, &n)}; k := q.Kids[0]; return q, &k },
+		"slice by value":    func() (any, any) { q := selfKids(4, &n); return &q, q[0].Kids },
+		"three types": func() (any, any) {
+			q := &grove{Kids: []selfForest{{selfKids(3, &n), []int{0}}, {}, {}}}
+			return q, q.Kids[0]
+		},
+		"pointer to slice": func() (any, any) {
+			q := &struct {
+				Kids []list
+				V    []int
+			}{Kids: []list{{&[]list{{V: []int{2}}}, []int{1}}}}
+			return q, &q.Kids[0]
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dst, src := build()
@@ -161,5 +184,20 @@ func TestCopy_RootFromItsOwnSliceElement(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", dst, want)
 			}
 		})
+	}
+}
+
+func TestCopy_NewArrayKeepsWhatReuseKept(t *testing.T) {
+	type note struct {
+		Note int `fastcopier:"-"`
+		V    []int
+		Kids []note
+	}
+	for kids, opts := range [][]Option{nil, {WithSkipZeroFields(true)}} { // only Merge keeps Kids
+		q := note{Kids: []note{{Note: 1, V: []int{1}, Kids: []note{{V: []int{2}}}}}}
+		err := Copy(&q, q.Kids[0], opts...)
+		if k := q.Kids[0]; err != nil || q.V[0] != 1 || k.V[0] != 2 || k.Note != 1 || len(k.Kids) != kids {
+			t.Errorf("err = %v, got %+v, want Note 1 and %d Kids kept", err, q, kids)
+		}
 	}
 }
