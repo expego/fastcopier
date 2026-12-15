@@ -5,6 +5,8 @@ import (
 	"go/types"
 	"maps"
 	"strings"
+
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // maxOverlapChecks bounds the pairwise checks emitted per copier; beyond it dst slices are never reused.
@@ -73,6 +75,55 @@ func holdsArrayOf(t, elem types.Type) bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// holdsListOf mirrors the engine's rule for always giving dst a new array: src may live in dst's array
+// when elements of type dst can hold a slice or array of elem, also behind a slice, map or pointer.
+func holdsListOf(dst, elem types.Type) bool {
+	var seen typeutil.Map
+	var holds func(t types.Type) bool
+	holds = func(t types.Type) bool {
+		if seen.Set(t, true) != nil {
+			return false
+		}
+		switch u := t.Underlying().(type) {
+		case *types.Struct:
+			for f := range u.Fields() {
+				if holds(f.Type()) {
+					return true
+				}
+			}
+		case *types.Slice, *types.Array:
+			e := elemOf(u)
+			return types.Identical(e, elem) || holds(e)
+		case *types.Pointer, *types.Map:
+			_, isStruct := elemOf(u).Underlying().(*types.Struct)
+			return !isStruct && holds(elemOf(u))
+		}
+		return false
+	}
+	return holds(dst)
+}
+
+func elemOf(t types.Type) types.Type { return t.Underlying().(interface{ Elem() types.Type }).Elem() }
+
+// hasSkipTag reports whether t reaches a struct field that copies leave alone.
+func hasSkipTag(t types.Type, seen map[types.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if _, skip := fieldKey(u.Field(i), u.Tag(i)); skip || hasSkipTag(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	case *types.Slice, *types.Array, *types.Pointer, *types.Map:
+		return hasSkipTag(elemOf(u), seen)
 	}
 	return false
 }

@@ -165,7 +165,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so other
-  references to that array see the new contents. On the reflection path, recursive types always get new arrays:
+  references to that array see the new contents. Recursive types always get new arrays:
   a `dst` slice whose elements can hold the `src` slice (`type Node struct{ Kids []Node }`), and every slice
   inside it. `Merge` copies the old elements into the new array first. A `dst` slice whose array is shared with
   a `src` slice or another `dst` slice of the same struct (or of the same struct element of a slice or root

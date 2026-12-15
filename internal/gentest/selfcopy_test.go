@@ -91,3 +91,31 @@ func TestGeneratedOverlappingCopy(t *testing.T) {
 		})
 	}
 }
+
+// kidTree builds depth levels of three nodes, with a different Val everywhere.
+func kidTree(depth int, n *int) gentest.CycKid {
+	*n++
+	k := gentest.CycKid{Val: *n}
+	for range min(depth, 1) * 3 {
+		k.Kids = append(k.Kids, kidTree(depth-1, n))
+	}
+	return k
+}
+
+func TestGeneratedCopyFromOwnElement(t *testing.T) {
+	for c := range 8 { // depths 1 to 4, elements 0 and 1
+		depth, i := c/2+1, c%2
+		want := kidTree(depth, new(int)).Kids[i]
+		byPtr, byValue := kidTree(depth, new(int)), kidTree(depth, new(int))
+		err := errors.Join(fastcopier.Copy(&byPtr, &byPtr.Kids[i]), fastcopier.Copy(&byValue, byValue.Kids[i]))
+		if err != nil || !reflect.DeepEqual(byPtr, want) || !reflect.DeepEqual(byValue, want) {
+			t.Errorf("depth %d, element %d: err = %v\ngot  %+v\nand  %+v\nwant %+v", depth, i, err, byPtr, byValue, want)
+		}
+	}
+	type nodes = []gentest.KeepNode
+	q := gentest.KeepNode{Kids: nodes{{A: 1, Skip: 9, Kids: nodes{{A: 2, Kids: nodes{{A: 3}, {A: 4}}}, {A: 5}}}, {}}}
+	want := gentest.KeepNode{A: 1, Kids: nodes{{A: 2, Skip: 9, Kids: nodes{{A: 3}, {A: 4}}}, {A: 5}}}
+	if err := fastcopier.Copy(&q, &q.Kids[0]); err != nil || !reflect.DeepEqual(q, want) {
+		t.Errorf("err = %v, got %+v, want %+v", err, q, want)
+	}
+}
