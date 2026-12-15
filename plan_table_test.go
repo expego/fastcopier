@@ -220,6 +220,43 @@ func TestPlanTable_ConcurrentFirstUse(t *testing.T) {
 	wg.Wait()
 }
 
+func TestPlanTable_ConcurrentFirstUseMatchesSequential(t *testing.T) {
+	type src struct {
+		Name string
+		In   struct{ C chan int }
+	}
+	type dst struct {
+		Name string
+		In   struct{ C map[string]int }
+	}
+	want := fmt.Sprint(Copy(&dst{}, &src{}))
+	for range 500 {
+		ClearCache()
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				var d dst
+				if err := Copy(&d, &src{Name: "n"}); fmt.Sprint(err) != want || d.Name != "" {
+					t.Errorf("Copy: err = %v, want %s; dst = %+v", err, want, d)
+				}
+			})
+			wg.Go(func() {
+				if _, err := Inspect(&dst{}, &src{}); fmt.Sprint(err) != want {
+					t.Errorf("Inspect: err = %v, want %s", err, want)
+				}
+			})
+			wg.Go(func() {
+				if l, err := Clone(*ptList()); err != nil || !reflect.DeepEqual(&l, ptList()) {
+					t.Errorf("recursive type: %+v, %v", l, err)
+				}
+			})
+		}
+		if wg.Wait(); t.Failed() {
+			return
+		}
+	}
+}
+
 func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 	type src struct{ V int }
 	type dst struct{ V int }
