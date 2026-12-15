@@ -172,7 +172,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   different elements, between a slice and one nested inside an element of another slice, or between rows
   of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy; a slice of a
   nested struct value also gets a new array when it shares one with a slice outside that struct. Not yet
-  covered: when the reflection path copies a struct and a nested struct value's type has a registered or
+  covered ([#16](https://github.com/expego/fastcopier/issues/16)): when the reflection path copies a struct and a nested struct value's type has a registered or
   generated copier, that copier does not see the outer struct's slices, so with `dst.In.G = src.F[:0]` the
   copy writes into `src.F`.
 - **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
@@ -181,7 +181,8 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - **Channels and funcs are copied by reference.**
 - **Overlapping copies are not atomic**: when `dst` and `src` are different parts of one graph (not a
   self-copy, e.g. `Copy(a.Next, a)`), `dst` may be read after it was written, so the result can mix old and
-  new values. On pointer-only structs a chain can come out shorter and a ring can end in nil.
+  new values. On pointer-only structs a chain can come out shorter and a ring can end in nil. Overwriting a parent from its own slice element can also panic
+  in the reflection engine ([#15](https://github.com/expego/fastcopier/issues/15)).
 - **Cycles**: `CircularRefError` (default) returns `ErrCircularReference`; `CircularRefSkip` leaves the
   back-reference (pointer, map or slice) zero in `dst`. With `WithPreserveSharing(true)` pointer cycles are
   rebuilt; cycles made only of maps, slices and interfaces still follow the policy.
@@ -287,7 +288,7 @@ internal/user/
 ```go
 package user
 
-//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen -src=UserEntity -dst=UserDTO -out=mapper_gen.go
+//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.0 -src=UserEntity -dst=UserDTO -out=mapper_gen.go
 
 type UserEntity struct {
     ID    int64
@@ -410,7 +411,7 @@ go-deepcopy is a well-engineered library. FastCopier beats it through:
 4. **Cheap cycle tracking** — in-progress pointers sit in a small fixed array on the call context and spill to a map only for deeper graphs, so acyclic copies allocate nothing for it.
 5. **In-place slice resize** — when the destination slice has sufficient capacity, the backing array is reused by updating the slice header in-place, avoiding `reflect.MakeSlice` (unless the overlap guard finds it shared).
 6. **Upfront pointer dereference** — the source pointer is dereferenced once in `Copy()`, eliminating a `ptr2ValueCopier` wrapper in the hot path.
-7. **`RegisterCopier` / code generation** — for hot paths, `fastcopier-gen` generates plain field-assignment functions that are registered at `init()`. `fastcopier.Copy` routes to them automatically, bypassing reflection entirely and reaching parity with hand-written code (see the Complex rows in the benchmark tables).
+7. **`RegisterCopier` / code generation** — for hot paths, `fastcopier-gen` generates plain field-assignment functions that are registered at `init()`. `fastcopier.Copy` routes to them automatically, bypassing reflection entirely and coming within about 10% of hand-written code on Complex (see the Complex rows in the benchmark tables).
 
 ### vs jinzhu/copier and ulule/deepcopier
 
