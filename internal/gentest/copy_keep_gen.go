@@ -54,32 +54,9 @@ func ctxCopyKeepNodeToKeepNode(dst *KeepNode, src *KeepNode, c *fastcopier.Conte
 	if dst == src {
 		return nil
 	}
-	ov0 := cap(dst.Kids) > 0 && (genrt.SlicesOverlap(dst.Kids, src.Kids))
 	dst.A = src.A
-	if from := src.Kids; from != nil {
-		skip, err := genrt.EnterSlice(c, src.Kids)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.Kids = nil
-		} else {
-			to := dst.Kids
-			if dst.Kids != nil && cap(dst.Kids) >= len(src.Kids) && !ov0 {
-				to = to[:len(from)]
-			} else {
-				to = make([]KeepNode, len(from))
-			}
-			for i := range from {
-				if err := ctxCopyKeepNodeToKeepNode(&to[i], &from[i], c); err != nil {
-					return err
-				}
-			}
-			dst.Kids = to
-			genrt.LeaveSlice(c, from)
-		}
-	} else {
-		dst.Kids = nil
+	if err := genrt.CopyInto(c, &dst.Kids, &src.Kids); err != nil {
+		return err
 	}
 	return nil
 }
@@ -100,7 +77,9 @@ func ctxCopyKeepBoxToKeepBox(dst *KeepBox, src *KeepBox, c *fastcopier.Context) 
 		return nil
 	}
 	ov0 := cap(dst.S) > 0 && (genrt.SlicesOverlap(dst.S, src.S))
-	ov1 := cap(dst.N) > 0 && (genrt.SlicesOverlap(dst.N, src.N))
+	ovn0 := cap(dst.N) > 0 && (genrt.SlicesOverlap(dst.N, src.M[0].Kids) || genrt.SlicesOverlap(dst.N, src.M[1].Kids) || genrt.SlicesOverlap(dst.N, dst.M[0].Kids) || genrt.SlicesOverlap(dst.N, dst.M[1].Kids))
+	ovn1 := cap(dst.M[0].Kids) > 0 && (genrt.SlicesOverlap(dst.M[0].Kids, src.N) || genrt.SlicesOverlap(dst.M[0].Kids, src.M[1].Kids) || genrt.SlicesOverlap(dst.M[0].Kids, dst.N) || genrt.SlicesOverlap(dst.M[0].Kids, dst.M[1].Kids))
+	ovn2 := cap(dst.M[1].Kids) > 0 && (genrt.SlicesOverlap(dst.M[1].Kids, src.N) || genrt.SlicesOverlap(dst.M[1].Kids, src.M[0].Kids) || genrt.SlicesOverlap(dst.M[1].Kids, dst.N) || genrt.SlicesOverlap(dst.M[1].Kids, dst.M[0].Kids))
 	if from := src.S; from != nil {
 		skip, err := genrt.EnterSlice(c, src.S)
 		if err != nil {
@@ -129,30 +108,17 @@ func ctxCopyKeepBoxToKeepBox(dst *KeepBox, src *KeepBox, c *fastcopier.Context) 
 	if err := genrt.CopyInto(c, &dst.R, &src.R); err != nil {
 		return err
 	}
-	if from := src.N; from != nil {
-		skip, err := genrt.EnterSlice(c, src.N)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.N = nil
-		} else {
-			to := dst.N
-			if dst.N != nil && cap(dst.N) >= len(src.N) && !ov1 {
-				to = to[:len(from)]
-			} else {
-				to = make([]KeepNode, len(from))
-			}
-			for i := range from {
-				if err := ctxCopyKeepNodeToKeepNode(&to[i], &from[i], c); err != nil {
-					return err
-				}
-			}
-			dst.N = to
-			genrt.LeaveSlice(c, from)
-		}
-	} else {
+	if ovn0 {
 		dst.N = nil
+	}
+	if err := genrt.CopyInto(c, &dst.N, &src.N); err != nil {
+		return err
+	}
+	if ovn1 {
+		dst.M[0].Kids = nil
+	}
+	if ovn2 {
+		dst.M[1].Kids = nil
 	}
 	if err := genrt.CopyInto(c, &dst.M, &src.M); err != nil {
 		return err

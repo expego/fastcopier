@@ -64,6 +64,33 @@ func TestGeneratedNestedSliceAliasingSrcSibling(t *testing.T) {
 			t.Errorf("generated differs from engine: src %+v vs %+v, dst %+v vs %+v", gs, es, gd, ed)
 		}
 	})
+	t.Run("context copier nested in an engine copy", func(t *testing.T) {
+		type outer struct {
+			E  []int
+			In gentest.OvSlices
+		}
+		src := outer{E: []int{1, 2, 3}, In: gentest.OvSlices{G: []int{7, 8, 9}}}
+		dst := outer{In: gentest.OvSlices{G: src.E[:0]}}
+		if err := fastcopier.Copy(&dst, &src); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(src.E, []int{1, 2, 3}) || !reflect.DeepEqual(dst, src) {
+			t.Errorf("src %+v, dst %+v", src, dst)
+		}
+	})
+	t.Run("array field and slices of slices", func(t *testing.T) {
+		mk := func() gentest.OvNestArr {
+			return gentest.OvNestArr{F: []int{1, 2}, In: [2]gentest.OvNestInner{{G: []int{3, 4}}, {G: []int{5, 6}}}, R: [][]int{{7}}, S: [][]int{{8}}}
+		}
+		for i := range 4 {
+			src, dst := mk(), mk()
+			dst.In[1].G = [][]int{src.F, src.In[0].G, dst.F, dst.In[0].G}[i][:0]
+			dst.S = [][][]int{src.R, dst.R}[i/2][:0]
+			if err := fastcopier.Copy(&dst, &src); err != nil || !reflect.DeepEqual(src, mk()) || !reflect.DeepEqual(dst, src) {
+				t.Errorf("case %d: err = %v, src %+v, dst %+v", i, err, src, dst)
+			}
+		}
+	})
 	t.Run("no overlap keeps reuse", func(t *testing.T) {
 		buf := make([]int, 0, 8)
 		dst := gentest.OvNestOuter{In: gentest.OvNestInner{G: buf}}

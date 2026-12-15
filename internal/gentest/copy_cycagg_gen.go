@@ -31,7 +31,6 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 	if dst == src {
 		return nil
 	}
-	ov0 := cap(dst.Kids) > 0 && (genrt.SlicesOverlap(dst.Kids, src.Kids))
 	dst.Val = src.Val
 	if from := src.Kids; from != nil {
 		skip, err := genrt.EnterSlice(c, src.Kids)
@@ -41,12 +40,7 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 		if skip {
 			dst.Kids = nil
 		} else {
-			to := dst.Kids
-			if dst.Kids != nil && cap(dst.Kids) >= len(src.Kids) && !ov0 {
-				to = to[:len(from)]
-			} else {
-				to = make([]CycKid, len(from))
-			}
+			to := make([]CycKid, len(from))
 			for i := range from {
 				if err := ctxCopyCycKidToCycKid(&to[i], &from[i], c); err != nil {
 					return err

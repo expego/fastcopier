@@ -2,12 +2,12 @@
 //
 // Usage (same-type copies):
 //
-//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.0 \
+//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 \
 //	    -types=Foo,Bar -out=copy_gen.go
 //
 // Usage (cross-type copy, matching field names):
 //
-//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.0 \
+//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 \
 //	    -src=UserEntity -dst=UserDTO -out=copy_gen.go
 //
 // The generated file registers copy functions with fastcopier.RegisterCopier in
@@ -564,8 +564,8 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 	} else {
 		lines = g.mismatchLines(st, dt)
 	}
-	if _, ok := dt.Underlying().(*types.Struct); ok {
-		lines = append(g.ov.nestedResets(fp.DstPath, fp.SrcPath, nestedWrites(dt, st, fp.DstPath, fp.SrcPath)), lines...)
+	if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "&dst.@D@") }) { // another copier writes the field
+		lines = append(g.ov.nestedResets(dt, st, fp.DstPath, fp.SrcPath), lines...)
 	}
 	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
 	for i, l := range lines {
@@ -630,25 +630,33 @@ func (g *generator) sliceFlatLines(t types.Type) []string {
 }
 
 func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
-	elem := srcType.Underlying().(*types.Slice).Elem()
-	copyLine := checked(g.copyExpr(elem, dstType.Underlying().(*types.Slice).Elem(), "&to[i]", "&from[i]"))
-	lines := []string{
-		"to := dst.@D@",
-		"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
-		"  to = to[:len(from)]",
-		"} else {",
-		fmt.Sprintf("  to = make(%s, len(from))", g.typeStr(dstType)),
-		"}",
+	elem, dstElem := srcType.Underlying().(*types.Slice).Elem(), dstType.Underlying().(*types.Slice).Elem()
+	newArray := fmt.Sprintf("make(%s, len(from))", g.typeStr(dstType))
+	lines := []string{"to := " + newArray}
+	if !holdsListOf(dstElem, elem) {
+		lines = []string{
+			"to := dst.@D@",
+			"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
+			"  to = to[:len(from)]",
+			"} else {",
+			"  to = " + newArray,
+			"}",
+		}
+	} else if !types.Identical(dstElem, elem) || hasSkipTag(dstElem, map[types.Type]bool{}) {
+		// The new array must start with what the copy leaves alone in the old elements.
+		return []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
+	}
+	lines = append(lines,
 		"for i := range from {",
-		copyLine,
+		checked(g.copyExpr(elem, dstElem, "&to[i]", "&from[i]")),
 		"}",
 		"dst.@D@ = to",
-	}
+	)
 	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
 }
 
 // guardAgg wraps the copy of a non-nil src field in the engine's cycle tracking when its elements can lead back to it.
-// body reads the field through from: src may live in a reused dst array that body overwrites.
+// from outlives the write to dst, which can be the same slice or map header as src.
 func (g *generator) guardAgg(body []string, track bool, kind string) []string {
 	out := []string{"if from := src.@S@; from != nil {"}
 	if !track {

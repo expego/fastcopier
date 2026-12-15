@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"go/types"
 	"maps"
+	"slices"
 	"strings"
+
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // maxOverlapChecks bounds the pairwise checks emitted per copier; beyond it dst slices are never reused.
@@ -30,32 +33,39 @@ type sliceRef struct {
 	elem types.Type
 }
 
-// slicePaths lists every slice field reachable from t through struct values. Unexported fields of
+// slicePaths adds to out every slice reachable from t through struct and array values. Unexported fields of
 // another package than pkg are left out: generated code in pkg cannot name them.
-func slicePaths(t types.Type, prefix string, pkg *types.Package) []sliceRef {
-	st, ok := t.Underlying().(*types.Struct)
-	if !ok {
-		return nil
-	}
-	var out []sliceRef
-	for i := 0; i < st.NumFields(); i++ {
-		f := st.Field(i)
-		if f.Name() == "_" || (!f.Exported() && f.Pkg() != pkg) {
-			continue
+// Expanding an array stops once the list is too long for any pair that uses it.
+func slicePaths(t types.Type, path string, pkg *types.Package, out []sliceRef) []sliceRef {
+	switch u := t.Underlying().(type) {
+	case *types.Slice:
+		return append(out, sliceRef{path, u.Elem()})
+	case *types.Struct:
+		for f := range u.Fields() {
+			if f.Name() != "_" && (f.Exported() || f.Pkg() == pkg) {
+				out = slicePaths(f.Type(), joinPath(path, f.Name()), pkg, out)
+			}
 		}
-		path := f.Name()
-		if prefix != "" {
-			path = prefix + "." + path
-		}
-		switch u := f.Type().Underlying().(type) {
-		case *types.Slice:
-			out = append(out, sliceRef{path, u.Elem()})
-		case *types.Struct:
-			out = append(out, slicePaths(f.Type(), path, pkg)...)
+	case *types.Array:
+		for i := range u.Len() {
+			n := len(out)
+			out = slicePaths(u.Elem(), indexPath(path, i), pkg, out)
+			if len(out) == n || len(out) > maxOverlapChecks {
+				break
+			}
 		}
 	}
 	return out
 }
+
+func joinPath(path, field string) string {
+	if path == "" {
+		return field
+	}
+	return path + "." + field
+}
+
+func indexPath(path string, i int64) string { return fmt.Sprintf("%s[%d]", path, i) }
 
 // canAlias reports whether safe Go can make a []a and a []b share memory: same element type,
 // or one holds an array of the other by value so that array can be sliced.
@@ -77,6 +87,55 @@ func holdsArrayOf(t, elem types.Type) bool {
 	return false
 }
 
+// holdsListOf mirrors the engine's rule for always giving dst a new array: src may live in dst's array
+// when elements of type dst can hold a slice or array of elem, also behind a slice, map or pointer.
+func holdsListOf(dst, elem types.Type) bool {
+	var seen typeutil.Map
+	var holds func(t types.Type) bool
+	holds = func(t types.Type) bool {
+		if seen.Set(t, true) != nil {
+			return false
+		}
+		switch u := t.Underlying().(type) {
+		case *types.Struct:
+			for f := range u.Fields() {
+				if holds(f.Type()) {
+					return true
+				}
+			}
+		case *types.Slice, *types.Array:
+			e := elemOf(u)
+			return types.Identical(e, elem) || holds(e)
+		case *types.Pointer, *types.Map:
+			_, isStruct := elemOf(u).Underlying().(*types.Struct)
+			return !isStruct && holds(elemOf(u))
+		}
+		return false
+	}
+	return holds(dst)
+}
+
+func elemOf(t types.Type) types.Type { return t.Underlying().(interface{ Elem() types.Type }).Elem() }
+
+// hasSkipTag reports whether t reaches a struct field that copies leave alone.
+func hasSkipTag(t types.Type, seen map[types.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if _, skip := fieldKey(u.Field(i), u.Tag(i)); skip || hasSkipTag(u.Field(i).Type(), seen) {
+				return true
+			}
+		}
+	case *types.Slice, *types.Array, *types.Pointer, *types.Map:
+		return hasSkipTag(elemOf(u), seen)
+	}
+	return false
+}
+
 // overlapCall picks the single-type helper when both element types are identical.
 func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
 	fn := "MixedSlicesOverlap"
@@ -88,7 +147,7 @@ func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
 
 func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	pkg := dst.(*types.Named).Obj().Pkg()
-	dp, sp := slicePaths(dst, "", pkg), slicePaths(src, "", pkg)
+	dp, sp := slicePaths(dst, "", pkg, nil), slicePaths(src, "", pkg, nil)
 	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}, dst: dp, src: sp, cross: !types.Identical(dst, src)}
 	total := 0
 	for i, d := range dp {
@@ -115,6 +174,21 @@ func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	return p
 }
 
+// overlapReason reports why dst<-src must stay on the engine, or returns "". Past the check limit dst slices
+// are dropped unchecked, which must not lose what the copy leaves alone in their elements.
+func overlapReason(dst, src *types.Named) string {
+	p := newOverlapPlan(dst, src)
+	writes := nestedWrites(dst, src, "", "")
+	for _, r := range slices.Concat(p.dst, p.src) {
+		from, written := writes[r.path]
+		inArray := strings.Contains(r.path, "[") && (p.never || max(len(p.dst), len(p.src)) > maxOverlapChecks)
+		if inArray || p.never && written && (from == "" || hasSkipTag(r.elem, map[types.Type]bool{})) {
+			return fmt.Sprintf("too many slices to check whether %s shares its array", r.path)
+		}
+	}
+	return ""
+}
+
 // expr returns the overlap condition for a dst slice path, marking its variable used.
 func (p *overlapPlan) expr(dstPath string) string {
 	if p.never {
@@ -128,38 +202,49 @@ func (p *overlapPlan) expr(dstPath string) string {
 	return v
 }
 
-// nestedWrites maps the dst slice paths under dstPrefix that copying a struct value of type st into one
-// of type dt writes to their src paths, or to "" when the slice types differ. It lists matched fields
-// only, so fields skipped by tag or absent from src are left alone.
-func nestedWrites(dt, st types.Type, dstPrefix, srcPrefix string) map[string]string {
+// nestedWrites maps the dst slice paths that copying a value of type st at srcPath into one of type dt at
+// dstPath writes to their src paths, or to "" when the slice types differ. It lists matched fields only,
+// so fields skipped by tag or absent from src are left alone.
+func nestedWrites(dt, st types.Type, dstPath, srcPath string) map[string]string {
 	out := map[string]string{}
-	ds, ok1 := dt.Underlying().(*types.Struct)
-	ss, ok2 := st.Underlying().(*types.Struct)
-	if !ok1 || !ok2 {
-		return out
-	}
-	for _, fp := range matchStructFields(ds, ss) {
-		path, from := dstPrefix+"."+fp.DstPath, srcPrefix+"."+fp.SrcPath
-		switch fp.DstField.Type().Underlying().(type) {
-		case *types.Slice:
-			if !types.Identical(fp.DstField.Type(), fp.SrcField.Type()) {
-				from = ""
+	switch d := dt.Underlying().(type) {
+	case *types.Slice:
+		if !types.Identical(dt, st) {
+			srcPath = ""
+		}
+		out[dstPath] = srcPath
+	case *types.Struct:
+		if s, ok := st.Underlying().(*types.Struct); ok {
+			for _, fp := range matchStructFields(d, s) {
+				maps.Copy(out, nestedWrites(fp.DstField.Type(), fp.SrcField.Type(), joinPath(dstPath, fp.DstPath), joinPath(srcPath, fp.SrcPath)))
 			}
-			out[path] = from
-		case *types.Struct:
-			maps.Copy(out, nestedWrites(fp.DstField.Type(), fp.SrcField.Type(), path, from))
+		}
+	case *types.Array:
+		for i := range d.Len() {
+			n := len(out)
+			maps.Copy(out, nestedWrites(d.Elem(), elemOf(st), indexPath(dstPath, i), indexPath(srcPath, i)))
+			if len(out) == n {
+				break
+			}
 		}
 	}
 	return out
 }
 
-// nestedResets returns statements that drop, before the struct value at dstPrefix is copied from srcPrefix by
-// another copier, each dst slice in writes whose array may be shared with a slice outside that struct: the
-// other copier checks only its own struct's slices, so without this it would reuse the array and could write
+// nestedResets returns statements that drop, before the value at dstPath is copied from srcPath by another
+// copier or the engine, each dst slice in it whose array may be shared with a slice outside that value: the
+// other copier checks only the slices it is given, so without this it would reuse the array and could write
 // into src. Its own checks are left to it. These checks have their own bound, so a struct with many outer
 // slices does not cost the nested slices their reuse; past it a slice is dropped without a check.
-func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string, writes map[string]string) []string {
+func (p *overlapPlan) nestedResets(dt, st types.Type, dstPath, srcPath string) []string {
 	var out []string
+	if a, ok := dt.Underlying().(*types.Array); ok { // each element is copied on its own
+		for i := range a.Len() {
+			out = append(out, p.nestedResets(a.Elem(), elemOf(st), indexPath(dstPath, i), indexPath(srcPath, i))...)
+		}
+		return out
+	}
+	writes := nestedWrites(dt, st, dstPath, srcPath)
 	for _, d := range p.dst {
 		from, written := writes[d.path]
 		if !written {
@@ -167,12 +252,12 @@ func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string, writes map[strin
 		}
 		var parts []string
 		for _, s := range p.src {
-			if !strings.HasPrefix(s.path, srcPrefix+".") && canAlias(d.elem, s.elem) {
+			if !within(s.path, srcPath) && canAlias(d.elem, s.elem) {
 				parts = append(parts, overlapCall(d, s, "dst.", "src."))
 			}
 		}
 		for _, o := range p.dst {
-			if !strings.HasPrefix(o.path, dstPrefix+".") && canAlias(d.elem, o.elem) {
+			if !within(o.path, dstPath) && canAlias(d.elem, o.elem) {
 				parts = append(parts, overlapCall(d, o, "dst.", "dst."))
 			}
 		}
@@ -193,6 +278,8 @@ func (p *overlapPlan) nestedResets(dstPrefix, srcPrefix string, writes map[strin
 	}
 	return out
 }
+
+func within(path, outer string) bool { return path == outer || strings.HasPrefix(path, outer+".") }
 
 // prelude declares the variables the copy lines used, computed before any dst slice is rewritten.
 func (p *overlapPlan) prelude() []string {
