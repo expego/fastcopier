@@ -168,13 +168,14 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   other references to that array see the new contents. On the reflection path, a `dst` slice whose array is
   shared with a `src` slice or another `dst` slice of the same struct (or of the same struct element of a
   slice or array) gets a new array instead; so does every `dst` array once more than 8 distinct shared
-  arrays are found in one call. Not detected: sharing reached through pointers, maps or interfaces, across
-  different elements, between a slice and one nested inside an element of another slice, or between rows
-  of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy; a slice of a
-  nested struct value also gets a new array when it shares one with a slice outside that struct. Not yet
-  covered ([#16](https://github.com/expego/fastcopier/issues/16)): when the reflection path copies a struct and a nested struct value's type has a registered or
-  generated copier, that copier does not see the outer struct's slices, so with `dst.In.G = src.F[:0]` the
-  copy writes into `src.F`.
+  arrays are found in one call. Not detected: sharing reached through pointers, maps, interfaces or array
+  fields, across different elements, between a slice and one nested inside an element of another slice, or
+  between rows of a `[][]T`. Generated copiers apply the same check to the slices of the struct they copy; a
+  slice of a nested struct value also gets a new array when it shares one with a slice outside that struct.
+  When the reflection path hands a nested struct value to a registered or generated copier, it first gives
+  each shared `dst` slice in it its own copy of the elements, so the copier finds the same contents and does
+  not write into the shared array. Unexported slice fields are the exception: reflection cannot replace them, so a copier that
+  reuses the array of one can still write into memory it shares.
 - **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
   cache. `register.go` and `genrt/register.go` call `reflect.Value.UnsafePointer` and cast the result to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.

@@ -137,6 +137,38 @@ func (ctx *Context) blocked(dst reflect.Value) bool {
 	return false
 }
 
+// detachShared gives each blocked slice in v its own copy of the elements, as code that ignores the guard may write there.
+// Slices inside those elements are shared too, so they are copied as well; own maps each slice header to its copy and ends cycles.
+func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) {
+	switch v.Kind() { //nolint:exhaustive
+	case reflect.Struct:
+		for i := range v.NumField() {
+			ctx.detachShared(v.Field(i), own)
+		}
+	case reflect.Slice:
+		if v.Cap() == 0 || !v.CanSet() || (own == nil && !ctx.blocked(v)) {
+			return
+		}
+		if own == nil {
+			own = make(map[[2]any]reflect.Value)
+		}
+		key := [2]any{v.Type(), aggKeyOf(v)}
+		if c, ok := own[key]; ok {
+			v.Set(c)
+			return
+		}
+		c := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		reflect.Copy(c, v)
+		own[key] = c
+		v.Set(c)
+		fallthrough
+	case reflect.Array:
+		for i := 0; i < v.Len() && !isFlatType(v.Type().Elem()); i++ {
+			ctx.detachShared(v.Index(i), own)
+		}
+	}
+}
+
 // setSrc records where the root src lives, looking through a pointer variable.
 func (ctx *Context) setSrc(src reflect.Value) {
 	if v := reflect.Indirect(src); v.CanAddr() {

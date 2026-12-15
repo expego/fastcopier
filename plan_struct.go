@@ -324,7 +324,20 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
-	return makeFieldPlan(dm, sm, cp), nil
+	fp := makeFieldPlan(dm, sm, cp)
+	fp.detach = df.Type.Kind() == reflect.Struct && mayCallCopier(cp)
+	return fp, nil
+}
+
+// mayCallCopier reports whether p may hand its own dst struct to a registered copier; a structPlan's fields decide for themselves.
+func mayCallCopier(p plan) bool {
+	switch q := p.(type) {
+	case *derefPlan:
+		return mayCallCopier(q.elem)
+	case *structPlan, opaquePlan, skipPlan:
+		return false
+	}
+	return true
 }
 
 // makeFieldPlan builds the copy step for one field pair; callers have already applied the skip and required tags.
@@ -345,6 +358,7 @@ type fieldPlan struct {
 	nested       *structPlan // by-value struct field a whole Set already copied; only its references need fixing
 	dstIndex     []int
 	dstNilOnZero bool
+	detach       bool // elem may call a registered copier, which cannot see which dst arrays are shared
 	srcIndex     []int
 	// srcKey and dstKey are the tag-resolved field keys stored at plan-build time,
 	// used by Inspect to avoid re-parsing struct tags.
@@ -377,6 +391,9 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 	}
 
 	if p.elem != nil {
+		if p.detach && ctx.guard.n > 0 && !sameAddr(dst, src) {
+			ctx.detachShared(dst, nil)
+		}
 		if err = p.elem.Copy(dst, src, ctx); err != nil {
 			return err
 		}
