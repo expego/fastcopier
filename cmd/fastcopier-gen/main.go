@@ -1,14 +1,16 @@
 // fastcopier-gen generates zero-reflection copy functions for Go structs.
 //
+// Install once; this pins the generator in go.mod, so keep it at the library's version:
+//
+//	go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest
+//
 // Usage (same-type copies):
 //
-//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 \
-//	    -types=Foo,Bar -out=copy_gen.go
+//	//go:generate go tool fastcopier-gen -types=Foo,Bar -out=copy_gen.go
 //
 // Usage (cross-type copy, matching field names):
 //
-//	//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 \
-//	    -src=UserEntity -dst=UserDTO -out=copy_gen.go
+//	//go:generate go tool fastcopier-gen -src=UserEntity -dst=UserDTO -out=copy_gen.go
 //
 // The generated file registers copy functions with fastcopier.RegisterCopier in
 // its init() so that fastcopier.Copy automatically routes to them.  Users who

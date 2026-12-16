@@ -19,8 +19,10 @@ Requires Go 1.27 or later. The root module has no external dependencies.
 Optional code generator (a separate module):
 
 ```bash
-go install github.com/expego/fastcopier/cmd/fastcopier-gen@latest
+go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest
 ```
+
+This pins the generator in your `go.mod` (run it with `go tool fastcopier-gen`); keep the generator and the library at the same version.
 
 ## Why teams pick FastCopier
 
@@ -301,7 +303,7 @@ internal/user/
 ```go
 package user
 
-//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 -src=UserEntity -dst=UserDTO -out=mapper_gen.go
+//go:generate go tool fastcopier-gen -src=UserEntity -dst=UserDTO -out=mapper_gen.go
 
 type UserEntity struct {
     ID    int64
@@ -316,7 +318,7 @@ type UserDTO struct {
 }
 ```
 
-Generate copier from real types:
+Add the generator once with `go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest`, then generate the copier from real types:
 
 ```bash
 go generate ./internal/user
