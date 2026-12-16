@@ -202,17 +202,17 @@ func overlapReason(dst, src *types.Named) string {
 	return ""
 }
 
-// expr returns the overlap condition for a dst slice path, marking its variable used.
-func (p *overlapPlan) expr(dstPath string) string {
+// reuse returns the condition for reusing the array at a dst slice path, marking its variable used.
+func (p *overlapPlan) reuse(dstPath string) string {
 	if p.never {
-		return "true"
+		return "false"
 	}
 	v, ok := p.vars[dstPath]
 	if !ok {
-		return "false" // no slice that can share its array, or reached through a pointer
+		return "true" // no slice that can share its array, or reached through a pointer
 	}
 	p.used[dstPath] = true
-	return v
+	return "!" + v
 }
 
 // nestedWrites maps the dst slice paths that copying a value of type st at srcPath into one of type dt at

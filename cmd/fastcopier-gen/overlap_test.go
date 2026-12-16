@@ -25,7 +25,7 @@ type Holder struct {
 		"genrt.SlicesOverlap(dst.F, src.F)",
 		"genrt.SlicesOverlap(dst.F, dst.G)",
 		"genrt.SlicesOverlap(dst.F, src.In.H)",
-		"cap(dst.Ls) >= len(src.Ls) && !ov2",
+		"genrt.CopyFlat(&dst.Ls, src.Ls, !ov2)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("missing %q in:\n%s", want, src)
@@ -42,7 +42,7 @@ func TestNewOverlapPlan_TooManyChecksNeverReuses(t *testing.T) {
 	}
 	b.WriteString("}\n")
 	code, _ := genCross(t, b.String(), "Big", "Big")
-	if !strings.Contains(string(code), "&& !true {") {
+	if !strings.Contains(string(code), "genrt.CopyFlat(&dst.A, src.A, false)") {
 		t.Errorf("expected reuse disabled, got:\n%s", code)
 	}
 	assertCompiles(t, b.String(), code)

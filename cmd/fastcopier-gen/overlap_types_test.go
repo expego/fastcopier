@@ -65,11 +65,11 @@ type P struct{ Next *Ps }
 type Ps struct{ Ps []P }
 `
 	for pair, want := range map[[2]string]string{
-		{"S", "S"}:   "to := make([]S, len(from))",
-		{"S", "D"}:   "genrt.CopyInto(c, &dst.Kids, &src.Kids)", // D.Own has no src field and must stay
-		{"Ps", "Ps"}: "to = to[:len(from)]",                     // only a struct pointer leads to the slice
+		{"S", "S"}:   "genrt.MakeSlice(dst.Kids, len(from), false)",
+		{"S", "D"}:   "genrt.CopyInto(c, &dst.Kids, &src.Kids)",  // D.Own has no src field and must stay
+		{"Ps", "Ps"}: "genrt.MakeSlice(dst.Ps, len(from), !ov0)", // only a struct pointer leads to the slice
 	} {
-		code, _ := genCross(t, decls, pair[0], pair[1])
+		code, _ := genCross(t, decls, pair[0], pair[1], "P", "P")
 		if !strings.Contains(string(code), want) {
 			t.Errorf("%v: missing %q in:\n%s", pair, want, code)
 		}

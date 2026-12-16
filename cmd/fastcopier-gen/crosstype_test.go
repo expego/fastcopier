@@ -40,21 +40,29 @@ func LeaveMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M)      
 func SlicesOverlap[E any](a, b []E) bool { return false }
 func PointsInto[E, D, S any](s []E, dst *D, src *S) bool { return false }
 func MixedSlicesOverlap[A, B any](a []A, b []B) bool { return false }
+func CopyFlat[S ~[]E, E any](dst *S, src S, reuse bool)   {}
+func MakeSlice[S ~[]E, E any](s S, n int, reuse bool) S   { return s }
+func CloneMap[M ~map[K]V, K comparable, V any](m M) M     { return m }
+func ClonePtr[T any](p *T) *T                             { return p }
+func CopyMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, dst *M, src M, track bool) error { return nil }
 `
 
-// stubHid has types whose parts other packages cannot name.
+// stubHid has types whose parts other packages cannot name; its own name is that of go/scanner.
 const (
-	stubHid = `package hid
+	stubHid = `package scanner
 
 import "m/hid/internal/deep"
 
 type Named map[string]hidden
-type Deep map[string]deep.D
+type Far struct{ N deep.N }
 type Outer struct{ inner }
+type Wide struct{ N num }
+type num int
+type Mode int
 type inner struct{ ID int }
 type hidden struct{ V []int }
 `
-	stubDeep = "package deep\n\ntype D struct{ V []int }\n"
+	stubDeep = "package deep\n\ntype N int\n"
 )
 
 var stubSources = map[string]string{
@@ -195,22 +203,23 @@ func TestGenerate_CrossTypeMismatchedFields(t *testing.T) {
 }
 
 func TestGenerate_NamesCompile(t *testing.T) {
-	const imports = "package mypkg\nimport (\n\t\"m/hid\"\n\tu \"net/url\"\n\tgs \"go/scanner\"\n\tts \"text/scanner\"\n)\n" +
-		"var _ hid.Named; var _ u.URL; var _ gs.Error; var _ ts.Position\n"
+	const imports = "package mypkg\nimport (\n\thid \"m/hid\"\n\tgs \"go/scanner\"\n)\n" +
+		"var _ hid.Named; var _ gs.Error\n"
 	tests := []struct {
 		name, decls string
 		want        string // in the code, or in the warning when the pair is skipped
 		skipped     bool
 	}{
-		{name: "packages with one name", decls: "type S struct{ A []ts.Position; B []gs.Error }", want: `scanner_2 "go/scanner"`},
-		{name: "package named like a func", decls: "type S struct{ U *u.URL }\nfunc url() {}", want: `url_2 "net/url"`},
+		{name: "packages with one name", decls: "type S struct{ A, B int }\ntype D struct{ A gs.Mode; B hid.Mode }", want: `scanner_2 "m/hid"`},
+		{name: "package named like a func", decls: "type S struct{ M uint }\ntype D struct{ M gs.Mode }\nfunc scanner() {}", want: `scanner_2 "go/scanner"`},
 		{name: "type listed twice", decls: "type S struct{ F []int }", want: "func CopySToS("},
-		{name: "unexported type", decls: "type S struct{ F hid.Named }", want: "cannot name hid.hidden", skipped: true},
-		{name: "internal package", decls: "type S struct{ F hid.Deep }", want: "cannot name m/hid/internal/deep.D", skipped: true},
+		{name: "unexported type", decls: "type S struct{ N int }\ntype D struct{ hid.Wide }", want: "cannot name scanner.num", skipped: true},
+		{name: "unexported type in a map", decls: "type S struct{ F hid.Named }", want: "genrt.CopyMap(c, &dst.F, src.F, true)"},
+		{name: "internal package", decls: "type S struct{ N int }\ntype D struct{ hid.Far }", want: "cannot name m/hid/internal/deep.N", skipped: true},
 		{name: "unexported embedded struct", decls: "type S struct{ hid.Outer; N []int }\ntype D struct{ ID int; N []int }", want: "ID", skipped: true},
 		{name: "unexported embedded struct copied whole", decls: "type S struct{ hid.Outer; N []int }", want: "dst.Outer = src.Outer"},
-		{name: "type named like a local", decls: "type from struct{ V []int }\ntype S struct{ F []from }", want: "cannot name []from", skipped: true},
-		{name: "instantiated generic", decls: "type Box[E any] struct{ V []E }\ntype S struct{ F []Box[string] }", want: "make([]Box[string]"},
+		{name: "type named like a local", decls: "type from int\ntype S struct{ F int }\ntype D struct{ F from }", want: "cannot name from", skipped: true},
+		{name: "instantiated generic", decls: "type Box[E any] struct{ V []E }\ntype S struct{ F []Box[string] }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -245,19 +254,19 @@ type Q struct{ N int }
 		pairs       string // "Src Dst Src Dst ..."
 		want        string
 	}{
-		{"self-referencing pair", "type S struct{ Next *S; Kids []S }\ntype D struct{ Next *S; Kids []S }", "S D", "genrt.CopyInto(c, to, src.Next)"},
-		{"dst type in both", "type S struct{ Next *D; Kids []D }\ntype D struct{ Next *D; Kids []D }", "S D", "genrt.CopyInto(c, &to[i], &from[i])"},
-		{"pointer to src type", "type T struct{ F *A }", "A B T T", "genrt.CopyInto(c, to, src.F)"},
-		{"pointer to dst type", "type T struct{ F *B }", "A B T T", "genrt.CopyInto(c, to, src.F)"},
-		{"pointer to flat type", "type T struct{ F *P }", "P Q T T", "v := *src.F"},
-		{"slice of src type", "type T struct{ F []A }", "A B T T", "genrt.CopyInto(c, &to[i], &from[i])"},
-		{"slice of dst type", "type T struct{ F []B }", "A B T T", "genrt.CopyInto(c, &to[i], &from[i])"},
+		{"self-referencing pair", "type S struct{ Next *S; Kids []S }\ntype D struct{ Next *S; Kids []S }", "S D", "genrt.CopyInto(c, &dst.Next, &src.Next)"},
+		{"dst type in both", "type S struct{ Next *D; Kids []D }\ntype D struct{ Next *D; Kids []D }", "S D", "genrt.CopyInto(c, &dst.Kids, &src.Kids)"},
+		{"pointer to src type", "type T struct{ F *A }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{"pointer to dst type", "type T struct{ F *B }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{"pointer to flat type", "type T struct{ F *P }", "P Q T T", "genrt.ClonePtr(src.F)"},
+		{"slice of src type", "type T struct{ F []A }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{"slice of dst type", "type T struct{ F []B }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
 		{"struct of src type", "type T struct{ F A }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
 		{"struct of dst type", "type T struct{ F B }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
-		{"map", "type T struct{ F map[string]A }", "A B T T", "genrt.CopyInto(c, &dstVal, &v)"},
+		{"map", "type T struct{ F map[string]A }", "A B T T", "genrt.CopyMap(c, &dst.F, src.F, true)"},
 		{"array", "type T struct{ F [2]A }", "A B T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
-		{"same-type pair generated too", "type T struct{ F *A }", "A B A A T T", "CopyAToA(to, src.F)"},
-		{"slice of another package's namesake", "import \"net/url\"\ntype URL struct{ V []int }\ntype T struct{ F []url.URL }", "URL URL T T", "genrt.CopyInto(c, &to[i], &from[i])"},
+		{"same-type pair generated too", "type T struct{ F *A }", "A B A A T T", "CopyAToA(to, from)"},
+		{"slice of another package's namesake", "import \"net/url\"\ntype URL struct{ V []int }\ntype T struct{ F []url.URL }", "URL URL T T", "genrt.CopyInto(c, &dst.F, &src.F)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
