@@ -247,8 +247,9 @@ func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 
 // derefPlan copies *T → V (dereferences src pointer).
 type derefPlan struct {
-	elem  plan
-	track bool // the pointee can lead back to this pointer
+	elem    plan
+	track   bool // the pointee can lead back to this pointer
+	endless bool // src never ends in a value, as in type P *P, and elem leads back to this plan
 }
 
 func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -269,6 +270,7 @@ func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *derefPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
 	p.track = !isFlatType(srcType.Elem())
+	p.endless = onlyPointers(srcType)
 	p.elem, err = resolvePlan(ctx, dstType, srcType.Elem())
 	return
 }
@@ -309,6 +311,14 @@ func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *deferredPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
 	return copyPlanFresh(p.plan, dst, src, ctx)
+}
+
+// realPlan returns the plan p stands in for, or p itself. Until the build ends, the plan of a stand-in is nil.
+func realPlan(p plan) plan {
+	if d, ok := p.(*deferredPlan); ok {
+		return d.plan
+	}
+	return p
 }
 
 // copyPlanFresh runs p on a zero dst, using its fresh-dst path when it has one.

@@ -140,6 +140,11 @@ func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan,
 	}
 	if outermost {
 		ctx.building = false
+		for _, b := range ctx.built {
+			if sp, ok := b.plan.(*structPlan); ok {
+				sp.finish()
+			}
+		}
 		if err == nil && !ctx.private && publishPlans(ctx.planGen, ctx.built) {
 			clear(ctx.built)
 		}

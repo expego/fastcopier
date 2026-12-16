@@ -259,6 +259,13 @@ func TestCopy_SliceChangedWhileItIsCopied(t *testing.T) {
 			err := Copy(&kids[0], &tree{Kids: []tree{{V: 1, Kids: []tree{{V: 9}}}, {V: 2}}})
 			return len(kids[0].Kids), err
 		}},
+		"dst slices of an array that they lead back to": {2, func() (int, error) {
+			var dst struct{ E struct{ Kids [2]tree } }
+			kids := dst.E.Kids[:]
+			kids[0].Kids, kids[1].Kids = kids[:1], kids
+			err := Merge(&dst, &struct{ E map[string][]tree }{map[string][]tree{"Kids": {{V: 1}, {V: 2}}}})
+			return kids[1].V, err
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := tt.run(); err != nil || got != tt.want {

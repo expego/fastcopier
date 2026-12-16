@@ -25,6 +25,7 @@ type structPlan struct {
 	freshOK     bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
 	pure        bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
 	dynFresh    bool // freshOK, and dst may be judged fresh at run time from its slice capacities
+	finished    bool // finish has run
 	src, dst    structFields
 }
 
@@ -140,7 +141,6 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	// Tagged types and slices in arrays stay field by field: key shadowing and array-element reuse are not modelled.
 	p.freshOK = p.assignWhole || (whole &&
 		!typeHasTag(dstType, p.tagName) && !p.hasArrays)
-	p.pure = true
 
 	for _, sm := range p.src.list {
 		if err := p.initField(ctx, dstType, srcType, sm.key); err != nil {
@@ -153,9 +153,6 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 			return err
 		}
 	}
-
-	p.dynFresh = p.freshOK && (p.assignWhole || p.pure)
-	p.pure = p.assignWhole || p.pure
 
 	for _, dm := range p.dst.list {
 		if dm.required && !dm.isCopied() {
@@ -201,7 +198,7 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	}
 	p.fields = append(p.fields, fp)
 	if p.freshOK && fp.elem != nil {
-		p.addDeepField(fp, dm.field.Type)
+		p.deepFields = append(p.deepFields, fp)
 	}
 	dm.setCopied(sm.field.Type, p.tagName)
 	sm.setCopied(dm.field.Type, p.tagName)
@@ -223,7 +220,7 @@ func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int)
 				return err
 			}
 			if p.assignWhole {
-				p.addDeepField(fp, sf.Type)
+				p.deepFields = append(p.deepFields, fp)
 			} else {
 				p.fields = append(p.fields, fp)
 			}
@@ -236,24 +233,34 @@ func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int)
 	return nil
 }
 
-// addDeepField records a reference field and notes whether it may be fixed up in place or sees stale dst.
-func (p *structPlan) addDeepField(field *fieldPlan, ft reflect.Type) {
-	p.deepFields = append(p.deepFields, field)
-	if !staleSafe(field.elem, ft) {
-		p.pure = false
+// finish notes which reference fields may be fixed up in place and whether any sees stale dst.
+// It runs once the whole build is done, as init can meet the stand-in of a plan that is not.
+func (p *structPlan) finish() {
+	if p.finished {
+		return
 	}
-	if sp, ok := field.elem.(*structPlan); ok && sp.freshOK && len(field.dstIndex) == 1 && len(field.srcIndex) == 1 {
-		field.nested = sp
+	p.finished, p.pure = true, true
+	for _, fp := range p.deepFields {
+		elem := realPlan(fp.elem)
+		if sp, ok := elem.(*structPlan); ok {
+			sp.finish()
+			if sp.freshOK && len(fp.dstIndex) == 1 && len(fp.srcIndex) == 1 {
+				fp.nested = sp
+			}
+		}
+		p.pure = p.pure && staleSafe(elem)
 	}
+	p.pure = p.pure || p.assignWhole
+	p.dynFresh = p.freshOK && p.pure
 }
 
-// staleSafe reports whether p overwrites a by-value field of type ft regardless of what dst held before.
-func staleSafe(p plan, ft reflect.Type) bool {
+// staleSafe reports whether p overwrites a by-value field regardless of what dst held before.
+func staleSafe(p plan) bool {
 	switch q := p.(type) {
 	case assignPlan, opaquePlan, chanPlan, *ptrPlan, *mapPlan, *ifaceDstPlan:
 		return true
 	case *slicePlan:
-		return ft.Kind() == reflect.Slice || q.bulkCopy
+		return q.empty.IsValid() || q.bulkCopy // only a slice dst has an empty value
 	case *structPlan:
 		return q.pure
 	}
@@ -369,15 +376,15 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 		}
 	}
 	fp := makeFieldPlan(dm, sm, cp)
-	fp.detach = (df.Type.Kind() == reflect.Struct || df.Type.Kind() == reflect.Array) && mayCallCopier(cp)
+	fp.byValue = df.Type.Kind() == reflect.Struct || df.Type.Kind() == reflect.Array
 	return fp, nil
 }
 
 // mayCallCopier reports whether p may hand its own dst struct, or one in its dst array, to a registered copier; a structPlan's fields decide for themselves.
 func mayCallCopier(p plan) bool {
-	switch q := p.(type) {
+	switch q := realPlan(p).(type) {
 	case *derefPlan:
-		return mayCallCopier(q.elem)
+		return !q.endless && mayCallCopier(q.elem)
 	case *slicePlan:
 		return !q.empty.IsValid() && mayCallCopier(q.elem) // only a slice dst has an empty value
 	case *structPlan, opaquePlan, skipPlan:
@@ -404,7 +411,7 @@ type fieldPlan struct {
 	nested       *structPlan // by-value struct field a whole Set already copied; only its references need fixing
 	dstIndex     []int
 	dstNilOnZero bool
-	detach       bool // elem may call a registered copier, which cannot see which dst arrays are shared
+	byValue      bool // dst is a struct or array field
 	srcIndex     []int
 	// srcKey and dstKey are the tag-resolved field keys stored at plan-build time,
 	// used by Inspect to avoid re-parsing struct tags.
@@ -442,8 +449,8 @@ func (p *fieldPlan) store(dst, src reflect.Value, ctx *Context) error {
 	}
 
 	if p.elem != nil {
-		if p.detach && ctx.guard.n > 0 && !sameAddr(dst, src) {
-			ctx.detachShared(dst, nil)
+		if p.byValue && ctx.guard.n > 0 && !sameAddr(dst, src) && mayCallCopier(p.elem) {
+			ctx.detachShared(dst, nil) // a copier cannot see which dst arrays are shared
 		}
 		if err := p.elem.Copy(dst, src, ctx); err != nil {
 			return err

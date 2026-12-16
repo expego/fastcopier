@@ -198,7 +198,8 @@ func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) 
 		if v.Cap() == 0 || !v.CanSet() || (own == nil && !ctx.blocked(v)) {
 			return
 		}
-		if own == nil {
+		inPlace := own == nil
+		if inPlace {
 			own = make(map[[2]any]reflect.Value)
 		}
 		key := [2]any{v.Type(), listKey(v)}
@@ -210,6 +211,9 @@ func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) 
 		reflect.Copy(c, v.Slice(0, v.Cap()))
 		own[key] = c.Slice(0, v.Len())
 		v.Set(own[key])
+		if inPlace { // the array that holds v can be copied later, with v's new header
+			own[[2]any{v.Type(), listKey(v)}] = own[key]
+		}
 		v = c
 		fallthrough
 	case reflect.Array:
