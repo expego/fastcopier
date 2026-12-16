@@ -562,6 +562,27 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 	}
 }
 
+// Only a type that does not resolve stops the generator: an outdated generated file must not.
+func TestGenerate_UnresolvedTypes(t *testing.T) {
+	for field, wantErr := range map[string]bool{
+		"later.T": true, "*later.T": true, "map[string][]later.T": true, "[2]In": true, "*Node": false,
+	} {
+		pkg, err := loadPackage(makeTmpPkg(t, "package mypkg\nimport \"m/later\"\n"+
+			"type In struct{ b later.T }\ntype Node struct{ Next *Node }\ntype T struct{ N []int; X "+field+" }\nvar old = CopyGoneToGone\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pairs, err := collectPairs(pkg, "T", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := generate(pkg, pairs)
+		if (err != nil) != wantErr || (out == nil) != wantErr || wantErr && !strings.Contains(err.Error(), "T: field X") {
+			t.Errorf("%s: want error %v, got %v and:\n%s", field, wantErr, err, out)
+		}
+	}
+}
+
 func TestGenerate_IgnoredAndInertOptionsStillGenerated(t *testing.T) {
 	code, warn := genWithWarnings(t, "package mypkg\n"+
 		"type T struct {\n\tA int `fastcopier:\"-,required\"`\n\tB int `fastcopier:\",nilonzero\"`\n\tC int\n}", "T")

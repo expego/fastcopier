@@ -47,7 +47,7 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 		if r := optionReason(f, st.Tag(i)); r != "" {
 			return r
 		}
-		if f.Exported() && hasNonCopyable(f.Type(), map[types.Type]bool{}) {
+		if f.Exported() && hasBasic(f.Type(), types.UnsafePointer, map[types.Type]bool{}) { // the engine rejects it
 			return fmt.Sprintf("field %s has a non-copyable type", f.Name())
 		}
 		if r := embeddedReason(f, seen); r != "" {
@@ -120,31 +120,37 @@ func embeddedReason(f *types.Var, seen map[*types.Struct]bool) string {
 	return structReason(st, seen)
 }
 
-// hasNonCopyable reports whether t holds a kind the reflection engine rejects (unsafe.Pointer).
-func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
+// hasBasic reports whether copying a t copies a value of the basic kind.
+func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
 	}
 	seen[t] = true
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		return u.Kind() == types.UnsafePointer
-	case *types.Pointer:
-		return hasNonCopyable(u.Elem(), seen)
-	case *types.Slice:
-		return hasNonCopyable(u.Elem(), seen)
-	case *types.Array:
-		return hasNonCopyable(u.Elem(), seen)
+		return u.Kind() == kind
+	case *types.Pointer, *types.Slice, *types.Array:
+		return hasBasic(elemOf(u), kind, seen)
 	case *types.Map:
-		return hasNonCopyable(u.Key(), seen) || hasNonCopyable(u.Elem(), seen)
+		return hasBasic(u.Key(), kind, seen) || hasBasic(u.Elem(), kind, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if field.Exported() && hasNonCopyable(field.Type(), seen) {
+			if (field.Exported() || kind == types.Invalid) && hasBasic(field.Type(), kind, seen) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// checkResolved rejects a type that the package's errors left incomplete, as its missing parts would pass for flat.
+func checkResolved(n *types.Named) error {
+	for f := range n.Underlying().(*types.Struct).Fields() {
+		if hasBasic(f.Type(), types.Invalid, map[types.Type]bool{}) {
+			return fmt.Errorf("%s: field %s has a type that does not resolve; fix the errors that go build reports for it", n.Obj().Name(), f.Name())
+		}
+	}
+	return nil
 }
 
 // mismatchReason reports why a field whose dst and src types differ cannot be generated exactly like the engine, or "".

@@ -495,6 +495,13 @@ func importSpecs(imports map[string]string) []string {
 
 // generate returns nil source when every pair was skipped.
 func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
+	for _, p := range pairs {
+		for _, n := range []*types.Named{p.Src, p.Dst} {
+			if err := checkResolved(n); err != nil {
+				return nil, err
+			}
+		}
+	}
 	pairs = supportedPairs(pairs)
 	if len(pairs) == 0 {
 		return nil, nil
