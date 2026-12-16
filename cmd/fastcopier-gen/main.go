@@ -562,13 +562,10 @@ func (g *generator) fieldLines(fp fieldPair) []string {
 	return lines
 }
 
-// mismatchLines copies between different types; supportedPairs admitted only conversions and known pairs.
+// mismatchLines copies between different types: the conversions and slices that mismatchReason admits.
 func (g *generator) mismatchLines(st, dt types.Type) []string {
 	if _, isSlice := st.Underlying().(*types.Slice); isSlice {
 		return g.sliceStructLines(st, dt)
-	}
-	if fn, ok := g.copiers[[2]types.Type{st, dt}]; ok {
-		return []string{checked(g.callExpr(fn, "&dst.@D@", "&src.@S@"))}
 	}
 	from := "src.@S@"
 	if via := viaKind(st, dt); via != types.Invalid {
@@ -834,21 +831,6 @@ func supportedPairs(pairs []typePair) []typePair {
 			continue
 		}
 		kept = append(kept, p)
-	}
-	// Dropping a pair can orphan a field that relied on its copier, so iterate to a fixpoint.
-	for changed := true; changed; {
-		changed = false
-		copiers := newCopierSet(kept)
-		next := make([]typePair, 0, len(kept))
-		for _, p := range kept {
-			if r := mismatchReason(p.Dst, p.Src, copiers); r != "" {
-				warnSkip(p, r)
-				changed = true
-				continue
-			}
-			next = append(next, p)
-		}
-		kept = next
 	}
 	return kept
 }

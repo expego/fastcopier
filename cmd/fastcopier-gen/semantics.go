@@ -30,7 +30,10 @@ func unsupportedReason(dst, src *types.Named) string {
 			return fmt.Sprintf("%s: %s", n.Obj().Name(), r)
 		}
 	}
-	return overlapReason(dst, src)
+	if r := overlapReason(dst, src); r != "" {
+		return r
+	}
+	return mismatchReason(dst, src)
 }
 
 // structReason walks st like the engine's field discovery and reports the first construct generated code cannot mirror.
@@ -154,13 +157,13 @@ func checkResolved(n *types.Named) error {
 }
 
 // mismatchReason reports why a field whose dst and src types differ cannot be generated exactly like the engine, or "".
-func mismatchReason(dst, src *types.Named, copiers copierSet) string {
+func mismatchReason(dst, src *types.Named) string {
 	for _, fp := range matchFields(dst, src) {
 		st, dt := fp.SrcField.Type(), fp.DstField.Type()
 		if pkg := dst.Obj().Pkg(); !fp.dst.nameable(pkg) || !fp.src.nameable(pkg) {
 			return fmt.Sprintf("field %s is promoted through an unexported field of another package", fp.DstField.Name())
 		}
-		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, copiers) || knownSlicePair(st, dt, copiers) {
+		if types.Identical(st, dt) || convertibleScalar(st, dt) || slicesOf(st, dt, src, dst) {
 			continue
 		}
 		return fmt.Sprintf("field %s: %s -> %s is left to the engine", fp.DstField.Name(), st, dt)
@@ -201,15 +204,9 @@ func viaKind(st, dt types.Type) types.BasicKind {
 	return types.Invalid
 }
 
-// knownStructPair reports whether st -> dt is a struct pair with a generated copier.
-func knownStructPair(st, dt types.Type, copiers copierSet) bool {
-	_, ok := copiers[[2]types.Type{st, dt}]
-	return ok
-}
-
-// knownSlicePair reports whether both are slices whose element pair has a generated copier.
-func knownSlicePair(st, dt types.Type, copiers copierSet) bool {
+// slicesOf reports whether st and dt are slices of src and dst, whose copier then copies the elements.
+func slicesOf(st, dt types.Type, src, dst *types.Named) bool {
 	s, ok1 := st.Underlying().(*types.Slice)
 	d, ok2 := dt.Underlying().(*types.Slice)
-	return ok1 && ok2 && knownStructPair(s.Elem(), d.Elem(), copiers)
+	return ok1 && ok2 && types.Identical(s.Elem(), src) && types.Identical(d.Elem(), dst)
 }
