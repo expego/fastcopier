@@ -235,13 +235,13 @@ func TestCopy_SliceChangedWhileItIsCopied(t *testing.T) {
 		want int
 		run  func() (got int, err error)
 	}{
-		"src, all its elements are copied": {2, func() (int, error) {
+		"src, the old dst element stays": {3, func() (int, error) {
 			b := &node{Kids: two()}
 			a := &node{Kids: []*node{b, {V: 3}}}
 			err := Merge(a, b)
 			return a.Kids[1].V, err
 		}},
-		"src, into an array": {2, func() (int, error) {
+		"src, into an array": {3, func() (int, error) {
 			b := &node{Kids: two()}
 			a := &array{Kids: [2]*node{b, {V: 3}}}
 			err := Merge(a, b)

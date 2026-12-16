@@ -14,7 +14,6 @@ type slicePlan struct {
 	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer
 	nested   bool          // dst's elements can hold src, so dst always gets a new array
-	pin      bool          // Merge can change src's header through a pointer in dst's elements
 	keep     bool          // the copy can leave parts of dst's elements alone, so a new array starts with them
 	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
 	typed    typedSliceFn  // native copier for common flat slice types
@@ -113,20 +112,9 @@ func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error
 }
 
 func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error {
-	if !p.pin || n < 2 || src.Kind() != reflect.Slice {
-		return p.copyN(dst, src, n, ctx)
-	}
-	pinned, h := ctx.takeBuf(src.Type())
-	pinned.Set(src)
-	err := p.copyN(dst, pinned, n, ctx)
-	ctx.giveBuf(h)
-	return err
-}
-
-func (p *slicePlan) copyN(dst, src reflect.Value, n int, ctx *Context) error {
 	for i := range n {
-		if i >= dst.Len() {
-			break // dst is part of its own elements, and copying one made it shorter
+		if i >= dst.Len() || i >= src.Len() {
+			break // copying an element that can reach dst or src made the slice shorter
 		}
 		if err := p.elem.Copy(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
@@ -222,7 +210,6 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	p.keep = ctx.SkipZeroFields || dstElem != srcElem
 	for _, t := range heldTypes(dstElem) {
 		p.nested = p.nested || isList(t.Kind()) && t.Elem() == srcElem
-		p.pin = p.pin || ctx.SkipZeroFields && t.Kind() == reflect.Pointer
 		p.keep = p.keep || t.Kind() == reflect.Struct && (ctx.fieldMask != nil || typeHasSkipTag(t, ctx.effectiveTagName()))
 	}
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)
