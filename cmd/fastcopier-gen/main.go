@@ -331,48 +331,6 @@ func isFlatGoType(t types.Type) bool {
 	}
 }
 
-// typeKind classifies a types.Type for code generation.
-type typeKind int
-
-const (
-	kindFlat        typeKind = iota // scalars, flat structs — direct assignment
-	kindSliceFlat                   // []flatType — make + builtin copy
-	kindSliceStruct                 // []struct — make + loop
-	kindMapFlat                     // map[scalar]scalar — make + range
-	kindMapComplex                  // map with non-flat value — make + range + fallback
-	kindPointer                     // *T — nil check + new + recurse
-	kindStruct                      // non-flat struct — recurse or fallback
-	kindFallback                    // anything else — fastcopier.Copy fallback
-)
-
-func classifyType(t types.Type) typeKind {
-	if isFlatGoType(t) {
-		return kindFlat
-	}
-	switch u := t.Underlying().(type) {
-	case *types.Slice:
-		elem := u.Elem()
-		if isFlatGoType(elem) {
-			return kindSliceFlat
-		}
-		if _, ok := elem.Underlying().(*types.Struct); ok {
-			return kindSliceStruct
-		}
-		return kindFallback
-	case *types.Map:
-		if isFlatGoType(u.Key()) && isFlatGoType(u.Elem()) {
-			return kindMapFlat
-		}
-		return kindMapComplex
-	case *types.Pointer:
-		return kindPointer
-	case *types.Struct:
-		return kindStruct
-	default:
-		return kindFallback
-	}
-}
-
 // ── Code generation ───────────────────────────────────────────────────────────
 
 type genData struct {
@@ -389,29 +347,6 @@ type genFunc struct {
 	Lines    []string // body lines (without braces)
 	Ctx      bool     // body needs the call's fastcopier.Context (cycle tracking, engine fallbacks)
 	Skip     bool     // same-type pair the engine already copies with a plain assign; not registered
-}
-
-// enginePlainAssign reports whether the engine copies a t-to-t pair with a single Set, so a registered copier only slows it down.
-func enginePlainAssign(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Basic:
-		return u.Kind() != types.UnsafePointer
-	case *types.Signature:
-		return true
-	case *types.Array:
-		return enginePlainAssign(u.Elem())
-	case *types.Struct:
-		for i := 0; i < u.NumFields(); i++ {
-			if _, tagged := reflect.StructTag(u.Tag(i)).Lookup(tagName); tagged {
-				return false
-			}
-			if !enginePlainAssign(u.Field(i).Type()) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
 }
 
 // NeedsRuntime reports whether the generated file references the fastcopier package.
@@ -625,7 +560,8 @@ func (g *generator) genFunc(pair typePair) genFunc {
 		FuncName: "Copy" + srcName + "To" + dstName,
 		DstType:  dstName,
 		SrcType:  srcName,
-		Skip:     types.Identical(pair.Dst, pair.Src) && enginePlainAssign(pair.Dst),
+		Skip: types.Identical(pair.Dst, pair.Src) && isFlatGoType(pair.Dst) &&
+			!hasBasic(pair.Dst, types.UnsafePointer, true, map[types.Type]bool{}), // the engine copies these field by field
 	}
 
 	g.ov = newOverlapPlan(pair.Dst, pair.Src)
@@ -687,26 +623,23 @@ func (g *generator) mismatchLines(st, dt types.Type) []string {
 
 // identicalLines fills new memory through a local and links it into dst last, as src may reach dst.
 func (g *generator) identicalLines(st, dt types.Type) []string {
-	var lines []string
-	switch classifyType(st) {
-	case kindFlat:
-		lines = []string{"dst.@D@ = src.@S@"}
-	case kindSliceFlat:
-		lines = g.sliceFlatLines(st)
-	case kindSliceStruct:
-		lines = g.sliceStructLines(st, dt)
-	case kindMapFlat:
-		lines = g.mapLines(st, false)
-	case kindMapComplex:
-		lines = g.mapLines(st, true)
-	case kindPointer:
-		lines = g.pointerLines(st)
-	case kindStruct:
-		lines = []string{checked(g.copyExpr(st, dt, "&dst.@D@", "&src.@S@"))}
-	default:
-		lines = []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
+	if isFlatGoType(st) {
+		return []string{"dst.@D@ = src.@S@"}
 	}
-	return lines
+	switch u := st.Underlying().(type) {
+	case *types.Slice:
+		if isFlatGoType(u.Elem()) {
+			return g.sliceFlatLines(st)
+		}
+		if _, ok := u.Elem().Underlying().(*types.Struct); ok {
+			return g.sliceStructLines(st, dt)
+		}
+	case *types.Map:
+		return g.mapLines(st)
+	case *types.Pointer:
+		return g.pointerLines(st)
+	}
+	return []string{checked(g.copyExpr(st, dt, "&dst.@D@", "&src.@S@"))}
 }
 
 func (g *generator) sliceFlatLines(t types.Type) []string {
@@ -798,13 +731,15 @@ func needsAggTrack(t types.Type) bool {
 	return false
 }
 
-func (g *generator) mapLines(t types.Type, complex bool) []string {
+func (g *generator) mapLines(t types.Type) []string {
 	m := t.Underlying().(*types.Map)
 	lines := []string{
 		fmt.Sprintf("to := make(%s, len(from))", g.typeStr(t)),
 		"for k, v := range from {",
 	}
-	if complex {
+	if isFlatGoType(m.Key()) && isFlatGoType(m.Elem()) {
+		lines = append(lines, "  to[k] = v")
+	} else {
 		key := "k"
 		if !isFlatGoType(m.Key()) {
 			// The engine deep-copies keys that hold references, so dst never shares them with src.
@@ -819,10 +754,8 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 			"  "+checked(g.engineExpr("&dstVal", "&v")),
 			"  to["+key+"] = dstVal",
 		)
-	} else {
-		lines = append(lines, "  to[k] = v")
 	}
-	return g.guardAgg(append(lines, "}", "dst.@D@ = to"), complex && needsAggTrack(m.Elem()), "Map")
+	return g.guardAgg(append(lines, "}", "dst.@D@ = to"), needsAggTrack(m.Elem()), "Map")
 }
 
 func (g *generator) pointerLines(t types.Type) []string {

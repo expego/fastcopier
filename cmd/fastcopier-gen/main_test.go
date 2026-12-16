@@ -82,56 +82,6 @@ func TestIsFlatGoType(t *testing.T) {
 	}
 }
 
-// ── classifyType ──────────────────────────────────────────────────────────────
-
-func TestClassifyType(t *testing.T) {
-	intType := types.Typ[types.Int]
-	strType := types.Typ[types.String]
-	flatStruct := types.NewStruct([]*types.Var{
-		types.NewVar(0, nil, "X", intType),
-	}, nil)
-	nonFlatStruct := types.NewStruct([]*types.Var{
-		types.NewVar(0, nil, "S", types.NewSlice(intType)),
-	}, nil)
-
-	tests := []struct {
-		name string
-		t    types.Type
-		want typeKind
-	}{
-		// Flat types → kindFlat.
-		{"int", intType, kindFlat},
-		{"string", strType, kindFlat},
-		{"flat struct", flatStruct, kindFlat},
-		// Slice of flat → kindSliceFlat.
-		{"[]int", types.NewSlice(intType), kindSliceFlat},
-		// Slice of non-flat struct → kindSliceStruct.
-		{"[]nonFlatStruct", types.NewSlice(nonFlatStruct), kindSliceStruct},
-		// Slice of slice (non-flat, non-struct) → kindFallback.
-		{"[][]int", types.NewSlice(types.NewSlice(intType)), kindFallback},
-		// Map with flat key and value → kindMapFlat.
-		{"map[string]int", types.NewMap(strType, intType), kindMapFlat},
-		// Map with non-flat value → kindMapComplex.
-		{"map[string][]int", types.NewMap(strType, types.NewSlice(intType)), kindMapComplex},
-		// Pointer → kindPointer.
-		{"*int", types.NewPointer(intType), kindPointer},
-		// Non-flat struct → kindStruct.
-		{"non-flat struct", nonFlatStruct, kindStruct},
-		// Chan → kindFallback.
-		{"chan int", types.NewChan(types.SendRecv, intType), kindFallback},
-		// Interface → kindFallback.
-		{"interface{}", types.NewInterfaceType(nil, nil), kindFallback},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyType(tc.t); got != tc.want {
-				t.Errorf("classifyType(%s) = %v, want %v", tc.name, got, tc.want)
-			}
-		})
-	}
-}
-
 // ── loadPackage + lookupStruct + matchFields integration ─────────────────────
 
 // makeTmpPkg writes src as "types.go" of a temp module "m" that also holds stubHid, and returns the module dir.
@@ -290,6 +240,7 @@ func TestGenerate_FlatTypesNeedingEngineSemanticsStayRegistered(t *testing.T) {
 		"nested tag":   "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In In }",
 		"array of tag": "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In [2]In }",
 		"non-flat":     "type T struct{ S []int }",
+		"unsafe":       "import \"unsafe\"\ntype In struct{ p unsafe.Pointer }\ntype T struct{ In In }",
 	}
 	for name, decl := range cases {
 		t.Run(name, func(t *testing.T) {

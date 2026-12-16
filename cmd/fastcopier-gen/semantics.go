@@ -47,7 +47,7 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 		if r := optionReason(f, st.Tag(i)); r != "" {
 			return r
 		}
-		if f.Exported() && hasBasic(f.Type(), types.UnsafePointer, map[types.Type]bool{}) { // the engine rejects it
+		if f.Exported() && hasBasic(f.Type(), types.UnsafePointer, false, map[types.Type]bool{}) { // the engine rejects it
 			return fmt.Sprintf("field %s has a non-copyable type", f.Name())
 		}
 		if r := embeddedReason(f, seen); r != "" {
@@ -120,8 +120,8 @@ func embeddedReason(f *types.Var, seen map[*types.Struct]bool) string {
 	return structReason(st, seen)
 }
 
-// hasBasic reports whether copying a t copies a value of the basic kind.
-func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool {
+// hasBasic reports whether t leads to a value of the basic kind, with unexported also through unexported fields.
+func hasBasic(t types.Type, kind types.BasicKind, unexported bool, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
 	}
@@ -130,12 +130,12 @@ func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool
 	case *types.Basic:
 		return u.Kind() == kind
 	case *types.Pointer, *types.Slice, *types.Array:
-		return hasBasic(elemOf(u), kind, seen)
+		return hasBasic(elemOf(u), kind, unexported, seen)
 	case *types.Map:
-		return hasBasic(u.Key(), kind, seen) || hasBasic(u.Elem(), kind, seen)
+		return hasBasic(u.Key(), kind, unexported, seen) || hasBasic(u.Elem(), kind, unexported, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if (field.Exported() || kind == types.Invalid) && hasBasic(field.Type(), kind, seen) {
+			if (field.Exported() || unexported) && hasBasic(field.Type(), kind, unexported, seen) {
 				return true
 			}
 		}
@@ -146,7 +146,7 @@ func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool
 // checkResolved rejects a type that the package's errors left incomplete, as its missing parts would pass for flat.
 func checkResolved(n *types.Named) error {
 	for f := range n.Underlying().(*types.Struct).Fields() {
-		if hasBasic(f.Type(), types.Invalid, map[types.Type]bool{}) {
+		if hasBasic(f.Type(), types.Invalid, true, map[types.Type]bool{}) {
 			return fmt.Errorf("%s: field %s has a type that does not resolve; fix the errors that go build reports for it", n.Obj().Name(), f.Name())
 		}
 	}
