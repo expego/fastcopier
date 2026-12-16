@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
-	"sync/atomic"
 )
 
 // plan executes a copy from src to dst using the provided per-call Context.
@@ -348,48 +347,15 @@ func (p *addrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error)
 	return
 }
 
-// deferredPlan breaks circular plan-build references by looking up the real plan at copy time.
-type deferredPlan struct {
-	dstType reflect.Type
-	srcType reflect.Type
-	// real memoises the lookup: the enclosing plan tree is only reached under the flags it was built with.
-	real atomic.Pointer[deferredReal]
-}
-
-// deferredReal is a resolved plan tagged with the plan epoch it was resolved in.
-type deferredReal struct {
-	plan  plan
-	epoch uint64
-}
+// deferredPlan stands in for a plan that is still being built when a type refers back to itself.
+type deferredPlan struct{ plan plan }
 
 func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	plan, err := p.target(ctx)
-	if err != nil {
-		return err
-	}
-	return plan.Copy(dst, src, ctx)
+	return p.plan.Copy(dst, src, ctx)
 }
 
 func (p *deferredPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
-	plan, err := p.target(ctx)
-	if err != nil {
-		return err
-	}
-	return copyPlanFresh(plan, dst, src, ctx)
-}
-
-// target returns the real plan, resolving it on first use in the current epoch.
-func (p *deferredPlan) target(ctx *Context) (plan, error) {
-	epoch := planEpoch.Load()
-	if r := p.real.Load(); r != nil && r.epoch == epoch {
-		return r.plan, nil
-	}
-	plan, err := resolvePlan(ctx, p.dstType, p.srcType)
-	if err != nil {
-		return nil, err
-	}
-	p.real.Store(&deferredReal{plan: plan, epoch: epoch})
-	return plan, nil
+	return copyPlanFresh(p.plan, dst, src, ctx)
 }
 
 // copyPlanFresh runs p on a zero dst, using its fresh-dst path when it has one.

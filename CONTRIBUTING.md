@@ -5,8 +5,8 @@
 ```
 fastcopier/
 ├── fastcopier.go         # Public API: Copy, Clone, Map, Merge, MustRegister, options
-├── engine.go             # Plan resolution, isFlatType, plan-cache keys
-├── plan_table.go         # Lock-free copy-on-write plan table
+├── engine.go             # Plan resolution and building, isFlatType
+├── plan_table.go         # Plan table with lock-free reads, plan keys
 ├── plans.go              # Leaf plans, cycle tracking (path stack + map)
 ├── plan_typed.go         # Typed plans for flat slices and maps
 ├── slice_guard.go        # Overlap guard for dst slice reuse

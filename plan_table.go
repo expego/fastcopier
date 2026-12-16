@@ -4,7 +4,29 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 )
+
+// planKey identifies a plan: the two types by address and the option flags it was built with.
+type planKey struct {
+	dst, src uintptr
+	flags    uint8
+}
+
+func keyFor(dst, src reflect.Type, flags uint8) planKey {
+	return planKey{dst: typePtr(dst), src: typePtr(src), flags: flags}
+}
+
+// typePtr returns the address of t's type descriptor, which is unique per type and never freed.
+func typePtr(t reflect.Type) uintptr {
+	type iface struct{ _, data uintptr }
+	return (*iface)(unsafe.Pointer(&t)).data
+}
+
+func (k planKey) hash() uint64 {
+	h := uint64(k.dst)*11400714819323198485 ^ uint64(k.src)*14029467366897019727 ^ uint64(k.flags)*374761393
+	return h ^ h>>30
+}
 
 // planMode says how much of the Copy machinery a table hit needs.
 type planMode uint8
@@ -15,110 +37,109 @@ const (
 	modeAssign                 // plain dst.Set(src)
 )
 
-// defaultFlags is ctx.flags of an option-free call.
-const defaultFlags uint8 = 1 << flagBitCopyBetweenPtrAndValue
-
+// tableEntry is immutable once it is in a table.
 type tableEntry struct {
-	dst, src reflect.Type
-	flags    uint8
-	tagGen   uint32
-	mode     planMode
-	plan     plan // nil marks an empty slot
+	key  planKey
+	mode planMode
+	plan plan
 }
 
-// planTable is an immutable open-addressing table (load <= 0.5); writers copy it.
+// planTable is an open-addressing table (load <= 0.5) that only gains entries; growing or resetting replaces it.
 type planTable struct {
-	mask  uint64
-	n     int
-	slots []tableEntry
+	tag   string // default struct tag its plans were built with
+	gen   uint64 // a new generation starts empty; plans of an older one are never added to it
+	n     int    // guarded by plansMu
+	slots []atomic.Pointer[tableEntry]
 }
+
+const minTableSize = 16 // a power of two, like every table size
 
 var (
-	tablePtr  atomic.Pointer[planTable]
-	tableMu   sync.Mutex
-	planEpoch atomic.Uint64 // odd while resetPlans runs; inserts from an older or odd epoch are dropped
+	plans   atomic.Pointer[planTable]
+	plansMu sync.Mutex // serialises writers
 )
 
-func tableHash(dst, src reflect.Type, flags uint8, tagGen uint32) uint64 {
-	return typeHash(dst)*2654435761 ^ typeHash(src)*2246822519 ^ uint64(flags)*374761393 ^ uint64(tagGen)*668265263
+func init() {
+	plans.Store(newPlanTable(DefaultTagName, 0, minTableSize))
 }
 
-// tableGet is the lock-free hit path: one atomic load and a short probe.
-func tableGet(dst, src reflect.Type, flags uint8, tagGen uint32) *tableEntry {
-	t := tablePtr.Load()
-	if t == nil {
-		return nil
-	}
-	for i := tableHash(dst, src, flags, tagGen) & t.mask; ; i = (i + 1) & t.mask {
-		e := &t.slots[i]
-		if e.plan == nil {
-			return nil
-		}
-		if e.dst == dst && e.src == src && e.flags == flags && e.tagGen == tagGen {
+func newPlanTable(tag string, gen uint64, size int) *planTable {
+	return &planTable{tag: tag, gen: gen, slots: make([]atomic.Pointer[tableEntry], size)}
+}
+
+// get is the lock-free hit path.
+func (t *planTable) get(key planKey) *tableEntry {
+	mask := uint64(len(t.slots) - 1)
+	for i := key.hash() & mask; ; i = (i + 1) & mask {
+		e := t.slots[i].Load()
+		if e == nil || e.key == key {
 			return e
 		}
 	}
 }
 
-// lookupDefault finds the plan for an option-free call.
-func lookupDefault(dst, src reflect.Type) *tableEntry {
-	return tableGet(dst, src, defaultFlags, defaultTagState.Load().gen)
-}
-
-// tableInsert publishes p unless an invalidation happened since epoch was read.
-func tableInsert(epoch uint64, dst, src reflect.Type, flags uint8, tagGen uint32, p plan) {
-	tableMu.Lock()
-	defer tableMu.Unlock()
-	if planEpoch.Load() != epoch {
-		return
+// put adds an entry whose key is not in t yet; t must have room for it.
+func (t *planTable) put(e *tableEntry) {
+	mask := uint64(len(t.slots) - 1)
+	i := e.key.hash() & mask
+	for t.slots[i].Load() != nil {
+		i = (i + 1) & mask
 	}
-	e := tableEntry{dst: dst, src: src, flags: flags, tagGen: tagGen, plan: p}
-	if flags == defaultFlags {
-		e.mode = modeFor(p)
-	}
-	old := tablePtr.Load()
-	size := 16
-	if old != nil {
-		size = len(old.slots)
-		if (old.n+1)*2 > size {
-			size *= 2
-		}
-	}
-	next := &planTable{mask: uint64(size - 1), slots: make([]tableEntry, size)}
-	if old != nil {
-		for i := range old.slots {
-			if old.slots[i].plan != nil {
-				next.put(old.slots[i])
-			}
-		}
-	}
-	next.put(e)
-	tablePtr.Store(next)
-}
-
-func (t *planTable) put(e tableEntry) {
-	i := tableHash(e.dst, e.src, e.flags, e.tagGen) & t.mask
-	for ; t.slots[i].plan != nil; i = (i + 1) & t.mask {
-		if s := &t.slots[i]; s.dst == e.dst && s.src == e.src && s.flags == e.flags && s.tagGen == e.tagGen {
-			*s = e
-			return
-		}
-	}
-	t.slots[i] = e
+	t.slots[i].Store(e)
 	t.n++
 }
 
-// resetPlans drops all cached plans: outer plans bake in nested plans, so a registry change must rebuild them.
-func resetPlans() {
-	tableMu.Lock()
-	defer tableMu.Unlock()
-	planEpoch.Add(1) // odd: a build started from here on may still read old plans, so it is never stored
-	globalCache.clear()
-	tablePtr.Store(nil)
-	planEpoch.Add(1)
+// grown returns a copy of t with twice the slots.
+func (t *planTable) grown() *planTable {
+	next := newPlanTable(t.tag, t.gen, 2*len(t.slots))
+	for i := range t.slots {
+		if e := t.slots[i].Load(); e != nil {
+			next.put(e)
+		}
+	}
+	return next
 }
 
-// modeFor classifies plans under default flags.
+// publishPlans adds built to the plans of generation gen and reports false if that generation has ended.
+// Copies may see only some of the plans, so every plan must be complete before the first one is added.
+func publishPlans(gen uint64, built map[planKey]builtPlan) bool {
+	plansMu.Lock()
+	defer plansMu.Unlock()
+	old := plans.Load()
+	if old.gen != gen {
+		return false
+	}
+	t := old
+	for key, b := range built {
+		if t.get(key) != nil {
+			continue // another call built the same plan first
+		}
+		if (t.n+1)*2 > len(t.slots) {
+			t = t.grown()
+		}
+		t.put(&tableEntry{key: key, mode: modeFor(b.plan), plan: b.plan})
+	}
+	if t != old {
+		plans.Store(t)
+	}
+	return true
+}
+
+// resetPlans drops all plans: outer plans bake in nested plans, so a registry change must rebuild them.
+func resetPlans() { resetPlansForTag("") }
+
+// resetPlansForTag is resetPlans that also changes the default tag, unless tag is empty.
+func resetPlansForTag(tag string) {
+	plansMu.Lock()
+	defer plansMu.Unlock()
+	old := plans.Load()
+	if tag == "" {
+		tag = old.tag
+	}
+	plans.Store(newPlanTable(tag, old.gen+1, minTableSize))
+}
+
+// modeFor classifies a plan for calls without options.
 func modeFor(p plan) planMode {
 	switch p.(type) {
 	case assignPlan, opaquePlan:

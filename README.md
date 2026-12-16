@@ -174,7 +174,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 
 **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions under Details.
 
-**`unsafe`** is imported only by `engine.go`, to hash a `reflect.Type`. `register.go` and `genrt/register.go` cast `reflect.Value.UnsafePointer` results to call copiers without boxing.
+**`unsafe`** is imported only by `plan_table.go`, to read the address of a `reflect.Type` for the plan cache. `register.go` and `genrt/register.go` cast `reflect.Value.UnsafePointer` results to call copiers without boxing.
 
 **Details**
 

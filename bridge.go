@@ -53,7 +53,7 @@ func storePlan(dst, src reflect.Type, p interface {
 
 func acquireContext(tag string) *Context {
 	c := ctxPool.Get().(*Context)
-	if tag != defaultTagState.Load().name { // an explicit TagName bypasses the plan cache
+	if tag != plans.Load().tag { // an explicit TagName bypasses the plan cache
 		c.TagName = tag
 	}
 	c.prepare()

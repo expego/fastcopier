@@ -25,7 +25,7 @@ func (r *registry) Store(k customKey, v any) {
 	if k.dstType == k.srcType && isFlatType(k.srcType) {
 		r.flat.Store(true)
 	}
-	resetPlans() // after the stores: a racing insert read its epoch before it
+	resetPlans() // after the stores: a build that missed them has the old generation
 }
 
 // customRegistry maps (dstType, srcType) pairs to user-registered Plans.

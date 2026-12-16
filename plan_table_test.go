@@ -117,6 +117,53 @@ func TestPlanTable_RegisterTaggedCopierAfterCaching(t *testing.T) {
 	}
 }
 
+// ptHookPlan is a registered plan that runs hook while the engine is building the plans around it.
+type ptHookPlan struct{ hook func() }
+
+func (ptHookPlan) Copy(_, _ reflect.Value, _ *Context) error { return nil }
+
+func (p ptHookPlan) BoundTag() string { p.hook(); return "" }
+
+func TestPlanTable_RegistrationDuringBuild(t *testing.T) {
+	type hooked struct{ V int }
+	type outer struct {
+		R ptRegSrc
+		H hooked
+		I any
+	}
+	type outerDst struct {
+		R ptRegDst
+		H hooked
+		I any
+	}
+	hookKey := customKey{dstType: reflectTypeOf[hooked](), srcType: reflectTypeOf[hooked]()}
+	defer customRegistry.Delete(hookKey)
+	defer customRegistry.Delete(ptRegKey())
+	customRegistry.Store(hookKey, ptHookPlan{hook: sync.OnceFunc(func() {
+		RegisterCopier(func(dst *ptRegDst, _ *ptRegSrc) error { dst.V = 42; return nil })
+	})})
+
+	// I is planned after the registration, in the same call that still holds the old plan of R.
+	src := outer{R: ptRegSrc{V: 1}, I: []string{"a"}}
+	for i, want := range []int{1, 42} {
+		var d outerDst
+		if err := Copy(&d, &src); err != nil || d.R.V != want {
+			t.Errorf("copy %d: V = %d, err = %v, want %d", i, d.R.V, err, want)
+		}
+	}
+}
+
+func TestPlanTable_FailedBuildKeepsTable(t *testing.T) {
+	ptCopy(t)
+	before, n := plans.Load(), plans.Load().n
+	if err := Copy(&struct{ V chan int }{}, &struct{ V []int }{}); err == nil {
+		t.Fatal("want an error")
+	}
+	if plans.Load() != before || before.n != n {
+		t.Error("a failed build must not change the table")
+	}
+}
+
 type ptNode struct {
 	V    int
 	Next *ptNode
@@ -239,6 +286,37 @@ func TestPlanTable_ConcurrentFirstUseMatchesSequential(t *testing.T) {
 		}
 		if wg.Wait(); t.Failed() {
 			return
+		}
+	}
+}
+
+func TestPlanTable_ReadersWhileTableGrows(t *testing.T) {
+	ClearCache()
+	src := make([]reflect.Value, 100)
+	for i := range src {
+		src[i] = reflect.New(reflect.StructOf([]reflect.StructField{
+			{Name: "N", Type: reflect.TypeFor[*ptNode]()},
+			{Name: fmt.Sprint("F", i), Type: reflect.TypeFor[[]int]()},
+		}))
+		src[i].Elem().Field(0).Set(reflect.ValueOf(ptList()))
+		src[i].Elem().Field(1).Set(reflect.ValueOf([]int{i}))
+	}
+	var wg sync.WaitGroup
+	for w := range 8 {
+		wg.Go(func() {
+			for i := range src {
+				s := src[(i+w*5)%len(src)]
+				d := reflect.New(s.Type().Elem())
+				if err := Copy(d.Interface(), s.Interface()); err != nil || !reflect.DeepEqual(d.Interface(), s.Interface()) {
+					t.Errorf("%v: err = %v, dst = %+v", s.Type(), err, d)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, s := range src {
+		if typ := s.Type().Elem(); plans.Load().get(keyFor(typ, typ, defaultFlags)) == nil {
+			t.Errorf("no plan stored for %v", typ)
 		}
 	}
 }
