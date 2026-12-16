@@ -236,17 +236,13 @@ func embeddedStruct(f *types.Var) *types.Struct {
 	return structBehind(f.Type())
 }
 
-// structBehind returns the struct t is or points to, or nil.
+// structBehind returns the struct t is or points to, looking through aliases, or nil.
 func structBehind(t types.Type) *types.Struct {
-	if p, ok := t.(*types.Pointer); ok {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
 		t = p.Elem()
 	}
-	if n, ok := t.(*types.Named); ok {
-		if st, ok := n.Underlying().(*types.Struct); ok {
-			return st
-		}
-	}
-	return nil
+	st, _ := t.Underlying().(*types.Struct)
+	return st
 }
 
 // ── Type classification ───────────────────────────────────────────────────────

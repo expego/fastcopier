@@ -613,9 +613,10 @@ func TestMatchFields_UnexportedEmbeddedPointerNotPromoted(t *testing.T) {
 	pkg, err := loadPackage(makeTmpPkg(t, `package mypkg
 type base struct{ ID int }
 type valBase struct{ Name string }
+type valAlias = valBase
 type T struct {
 	*base
-	valBase
+	valAlias
 	X int
 }
 `))
