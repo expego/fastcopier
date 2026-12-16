@@ -155,12 +155,12 @@ func TestPlanTable_RegistrationDuringBuild(t *testing.T) {
 
 func TestPlanTable_FailedBuildKeepsTable(t *testing.T) {
 	ptCopy(t)
-	before := plans.Load()
+	before, n := plans.Load(), plans.Load().n
 	if err := Copy(&struct{ V chan int }{}, &struct{ V []int }{}); err == nil {
 		t.Fatal("want an error")
 	}
-	if plans.Load() != before {
-		t.Error("a failed build must not copy the table")
+	if plans.Load() != before || before.n != n {
+		t.Error("a failed build must not change the table")
 	}
 }
 
@@ -286,6 +286,37 @@ func TestPlanTable_ConcurrentFirstUseMatchesSequential(t *testing.T) {
 		}
 		if wg.Wait(); t.Failed() {
 			return
+		}
+	}
+}
+
+func TestPlanTable_ReadersWhileTableGrows(t *testing.T) {
+	ClearCache()
+	src := make([]reflect.Value, 100)
+	for i := range src {
+		src[i] = reflect.New(reflect.StructOf([]reflect.StructField{
+			{Name: "N", Type: reflect.TypeFor[*ptNode]()},
+			{Name: fmt.Sprint("F", i), Type: reflect.TypeFor[[]int]()},
+		}))
+		src[i].Elem().Field(0).Set(reflect.ValueOf(ptList()))
+		src[i].Elem().Field(1).Set(reflect.ValueOf([]int{i}))
+	}
+	var wg sync.WaitGroup
+	for w := range 8 {
+		wg.Go(func() {
+			for i := range src {
+				s := src[(i+w*5)%len(src)]
+				d := reflect.New(s.Type().Elem())
+				if err := Copy(d.Interface(), s.Interface()); err != nil || !reflect.DeepEqual(d.Interface(), s.Interface()) {
+					t.Errorf("%v: err = %v, dst = %+v", s.Type(), err, d)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, s := range src {
+		if typ := s.Type().Elem(); plans.Load().get(keyFor(typ, typ, defaultFlags)) == nil {
+			t.Errorf("no plan stored for %v", typ)
 		}
 	}
 }

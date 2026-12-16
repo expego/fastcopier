@@ -37,18 +37,19 @@ const (
 	modeAssign                 // plain dst.Set(src)
 )
 
+// tableEntry is immutable once it is in a table.
 type tableEntry struct {
 	key  planKey
 	mode planMode
-	plan plan // nil marks an empty slot
+	plan plan
 }
 
-// planTable is an immutable open-addressing table (load <= 0.5); writers replace it.
+// planTable is an open-addressing table (load <= 0.5) that only gains entries; growing or resetting replaces it.
 type planTable struct {
 	tag   string // default struct tag its plans were built with
 	gen   uint64 // a new generation starts empty; plans of an older one are never added to it
-	n     int
-	slots []tableEntry
+	n     int    // guarded by plansMu
+	slots []atomic.Pointer[tableEntry]
 }
 
 const minTableSize = 16 // a power of two, like every table size
@@ -59,36 +60,48 @@ var (
 )
 
 func init() {
-	plans.Store(&planTable{tag: DefaultTagName, slots: make([]tableEntry, minTableSize)})
+	plans.Store(newPlanTable(DefaultTagName, 0, minTableSize))
+}
+
+func newPlanTable(tag string, gen uint64, size int) *planTable {
+	return &planTable{tag: tag, gen: gen, slots: make([]atomic.Pointer[tableEntry], size)}
 }
 
 // get is the lock-free hit path.
 func (t *planTable) get(key planKey) *tableEntry {
 	mask := uint64(len(t.slots) - 1)
 	for i := key.hash() & mask; ; i = (i + 1) & mask {
-		e := &t.slots[i]
-		if e.plan == nil {
-			return nil
-		}
-		if e.key == key {
+		e := t.slots[i].Load()
+		if e == nil || e.key == key {
 			return e
 		}
 	}
 }
 
-func (t *planTable) put(e tableEntry) {
+// put adds an entry whose key is not in t yet; t must have room for it.
+func (t *planTable) put(e *tableEntry) {
 	mask := uint64(len(t.slots) - 1)
 	i := e.key.hash() & mask
-	for t.slots[i].plan != nil && t.slots[i].key != e.key {
+	for t.slots[i].Load() != nil {
 		i = (i + 1) & mask
 	}
-	if t.slots[i].plan == nil {
-		t.n++
+	t.slots[i].Store(e)
+	t.n++
+}
+
+// grown returns a copy of t with twice the slots.
+func (t *planTable) grown() *planTable {
+	next := newPlanTable(t.tag, t.gen, 2*len(t.slots))
+	for i := range t.slots {
+		if e := t.slots[i].Load(); e != nil {
+			next.put(e)
+		}
 	}
-	t.slots[i] = e
+	return next
 }
 
 // publishPlans adds built to the plans of generation gen and reports false if that generation has ended.
+// Copies may see only some of the plans, so every plan must be complete before the first one is added.
 func publishPlans(gen uint64, built map[planKey]builtPlan) bool {
 	plansMu.Lock()
 	defer plansMu.Unlock()
@@ -96,20 +109,19 @@ func publishPlans(gen uint64, built map[planKey]builtPlan) bool {
 	if old.gen != gen {
 		return false
 	}
-	size := len(old.slots)
-	for size < (old.n+len(built))*2 {
-		size *= 2
-	}
-	next := &planTable{tag: old.tag, gen: gen, slots: make([]tableEntry, size)}
-	for _, e := range old.slots {
-		if e.plan != nil {
-			next.put(e)
-		}
-	}
+	t := old
 	for key, b := range built {
-		next.put(tableEntry{key: key, mode: modeFor(b.plan), plan: b.plan})
+		if t.get(key) != nil {
+			continue // another call built the same plan first
+		}
+		if (t.n+1)*2 > len(t.slots) {
+			t = t.grown()
+		}
+		t.put(&tableEntry{key: key, mode: modeFor(b.plan), plan: b.plan})
 	}
-	plans.Store(next)
+	if t != old {
+		plans.Store(t)
+	}
 	return true
 }
 
@@ -124,7 +136,7 @@ func resetPlansForTag(tag string) {
 	if tag == "" {
 		tag = old.tag
 	}
-	plans.Store(&planTable{tag: tag, gen: old.gen + 1, slots: make([]tableEntry, minTableSize)})
+	plans.Store(newPlanTable(tag, old.gen+1, minTableSize))
 }
 
 // modeFor classifies a plan for calls without options.
