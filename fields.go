@@ -1,7 +1,6 @@
 package fastcopier
 
 import (
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -93,9 +92,10 @@ func applyTag(m *fieldMeta, tagName string) {
 
 // structFields holds the fields of a struct that a key reaches, shallowest first and in declaration order.
 type structFields struct {
-	list  []*fieldMeta
-	byKey map[string]*fieldMeta
-	lost  []*fieldMeta // promoted fields tagged required that no key reaches
+	list   []*fieldMeta
+	byKey  map[string]*fieldMeta
+	hidden bool         // some field is reached by no key
+	lost   []*fieldMeta // the promoted ones among them that are tagged required
 }
 
 // embeddedStruct is a struct type whose fields are promoted at one depth.
@@ -108,14 +108,15 @@ type embeddedStruct struct {
 // parseStructFields resolves keys like Go resolves selectors: the shallowest field wins, a tie promotes nothing.
 // With flatten, as for maps, embedded fields are no keys themselves.
 func parseStructFields(typ reflect.Type, tagName string, flatten bool) structFields {
-	all := make([]*fieldMeta, 0, typ.NumField())
-	byKey := make(map[string]*fieldMeta, typ.NumField())
+	n := typ.NumField()
+	fs := structFields{list: make([]*fieldMeta, 0, n), byKey: make(map[string]*fieldMeta, n)}
 	seen := map[reflect.Type]bool{}
 	for level := []embeddedStruct{{typ: typ}}; len(level) > 0; {
 		var next []embeddedStruct
 		for _, e := range level {
 			if seen[e.typ] {
-				continue // its keys are already taken at a shallower depth
+				fs.hidden = true // its keys are already taken at a shallower depth
+				continue
 			}
 			seen[e.typ] = true
 			for i := range e.typ.NumField() {
@@ -125,23 +126,15 @@ func parseStructFields(typ reflect.Type, tagName string, flatten bool) structFie
 				}
 				next = appendEmbedded(next, m, e.repeated)
 				if !(flatten && m.field.Anonymous) {
-					all = append(all, m)
-					addField(byKey, m)
+					fs.add(m)
 				}
 			}
 		}
 		level = next
 	}
-	fs := structFields{list: all[:0], byKey: byKey}
-	for _, m := range all {
-		switch {
-		case byKey[m.key] == m && !m.ambiguous:
-			fs.list = append(fs.list, m)
-		case m.required && m.parent != nil:
-			fs.lost = append(fs.lost, m)
-		}
+	if fs.hidden {
+		fs.dropHidden()
 	}
-	maps.DeleteFunc(byKey, func(_ string, m *fieldMeta) bool { return m.ambiguous })
 	return fs
 }
 
@@ -155,19 +148,40 @@ func newFieldMeta(e embeddedStruct, i int, tagName string) *fieldMeta {
 	return m
 }
 
-// addField records m unless a shallower or, at the same depth, a tag-renamed field has its key.
-func addField(byKey map[string]*fieldMeta, m *fieldMeta) {
-	old := byKey[m.key]
+// add records m under its key unless a shallower or, at the same depth, a tag-renamed field has that key.
+func (fs *structFields) add(m *fieldMeta) {
+	fs.list = append(fs.list, m)
+	old := fs.byKey[m.key]
+	fs.hidden = fs.hidden || old != nil || m.ambiguous
 	switch {
 	case old == nil:
-		byKey[m.key] = m
+		fs.byKey[m.key] = m
 	case len(old.index) < len(m.index):
 	case old.renamed != m.renamed:
 		if m.renamed {
-			byKey[m.key] = m
+			fs.byKey[m.key] = m
 		}
 	case m.parent != nil: // of two direct fields the first one wins
 		old.ambiguous = true
+	}
+}
+
+// dropHidden leaves only the fields their key reaches.
+func (fs *structFields) dropHidden() {
+	all := fs.list
+	fs.list = make([]*fieldMeta, 0, len(fs.byKey))
+	for _, m := range all {
+		wins := fs.byKey[m.key] == m
+		if wins && !m.ambiguous {
+			fs.list = append(fs.list, m)
+			continue
+		}
+		if wins {
+			delete(fs.byKey, m.key)
+		}
+		if m.required && m.parent != nil {
+			fs.lost = append(fs.lost, m)
+		}
 	}
 }
 

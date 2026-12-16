@@ -147,7 +147,7 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 		}
 	}
 
-	if whole {
+	if whole && p.dst.hidden {
 		if err := p.addHiddenFields(ctx, dstType, nil); err != nil {
 			return err
 		}
