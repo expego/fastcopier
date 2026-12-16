@@ -66,8 +66,7 @@ func releaseContext(c *Context) {
 	if c == nil || !c.acquired.CompareAndSwap(true, false) {
 		return
 	}
-	c.reset()
-	ctxPool.Put(c)
+	c.release()
 }
 
 func copyInto(c *Context, dst, src any) error {

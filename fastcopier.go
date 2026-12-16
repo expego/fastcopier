@@ -127,101 +127,60 @@ func WithPreserveSharing(flag bool) Option {
 // Copy performs a deep copy from src into dst.
 // dst must be a non-nil pointer to a struct, slice, or map; src may be a value or pointer.
 // For the common []Src → []Dst conversion, see Map.
-func Copy(dst, src any, options ...Option) error {
+func Copy(dst, src any, options ...Option) error { return copyRoot(dst, src, options, false) }
+
+// copyRoot is Copy; with fresh, dst is known to be a zero value that src cannot reach.
+func copyRoot(dst, src any, options []Option, fresh bool) error {
 	dstVal, srcVal, dstType, err := validateAndDeref(dst, src)
 	if err != nil {
 		return err
 	}
-
+	var p plan
 	if len(options) == 0 {
 		if e := plans.Load().get(keyFor(dstType, srcVal.Type(), defaultFlags)); e != nil {
-			return runEntry(e, dstVal, srcVal)
+			switch e.mode {
+			case modeAssign:
+				dstVal.Set(srcVal)
+				return nil
+			case modeNoCtx:
+				return e.plan.Copy(dstVal, srcVal, nil)
+			}
+			p = e.plan
 		}
 	}
 
+	ctx := newCall(options)
+	if ctx.sharing() && srcVal.CanAddr() {
+		// A pointer back to the root src must resolve to dst itself.
+		ctx.remember(memoKey{ptr: srcVal.UnsafeAddr(), srcType: srcVal.Type(), dstType: dstType}, dstVal.Addr())
+	}
+	if p == nil {
+		p, err = resolvePlan(ctx, dstType, srcVal.Type())
+	}
+	switch {
+	case err != nil:
+	case fresh:
+		err = ctx.copyDetached(p, dstVal, srcVal)
+	default:
+		err = p.Copy(dstVal, srcVal, ctx)
+	}
+	ctx.release()
+	return err
+}
+
+// newCall takes a Context from the pool; release returns it.
+func newCall(options []Option) *Context {
 	ctx := ctxPool.Get().(*Context)
 	for _, opt := range options {
 		opt(ctx)
 	}
 	ctx.prepare()
-	if ctx.sharing() && srcVal.CanAddr() {
-		// A pointer back to the root src must resolve to dst itself.
-		ctx.remember(memoKey{ptr: srcVal.UnsafeAddr(), srcType: srcVal.Type(), dstType: dstType}, dstVal.Addr())
-	}
-
-	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	if err == nil {
-		err = plan.Copy(dstVal, srcVal, ctx)
-	}
-	ctx.reset()
-	ctxPool.Put(ctx)
-	return err
+	return ctx
 }
 
-// copyFreshRoot is Copy for a dst known to be a zero value, so no dst storage can be reused.
-func copyFreshRoot(dst, src any, options []Option) error {
-	dstVal, srcVal, dstType, err := validateAndDeref(dst, src)
-	if err != nil {
-		return err
-	}
-
-	if len(options) == 0 {
-		if e := plans.Load().get(keyFor(dstType, srcVal.Type(), defaultFlags)); e != nil {
-			return runEntryFresh(e, dstVal, srcVal)
-		}
-	}
-	// Mirrors Copy's tail, which stays inline: an extra call costs ~1 ns on flat copies.
-	return copyFreshResolved(dstVal, srcVal, dstType, options)
-}
-
-func copyFreshResolved(dstVal, srcVal reflect.Value, dstType reflect.Type, options []Option) error {
-	ctx := ctxPool.Get().(*Context)
-	for _, opt := range options {
-		opt(ctx)
-	}
-	ctx.prepare()
-	if ctx.sharing() && srcVal.CanAddr() {
-		// A pointer back to the root src must resolve to dst itself.
-		ctx.remember(memoKey{ptr: srcVal.UnsafeAddr(), srcType: srcVal.Type(), dstType: dstType}, dstVal.Addr())
-	}
-
-	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	if err == nil {
-		err = ctx.copyDetached(plan, dstVal, srcVal)
-	}
+func (ctx *Context) release() {
 	ctx.reset()
 	ctxPool.Put(ctx)
-	return err
-}
-
-// runEntry runs a table hit, taking a Context from the pool only when the plan needs one.
-func runEntry(e *tableEntry, dst, src reflect.Value) error {
-	switch e.mode {
-	case modeAssign:
-		dst.Set(src)
-		return nil
-	case modeNoCtx:
-		return e.plan.Copy(dst, src, nil)
-	}
-	ctx := ctxPool.Get().(*Context)
-	ctx.prepare()
-	err := e.plan.Copy(dst, src, ctx)
-	ctx.reset()
-	ctxPool.Put(ctx)
-	return err
-}
-
-// runEntryFresh is runEntry for a zero dst: only Context plans have a fresh-dst path.
-func runEntryFresh(e *tableEntry, dst, src reflect.Value) error {
-	if e.mode != modeCtx {
-		return runEntry(e, dst, src)
-	}
-	ctx := ctxPool.Get().(*Context)
-	ctx.prepare()
-	err := ctx.copyDetached(e.plan, dst, src)
-	ctx.reset()
-	ctxPool.Put(ctx)
-	return err
 }
 
 // validateAndDeref checks a root (dst, src) pair and dereferences both sides once; dstType is dst's element type.
@@ -354,7 +313,7 @@ func Clone[T any](src T, options ...Option) (T, error) {
 		}
 	}
 	box := &cloneBox[T]{src: src}
-	err := copyFreshRoot(&box.dst, &box.src, options)
+	err := copyRoot(&box.dst, &box.src, options, true)
 	return box.dst, err
 }
 
@@ -371,11 +330,9 @@ func cloneRegistered[T any](p *registeredFuncPlan[T, T], src T) (T, error) {
 // cloneRegisteredCtx is cloneRegistered for a generated copier that takes the call's Context.
 func cloneRegisteredCtx[T any](fn func(*T, *T, *Context) error, src T) (T, error) {
 	box := &cloneBox[T]{src: src}
-	ctx := ctxPool.Get().(*Context)
-	ctx.prepare()
+	ctx := newCall(nil)
 	err := fn(&box.dst, &box.src, ctx)
-	ctx.reset()
-	ctxPool.Put(ctx)
+	ctx.release()
 	return box.dst, err
 }
 
@@ -391,7 +348,7 @@ func cloneRegisteredCtx[T any](fn func(*T, *T, *Context) error, src T) (T, error
 //	dtos, err := fastcopier.Map[UserEntity, UserDTO](entities)
 func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
 	var dst []Dst
-	if err := Copy(&dst, &src, options...); err != nil {
+	if err := copyRoot(&dst, &src, options, true); err != nil {
 		return nil, err
 	}
 	return dst, nil
@@ -410,30 +367,11 @@ func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
 //	fastcopier.Merge(&existing, &patch)
 //	// existing.Name == "Alice", existing.Age == 30, existing.Email == "new@example.com"
 func Merge(dst, src any, options ...Option) error {
-	if len(options) == 0 {
-		// Set the flag directly: building an option slice would allocate.
-		dstVal, srcVal, dstType, err := validateAndDeref(dst, src)
-		if err != nil {
-			return err
-		}
-
-		ctx := ctxPool.Get().(*Context)
-		ctx.SkipZeroFields = true
-		ctx.prepare()
-
-		plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-		if err == nil {
-			err = plan.Copy(dstVal, srcVal, ctx)
-		}
-		ctx.reset()
-		ctxPool.Put(ctx)
-		return err
-	}
-	opts := make([]Option, 0, len(options)+1)
-	opts = append(opts, WithSkipZeroFields(true))
-	opts = append(opts, options...)
-	return Copy(dst, src, opts...)
+	return Copy(dst, src, append(mergeOptions, options...)...)
 }
+
+// mergeOptions has no spare capacity, so append copies it; a plain Merge allocates nothing.
+var mergeOptions = []Option{WithSkipZeroFields(true)}
 
 // SetDefaultTagName changes the struct tag key used for field configuration.
 // It is safe to call at any time: it drops the cached plans, so
