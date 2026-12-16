@@ -152,7 +152,7 @@ func TestEnterSlice_SkippedErrorLeavesNoFalseCycle(t *testing.T) {
 		if _, err := genrt.EnterSlice(c, src.S); err != nil {
 			return err
 		}
-		return errors.New("failed inside S")
+		return genrt.CopyInto(c, new(chan int), &src.S) // the engine's ErrTypeNonCopyable is skipped
 	}, fastcopier.DefaultTagName)
 
 	f := failing{S: []int{1}}

@@ -9,12 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- **Copying a map to a struct now returns the error of a registered or generated copier**, at any depth under the map entry. Before, the value was skipped without an error unless its field was tagged `required`, so code that relied on this now gets the error. Values that do not fit their field are still skipped. To have a value skipped, a copier can return an error that matches `ErrTypeNonCopyable` (or `ErrFieldRequireCopying`).
 - A copy that is already running when a copier is registered finishes with its old plans; copies started afterwards use the copier, as before.
 - Copying a map to a struct goes through the fields in order instead of the map's random order. When several `required` keys are missing, the error always names the first one.
 
 ### Fixed
 - `Merge` no longer panics with "slice index out of range" when it writes through a pointer in `dst` into the `src` slice it is reading. It copies all elements the slice had at the start. A `dst` slice that is part of its own elements no longer panics either, in `Merge` and in `Copy` between two recursive types: the copy stops at the new, shorter length.
-- Copying a map to a struct no longer returns a false `ErrCircularReference` after a generated copier fails while copying a slice or map. The failed value is skipped as documented, and the same slice, map or pointer can be copied again later in the call.
+- Copying a map to a struct no longer returns a false `ErrCircularReference` after a generated copier fails in a slice or map on a value that does not fit. That value is skipped as documented, and the same slice, map or pointer can be copied again later in the call.
 
 ## [0.1.2] - 2026-12-16
 
