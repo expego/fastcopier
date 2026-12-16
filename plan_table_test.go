@@ -155,11 +155,11 @@ func TestPlanTable_RegistrationDuringBuild(t *testing.T) {
 
 func TestPlanTable_FailedBuildKeepsTable(t *testing.T) {
 	ptCopy(t)
-	before := tablePtr.Load()
+	before := plans.Load()
 	if err := Copy(&struct{ V chan int }{}, &struct{ V []int }{}); err == nil {
 		t.Fatal("want an error")
 	}
-	if tablePtr.Load() != before {
+	if plans.Load() != before {
 		t.Error("a failed build must not copy the table")
 	}
 }

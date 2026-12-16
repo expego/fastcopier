@@ -4,28 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"sync"
-	"unsafe"
 )
-
-// planKey uniquely identifies a plan for a (dstType, srcType, flags) triple.
-type planKey struct {
-	dstType reflect.Type
-	srcType reflect.Type
-	flags   uint8
-	tagGen  uint32 // default-tag generation; see SetDefaultTagName
-}
-
-// typeHash returns a stable hash for a reflect.Type using its interface data pointer.
-// reflect.Type values for the same type are always the same pointer, so this is
-// both allocation-free and collision-free for distinct types.
-func typeHash(t reflect.Type) uint64 {
-	// reflect.Type is an interface; extract the data pointer for a stable identity hash.
-	type iface struct{ _, data uintptr }
-	p := (*iface)(unsafe.Pointer(&t))
-	// Mix with a Fibonacci-hashing constant for good bit distribution.
-	h := uint64(p.data) * 11400714819323198485
-	return h ^ (h >> 30)
-}
 
 // Results of isFlatType, needsAggTrack and heldTypes per type, to avoid repeated field traversal.
 var flatCache, aggCache, heldCache sync.Map
@@ -94,9 +73,12 @@ const (
 	flagBitPreserveSharing = 7
 )
 
+// defaultFlags is ctx.flags of an option-free call.
+const defaultFlags uint8 = 1 << flagBitCopyBetweenPtrAndValue
+
 func (ctx *Context) prepare() {
-	ts := defaultTagState.Load()
-	ctx.defTag, ctx.tagGen = ts.name, ts.gen
+	t := plans.Load()
+	ctx.defTag, ctx.planGen = t.tag, t.gen
 	// Plans built under a per-call tag key or field mask must not be published, as their key holds neither.
 	ctx.private = !ctx.UseGlobalCache || ctx.TagName != "" || ctx.fieldMask != nil
 
@@ -119,16 +101,14 @@ func (ctx *Context) prepare() {
 // sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
 func (ctx *Context) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
 
-func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
-	return planKey{dstType: dstType, srcType: srcType, flags: ctx.flags, tagGen: ctx.tagGen}
-}
-
 // resolvePlan returns the plan for (dstType, srcType), building it on first use.
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
-	key := ctx.keyFor(dstType, srcType)
+	key := keyFor(dstType, srcType, ctx.flags)
 	if !ctx.private {
-		if e := tableGet(key); e != nil {
-			return e.plan, nil
+		if t := plans.Load(); t.gen == ctx.planGen {
+			if e := t.get(key); e != nil {
+				return e.plan, nil
+			}
 		}
 	}
 	if b, ok := ctx.built[key]; ok {
@@ -138,7 +118,7 @@ func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 		}
 		return b.plan, nil
 	}
-	return ctx.buildPlan(key)
+	return ctx.buildPlan(key, dstType, srcType)
 }
 
 // builtPlan is a plan only its Context can see. Until its build ends, plan is nil or a deferredPlan that stands in for it.
@@ -148,18 +128,15 @@ type builtPlan struct {
 }
 
 // buildPlan builds key's plan; the outermost build publishes all plans it needed at once.
-func (ctx *Context) buildPlan(key planKey) (plan, error) {
+func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan, error) {
 	if ctx.built == nil {
 		ctx.built = make(map[planKey]builtPlan, 8)
 	}
 	outermost, n := !ctx.building, len(ctx.built)
-	if n == 0 { // plans kept from an unpublished build keep their old epoch
-		ctx.epoch = planEpoch.Load() // before any registry or table read, so a later invalidation is noticed
-	}
 	ctx.building = true
 	ctx.built[key] = builtPlan{n: n}
 
-	p, err := newPlan(ctx, key.dstType, key.srcType)
+	p, err := newPlan(ctx, dstType, srcType)
 	if err != nil {
 		// Later plans may defer to this one, so they go too.
 		maps.DeleteFunc(ctx.built, func(_ planKey, b builtPlan) bool { return b.n >= n })
@@ -171,7 +148,7 @@ func (ctx *Context) buildPlan(key planKey) (plan, error) {
 	}
 	if outermost {
 		ctx.building = false
-		if err == nil && !ctx.private && publishPlans(ctx.epoch, ctx.built) {
+		if err == nil && !ctx.private && publishPlans(ctx.planGen, ctx.built) {
 			clear(ctx.built)
 		}
 	}

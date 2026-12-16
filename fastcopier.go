@@ -23,18 +23,6 @@ const (
 	DefaultTagName = "fastcopier"
 )
 
-// tagState pairs the default tag with a generation so one atomic load yields a consistent snapshot.
-type tagState struct {
-	name string
-	gen  uint32
-}
-
-var defaultTagState atomic.Pointer[tagState]
-
-func init() {
-	defaultTagState.Store(&tagState{name: DefaultTagName})
-}
-
 // CircularRefPolicy controls what happens when a pointer cycle is detected during copying.
 type CircularRefPolicy int
 
@@ -95,11 +83,9 @@ type Context struct {
 	memo map[memoKey]reflect.Value
 
 	// built holds the plans this Context has built but not published; building is set during a build.
-	// epoch is the plan epoch the outermost build started in.
 	built    map[planKey]builtPlan
 	building bool
 	private  bool // this call's plans are never published
-	epoch    uint64
 
 	// bufs holds zeroed scratch values for map iteration; it deliberately survives reset for reuse.
 	bufs []scratchBuf
@@ -111,9 +97,9 @@ type Context struct {
 
 	flags uint8
 
-	// defTag/tagGen snapshot the default tag at prepare so plan keys and tag lookups agree.
-	defTag string
-	tagGen uint32
+	// defTag and planGen snapshot the plan table's default tag and generation at prepare.
+	defTag  string
+	planGen uint64
 }
 
 func newContext() *Context {
@@ -156,7 +142,7 @@ func Copy(dst, src any, options ...Option) error {
 	}
 
 	if len(options) == 0 {
-		if e := lookupDefault(dstType, srcVal.Type()); e != nil {
+		if e := plans.Load().get(keyFor(dstType, srcVal.Type(), defaultFlags)); e != nil {
 			return runEntry(e, dstVal, srcVal)
 		}
 	}
@@ -188,7 +174,7 @@ func copyFreshRoot(dst, src any, options []Option) error {
 	}
 
 	if len(options) == 0 {
-		if e := lookupDefault(dstType, srcVal.Type()); e != nil {
+		if e := plans.Load().get(keyFor(dstType, srcVal.Type(), defaultFlags)); e != nil {
 			return runEntryFresh(e, dstVal, srcVal)
 		}
 	}
@@ -300,7 +286,6 @@ func (ctx *Context) reset() {
 	ctx.flags = 0
 	ctx.detached = false
 	ctx.defTag = ""
-	ctx.tagGen = 0
 	ctx.building = false // only left set if a build panicked
 	if len(ctx.built) > 0 {
 		clear(ctx.built)
@@ -315,7 +300,7 @@ func (ctx *Context) effectiveTagName() string {
 	if ctx.defTag != "" {
 		return ctx.defTag
 	}
-	return defaultTagState.Load().name
+	return plans.Load().tag
 }
 
 // WithCircularReferencePolicy sets the behaviour when a pointer cycle is detected.
@@ -367,7 +352,7 @@ func WithSkipZeroFields(skip bool) Option {
 func Clone[T any](src T, options ...Option) (T, error) {
 	if len(options) == 0 {
 		t := reflect.TypeFor[T]()
-		if e := lookupDefault(t, t); e != nil {
+		if e := plans.Load().get(keyFor(t, t, defaultFlags)); e != nil {
 			if e.mode == modeAssign {
 				return src, nil // flat, tag-free: the by-value parameter already is the deep copy
 			}
@@ -464,20 +449,14 @@ func Merge(dst, src any, options ...Option) error {
 }
 
 // SetDefaultTagName changes the struct tag key used for field configuration.
-// It is safe to call at any time: cached plans are keyed by tag generation, so
+// It is safe to call at any time: it drops the cached plans, so
 // copies started afterwards use the new tag without ClearCache.
 func SetDefaultTagName(tag string) {
 	tag = strings.TrimSpace(tag)
 	if tag == "" {
 		return
 	}
-	for {
-		old := defaultTagState.Load()
-		if defaultTagState.CompareAndSwap(old, &tagState{name: tag, gen: old.gen + 1}) {
-			break
-		}
-	}
-	resetPlans() // drop plans keyed by the old generation
+	resetPlansForTag(tag)
 }
 
 // MustRegister pre-builds and validates the copy plan for the given (dst, src) type
