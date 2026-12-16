@@ -64,7 +64,7 @@ func TestCopy_ErrorContract(t *testing.T) {
 		}, ErrTypeNonCopyable},
 		{"scalar to ptr, ptr/value copy off", func() error { return Copy(new(*int), 1, WithCopyBetweenPtrAndValue(false)) }, ErrTypeNonCopyable},
 		{"scalar to ptr to itself", func() error { type P *P; return Copy(new(P), 1) }, ErrTypeNonCopyable},
-		{"chan to other chan", func() error { return Copy(new(chan int), make(chan string)) }, ErrTypeNonCopyable},
+		{"chan to other chan", func() error { type A chan int; type B chan int; return Copy(new(B), make(A)) }, ErrTypeNonCopyable},
 		{"struct to ptr to itself", func() error { type P *P; return Copy(&struct{ V P }{}, &struct{ V ValDst }{}) }, ErrTypeNonCopyable},
 		{"map to ptr cycle", func() error { type P **P; return Copy(new(P), map[string]int{}) }, ErrTypeNonCopyable},
 		{"unhashable key behind ptr", func() error { return Copy(&map[IfaceSrc]int{}, map[*IfaceSrc]int{{V: []int{1}}: 1}) }, ErrTypeNonCopyable},
@@ -75,6 +75,9 @@ func TestCopy_ErrorContract(t *testing.T) {
 		{"required src skipped as non-copyable", func() error {
 			return Copy(&ChanDst{}, &ReqSrc{}, WithIgnoreNonCopyableTypes(true))
 		}, ErrFieldRequireCopying},
+		{"required src without a dst field", func() error { return Copy(&struct{}{}, &ReqSrc{}) }, ErrFieldRequireCopying},
+		{"Merge honours options", func() error { return Merge(&ChanDst{}, &FnSrc{func() {}}, WithIgnoreNonCopyableTypes(true)) }, nil},
+		{"MustRegisterWithFields checks only those fields", func() error { MustRegisterWithFields(&ChanDst{}, &FnSrc{}, "Y"); return nil }, nil},
 		{"cycle through interface", func() error {
 			return Copy(&struct{ V any }{}, &struct{ V any }{cycle})
 		}, ErrCircularReference},
@@ -100,6 +103,43 @@ func TestCopy_ErrorContract(t *testing.T) {
 				t.Fatalf("got %v, want errors.Is %v", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestCopyError_Message(t *testing.T) {
+	type Src struct{ V chan int }
+	type Dst struct {
+		W func() `fastcopier:"V"`
+	}
+	type Req struct {
+		V int `fastcopier:",required"`
+	}
+	ring, loop := selfRing(2), map[string]any{}
+	loop["self"] = loop
+	for _, tt := range []struct {
+		err  error
+		want string
+		is   error
+	}{
+		{Copy(new(int), "x"), "type is not copyable: string -> int", ErrTypeNonCopyable},
+		{Copy(&Dst{}, &Src{}), `type is not copyable: fastcopier.Src -> fastcopier.Dst (field "V")`, ErrTypeNonCopyable},
+		{Copy(&struct{ In Dst }{}, &struct{ In Src }{}),
+			`type is not copyable: struct { In fastcopier.Src } -> struct { In fastcopier.Dst } (field "In")`, ErrTypeNonCopyable},
+		{&CopyError{Err: ErrTypeNonCopyable, SrcType: "A", DstType: "B", DstField: "F"}, `type is not copyable: A -> B (field "F")`, ErrTypeNonCopyable},
+		{Copy(&Req{}, &struct{}{}), "field requires copying: struct field 'fastcopier.Req[V]' requires copying", ErrFieldRequireCopying},
+		{Copy(&SelfNode{}, ring), "circular reference detected: pointer cycle", ErrCircularReference},
+		{Copy(&map[string]any{}, loop), "circular reference detected: map or slice cycle", ErrCircularReference},
+	} {
+		if tt.err == nil || tt.err.Error() != tt.want || !errors.Is(tt.err, tt.is) {
+			t.Errorf("got %v, want %s", tt.err, tt.want)
+		}
+	}
+	err := Copy(&Dst{}, &Src{})
+	if ce, ok := errors.AsType[*CopyError](err); !ok || *ce != (CopyError{"fastcopier.Src", "fastcopier.Dst", "V", "W", ErrTypeNonCopyable}) {
+		t.Errorf("got %+v, want a CopyError with both types and fields", ce)
+	}
+	if dst, err := Map[Src, Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
+		t.Errorf("Map: got %v, %v", dst, err)
 	}
 }
 
@@ -159,7 +199,7 @@ func TestCopy_OptionSemantics(t *testing.T) {
 		want Dst
 	}{
 		{"default tag", nil, all},
-		{"custom tag name", []Option{WithTagName("mytag")}, Dst{Name: "old", Alias: "n", Age: 3, City: "c"}},
+		{"custom tag name", []Option{WithTagName(" mytag ")}, Dst{Name: "old", Alias: "n", Age: 3, City: "c"}},
 		{"empty tag name falls back", []Option{WithTagName("")}, all},
 		{"fields subset", []Option{WithFields("Age")}, Dst{Name: "old", Age: 3, City: "old"}},
 		{"fields none copies all", []Option{WithFields()}, all},
@@ -184,25 +224,6 @@ func TestCopy_OptionSemantics(t *testing.T) {
 	var d Dst
 	if err := Copy(&d, &src); err != nil || d.Other != "n" || d.Alias != "" {
 		t.Fatalf("default call polluted by WithTagName: %+v, %v", d, err)
-	}
-}
-
-func TestSetDefaultTagName_Contract(t *testing.T) {
-	type Src struct {
-		UserName string `mytag:"Name"`
-	}
-	type Dst struct{ Name string }
-	defer SetDefaultTagName("fastcopier")
-	ClearCache()
-
-	SetDefaultTagName("")
-	var d Dst
-	if err := Copy(&d, &Src{"x"}); err != nil || d.Name != "" {
-		t.Fatalf("empty name must be ignored: %+v, %v", d, err)
-	}
-	SetDefaultTagName("mytag")
-	if err := Copy(&d, &Src{"x"}); err != nil || d.Name != "x" {
-		t.Fatalf("custom default tag not honoured: %+v, %v", d, err)
 	}
 }
 

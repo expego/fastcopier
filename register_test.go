@@ -12,124 +12,78 @@ func (r *registry) Delete(k customKey) {
 	resetPlans()
 }
 
-// ── RegisterCopier tests ──────────────────────────────────────────────────────
-
 type regSrc struct{ X, Y int }
 type regDst struct{ X, Y int }
 
-// TestRegisterCopier_CalledInsteadOfReflection verifies that a registered
-// function is called (not the reflection engine) for the matching type pair.
-func TestRegisterCopier_CalledInsteadOfReflection(t *testing.T) {
-	called := false
-	RegisterCopier(func(dst *regDst, src *regSrc) error {
-		called = true
-		dst.X = src.X * 10 // intentionally different from a plain copy
-		dst.Y = src.Y * 10
-		return nil
-	})
-	defer customRegistry.Delete(customKey{
-		dstType: reflectTypeOf[regDst](),
-		srcType: reflectTypeOf[regSrc](),
-	})
+func TestRegisterCopier(t *testing.T) {
+	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[regDst](), srcType: reflectTypeOf[regSrc]()})
+	refused, src, dst := errors.New("copy refused"), regSrc{X: 3, Y: 7}, regDst{}
+	RegisterCopier(func(*regDst, *regSrc) error { return refused })
+	for _, v := range []any{&src, &src, src} { // the first call builds the plan, the others find it cached
+		if err := Copy(&dst, v); !errors.Is(err, refused) {
+			t.Errorf("%T: copier error lost: %v", v, err)
+		}
+	}
 
-	src := regSrc{X: 3, Y: 7}
-	var dst regDst
-	if err := Copy(&dst, &src); err != nil {
-		t.Fatalf("Copy failed: %v", err)
-	}
-	if !called {
-		t.Error("registered function was not called")
-	}
-	if dst.X != 30 || dst.Y != 70 {
-		t.Errorf("expected {30,70}, got {%d,%d}", dst.X, dst.Y)
+	RegisterCopier(func(dst *regDst, src *regSrc) error { *dst = regDst{src.X * 10, src.Y * 10}; return nil })
+	for _, v := range []any{&src, src} {
+		dst = regDst{}
+		if mustCopy(t, &dst, v); dst != (regDst{30, 70}) {
+			t.Errorf("%T: got %+v, want the last registered copier", v, dst)
+		}
 	}
 	dst = regDst{}
-	if err := Copy(&dst, &src, WithFields("X")); err != nil || dst != (regDst{X: 3}) {
-		t.Errorf("WithFields must bypass the copier: got %+v, %v", dst, err)
+	if mustCopy(t, &dst, &src, WithFields("X")); dst != (regDst{X: 3}) {
+		t.Errorf("WithFields must bypass the copier: got %+v", dst)
 	}
 }
 
-// TestRegisterCopier_FallbackWhenNotRegistered confirms that types WITHOUT a
-// registered function still use the reflection engine correctly.
-func TestRegisterCopier_FallbackWhenNotRegistered(t *testing.T) {
-	type noReg struct{ V string }
-	src := noReg{V: "hello"}
-	var dst noReg
-	if err := Copy(&dst, &src); err != nil {
-		t.Fatalf("Copy failed: %v", err)
-	}
-	if dst.V != "hello" {
-		t.Errorf("expected hello, got %q", dst.V)
-	}
-}
+type regTagSrc struct{ A int }
+type regTagDst struct{ A int }
 
-// TestRegisterCopier_ErrorPropagated verifies that errors returned by the
-// registered function are surfaced by fastcopier.Copy.
-func TestRegisterCopier_ErrorPropagated(t *testing.T) {
-	type errSrc struct{ N int }
-	type errDst struct{ N int }
-	sentinel := errors.New("copy refused")
-
-	RegisterCopier(func(dst *errDst, src *errSrc) error {
-		return sentinel
-	})
-	defer customRegistry.Delete(customKey{
-		dstType: reflectTypeOf[errDst](),
-		srcType: reflectTypeOf[errSrc](),
-	})
-
-	src := errSrc{N: 1}
-	var dst errDst
-	err := Copy(&dst, &src)
-	if !errors.Is(err, sentinel) {
-		t.Errorf("expected sentinel error, got %v", err)
-	}
-}
-
-// TestRegisterCopier_OverwritesPreviousRegistration ensures the last Register
-// call for a type pair wins.
-func TestRegisterCopier_OverwritesPreviousRegistration(t *testing.T) {
-	type ovSrc struct{ V int }
-	type ovDst struct{ V int }
-
-	RegisterCopier(func(dst *ovDst, src *ovSrc) error { dst.V = 1; return nil })
-	RegisterCopier(func(dst *ovDst, src *ovSrc) error { dst.V = 2; return nil })
-	defer customRegistry.Delete(customKey{
-		dstType: reflectTypeOf[ovDst](),
-		srcType: reflectTypeOf[ovSrc](),
-	})
-
-	src := ovSrc{V: 99}
-	var dst ovDst
-	if err := Copy(&dst, &src); err != nil {
-		t.Fatalf("Copy failed: %v", err)
-	}
-	if dst.V != 2 {
-		t.Errorf("expected 2 (second registration), got %d", dst.V)
-	}
-}
-
-// TestRegisterCopier_SrcPassedAsValue exercises the non-addressable src path.
-func TestRegisterCopier_SrcPassedAsValue(t *testing.T) {
-	type valSrc struct{ N int }
-	type valDst struct{ N int }
-	RegisterCopier(func(dst *valDst, src *valSrc) error {
-		dst.N = src.N + 1
+func TestRegisterTaggedCopier_SkippedWhenTagDiffers(t *testing.T) {
+	calls := 0
+	RegisterTaggedCopier(func(dst *regTagDst, src *regTagSrc) error {
+		calls++
+		dst.A = -1
 		return nil
-	})
-	defer customRegistry.Delete(customKey{
-		dstType: reflectTypeOf[valDst](),
-		srcType: reflectTypeOf[valSrc](),
-	})
+	}, "gentag")
 
-	// Pass src as value (non-pointer) — exercises the Interface() fallback.
-	src := valSrc{N: 5}
-	var dst valDst
-	if err := Copy(&dst, src); err != nil {
-		t.Fatalf("Copy failed: %v", err)
+	var d regTagDst
+	if err := Copy(&d, &regTagSrc{A: 7}); err != nil {
+		t.Fatal(err)
 	}
-	if dst.N != 6 {
-		t.Errorf("expected 6, got %d", dst.N)
+	if calls != 0 || d.A != 7 {
+		t.Errorf("default tag: calls=%d dst=%+v, want reflection (0 calls, A=7)", calls, d)
+	}
+
+	if err := Copy(&d, &regTagSrc{A: 7}, WithTagName("gentag")); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || d.A != -1 {
+		t.Errorf("matching WithTagName: calls=%d dst=%+v, want registered copier", calls, d)
+	}
+
+	SetDefaultTagName("gentag")
+	defer SetDefaultTagName("fastcopier")
+	if err := Copy(&d, &regTagSrc{A: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Errorf("matching default tag: calls=%d, want 2", calls)
+	}
+}
+
+func TestRegisterCopier_UntaggedIgnoresTag(t *testing.T) {
+	type s struct{ A int }
+	type d struct{ A int }
+	calls := 0
+	RegisterCopier(func(dst *d, src *s) error { calls++; return nil })
+	if err := Copy(&d{}, &s{}, WithTagName("whatever")); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("hand-written copier skipped under custom tag: calls=%d", calls)
 	}
 }
 

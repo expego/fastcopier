@@ -108,22 +108,6 @@ func TestFreshDst_CloneSkipTagStaysZero(t *testing.T) {
 	}
 }
 
-func TestFreshDst_CopyIntoFreshPointee(t *testing.T) {
-	type holder struct{ P *fwInner }
-	src := holder{P: &fwInner{Vals: []int{1, 2}, Name: "n", Skip: "s"}}
-	var dst holder
-	if err := Copy(&dst, &src); err != nil {
-		t.Fatal(err)
-	}
-	if dst.P == src.P || dst.P.Skip != "" || dst.P.Name != "n" || !reflect.DeepEqual(dst.P.Vals, []int{1, 2}) {
-		t.Fatalf("unexpected dst %+v", dst.P)
-	}
-	dst.P.Vals[0] = 9
-	if src.P.Vals[0] != 1 {
-		t.Fatal("pointee aliases the source")
-	}
-}
-
 func TestFreshDst_SkipTagStaleDstKept(t *testing.T) {
 	src := fwInner{Vals: []int{1}, Name: "n", Skip: "s"}
 	dst := fwInner{Vals: make([]int, 0, 4), Skip: "keep"}

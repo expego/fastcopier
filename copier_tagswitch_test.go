@@ -32,7 +32,8 @@ func TestSetDefaultTagName_AfterPlanCached(t *testing.T) {
 		wantX, wantY string
 	}{
 		{"fastcopier", "a", "b"},
-		{"copier", "b", "a"},
+		{" copier ", "b", "a"},
+		{" ", "b", "a"}, // ignored
 		{"fastcopier", "a", "b"},
 	}
 	for _, s := range steps {
