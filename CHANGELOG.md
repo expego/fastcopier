@@ -9,20 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
-- **Copying a map to a struct now returns the error of a registered or generated copier**, at any depth under the map entry. Before, the value was skipped without an error unless its field was tagged `required`, so code that relied on this now gets the error. Values that do not fit their field are still skipped. To have a value skipped, a copier can return an error that matches `ErrTypeNonCopyable` (or `ErrFieldRequireCopying`).
-- A copy that is already running when a copier is registered finishes with its old plans; copies started afterwards use the copier, as before.
-- Copying a map to a struct goes through the fields in order instead of the map's random order. When several `required` keys are missing, the error always names the first one.
-- `fastcopier-gen` reports an error when it runs outside a Go module. Before, it wrote a file that could not find the library. In GOPATH mode (`GO111MODULE=off`) it still works.
-- Every generated file that registers a copier now imports `genrt` and pins `genrt.V1`, also when it calls nothing else in `genrt`. If you vendor dependencies, run `go mod vendor` after regenerating.
-- `fastcopier-gen` writes shorter files: they call new helpers in `genrt` (`CopyFlat`, `MakeSlice`, `CloneMap`, `ClonePtr`, `CopyMap`) and leave pointers to and slices of types without a copier to the engine. **Files from the new generator need this version of the library**, so upgrade both together. Files from v0.1.0 to v0.1.2 still work.
-- Generated copiers are faster for maps without references and for slices of structs that have no copier of their own. They also reuse `dst` arrays of such slices in more cases.
-- `fastcopier-gen` no longer skips a struct because a map, slice or pointer field holds a type of another package that your code cannot name.
+- **Map to struct now returns the error of a registered or generated copier**, at any depth under the map entry; before, the value was skipped unless its field was `required`. A copier that wants its value skipped returns an error matching `ErrTypeNonCopyable` or `ErrFieldRequireCopying`. Values that do not fit their field are still skipped.
+- **Files from the new `fastcopier-gen` need this version of the library**, so upgrade both together; files from v0.1.0 to v0.1.2 still work. They are shorter, call new `genrt` helpers (`CopyFlat`, `MakeSlice`, `CloneMap`, `ClonePtr`, `CopyMap`) and leave pointers to and slices of types without a copier to the engine.
+- Every generated file that registers a copier now imports `genrt` and pins `genrt.V1`. If you vendor, run `go mod vendor` after regenerating.
+- `fastcopier-gen` reports an error outside a Go module instead of writing a file that cannot find the library; GOPATH mode (`GO111MODULE=off`) still works.
+- `fastcopier-gen` no longer skips a struct because a field holds a type of another package that your code cannot name.
+- Generated copiers are faster for maps without references and for slices of structs without a copier, and reuse `dst` arrays of such slices more often.
+- Map to struct goes through the fields in order, so with several missing `required` keys the error names the first.
+- A copy already running when a copier is registered finishes with its old plans.
 
 ### Fixed
-- `Merge` no longer panics with "slice index out of range" when it writes through a pointer in `dst` and so shortens the `src` or `dst` slice it is copying; the copy stops at the new, shorter length. The same goes for `Copy` between two recursive types when the `dst` slice is part of its own elements.
-- Copying a map to a struct no longer returns a false `ErrCircularReference` after a generated copier fails in a slice or map on a value that does not fit. That value is skipped as documented, and the same slice, map or pointer can be copied again later in the call.
-- Copying recursive types with shared `dst` slices no longer depends on which type the process copied first. For some first types, two slices of an element that share an array both ended up with the values of the last one, or a slice tagged `-` was replaced by a copy.
-- `Copy` and `Merge` no longer overflow the stack while they separate shared `dst` slices that lead back into the array holding them.
+- `Merge` no longer panics with "slice index out of range" when writing through a `dst` pointer shortens the slice being copied; the copy stops at the new length. The same holds for `Copy` between recursive types when the `dst` slice is part of its own elements.
+- Map to struct no longer returns a false `ErrCircularReference` after a generated copier fails on a value that does not fit; the value is skipped and the same slice, map or pointer can be copied again.
+- Copying recursive types with shared `dst` slices no longer depends on which type was copied first: before, two slices sharing an array could both get the last one's values, or a `-` tagged slice was replaced.
+- `Copy` and `Merge` no longer overflow the stack while separating shared `dst` slices that lead back into their own array.
 
 ## [0.1.2] - 2026-12-16
 
