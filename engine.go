@@ -2,7 +2,6 @@ package fastcopier
 
 import (
 	"reflect"
-	"slices"
 	"sync"
 	"unsafe"
 )
@@ -280,40 +279,11 @@ func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) 
 		return p, nil
 	}
 
-	dstKind, srcKind := dstType.Kind(), srcType.Kind()
-
-	// Scalars and funcs — no caching needed (stateless singletons), except for the pointer a value is put behind.
-	scalar := scalarKinds&(1<<srcKind) > 0
-	if scalar && (dstKind != reflect.Pointer || !ctx.CopyBetweenPtrAndValue) {
-		return resolveScalarPlan(ctx, dstType, srcType)
-	}
-
-	// Channel: share reference.
-	if srcKind == reflect.Chan && dstKind == reflect.Chan && srcType.AssignableTo(dstType) {
-		return defaultChanPlan, nil
-	}
-
-	// Interface dst / src: plans that dispatch at run time.
-	if dstKind == reflect.Interface {
-		fits := srcType.AssignableTo(dstType)
-		if !fits && srcKind != reflect.Interface {
-			return nonCopyable(ctx, dstType, srcType)
-		}
-		return &ifaceDstPlan{check: !fits}, nil
-	}
-	if srcKind == reflect.Interface {
-		return &ifaceSrcPlan{}, nil
-	}
-
 	if i, ok := ctx.building[key]; ok {
 		b := &ctx.pending[i]
 		ctx.low = min(ctx.low, b.low)
 		if b.plan != nil {
 			return b.plan, nil
-		}
-		toValue := func(q pendingPlan) bool { return q.key.dstType.Kind() != reflect.Pointer }
-		if srcKind != reflect.Pointer && !slices.ContainsFunc(ctx.pending[i:], toValue) {
-			return nonCopyable(ctx, dstType, srcType) // type P *P never ends in a value
 		}
 		return &deferredPlan{dstType: dstType, srcType: srcType}, nil
 	}
@@ -331,7 +301,7 @@ func (ctx *Context) buildPending(key planKey) (plan, error) {
 	ctx.pending = append(ctx.pending, pendingPlan{key: key, low: idx})
 	ctx.low = idx
 
-	p, err := newPlan(ctx, key)
+	p, err := newPlan(ctx, key.dstType, key.srcType)
 	if err == nil {
 		ctx.pending[idx].plan, ctx.pending[idx].low = p, ctx.low
 		if ctx.low < idx {
@@ -348,24 +318,34 @@ func (ctx *Context) buildPending(key planKey) (plan, error) {
 	return p, err
 }
 
-// newPlan builds the plan for a pair that has nested plans or is worth caching.
-func newPlan(ctx *Context, key planKey) (plan, error) {
-	dstKind, srcKind := key.dstType.Kind(), key.srcType.Kind()
+// newPlan builds the plan for one type pair.
+func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	dstKind, srcKind := dstType.Kind(), srcType.Kind()
 	switch {
+	case scalarKinds&(1<<srcKind) > 0 && (dstKind != reflect.Pointer || !ctx.CopyBetweenPtrAndValue):
+		return newScalarPlan(ctx, dstType, srcType)
+	case srcKind == reflect.Chan && dstKind == reflect.Chan && srcType.AssignableTo(dstType):
+		return defaultChanPlan, nil
+	case dstKind == reflect.Interface && (srcKind == reflect.Interface || srcType.AssignableTo(dstType)):
+		return &ifaceDstPlan{check: !srcType.AssignableTo(dstType)}, nil
+	case dstKind == reflect.Interface:
+		return nonCopyable(ctx, dstType, srcType)
+	case srcKind == reflect.Interface:
+		return &ifaceSrcPlan{}, nil
 	case srcKind == reflect.Pointer || dstKind == reflect.Pointer:
-		return newPointerPlan(ctx, key, dstKind, srcKind)
+		return newPointerPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Struct && dstKind == reflect.Struct:
-		return newStructPlan(ctx, key)
+		return newStructPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Struct && dstKind == reflect.Map:
-		return initPlan(ctx, key, &structToMapPlan{})
+		return initPlan(ctx, dstType, srcType, &structToMapPlan{})
 	case srcKind == reflect.Map && dstKind == reflect.Map:
-		return initPlan(ctx, key, &mapPlan{})
+		return initPlan(ctx, dstType, srcType, &mapPlan{})
 	case srcKind == reflect.Map && dstKind == reflect.Struct:
-		return initPlan(ctx, key, &mapToStructPlan{})
+		return initPlan(ctx, dstType, srcType, &mapToStructPlan{})
 	case isList(srcKind) && isList(dstKind):
-		return initPlan(ctx, key, &slicePlan{})
+		return initPlan(ctx, dstType, srcType, &slicePlan{})
 	}
-	return nonCopyable(ctx, key.dstType, key.srcType)
+	return nonCopyable(ctx, dstType, srcType)
 }
 
 func isList(k reflect.Kind) bool { return k == reflect.Slice || k == reflect.Array }
@@ -376,15 +356,15 @@ type buildablePlan interface {
 	init(ctx *Context, dstType, srcType reflect.Type) error
 }
 
-func initPlan(ctx *Context, key planKey, p buildablePlan) (plan, error) {
-	if err := p.init(ctx, key.dstType, key.srcType); err != nil {
+func initPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (plan, error) {
+	if err := p.init(ctx, dstType, srcType); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-// resolveScalarPlan handles scalar and func source types.
-func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+// newScalarPlan handles scalar and func source types.
+func newScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType {
 		return defaultAssignPlan, nil
 	}
@@ -398,26 +378,35 @@ func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error
 }
 
 // newPointerPlan handles pairs where at least one side is a pointer.
-func newPointerPlan(ctx *Context, key planKey, dstKind, srcKind reflect.Kind) (plan, error) {
+func newPointerPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	toPointer, fromPointer := dstType.Kind() == reflect.Pointer, srcType.Kind() == reflect.Pointer
 	switch {
-	case srcKind == dstKind:
-		return initPlan(ctx, key, &ptrPlan{})
-	case !ctx.CopyBetweenPtrAndValue:
-		return nonCopyable(ctx, key.dstType, key.srcType)
-	case srcKind == reflect.Pointer:
-		return initPlan(ctx, key, &derefPlan{})
-	default:
-		p := &addrPlan{}
-		if err := p.init(ctx, key.dstType, key.srcType); err != nil || p.elem == plan(defaultSkipPlan) {
-			return p.elem, err // a skipped value must not leave a pointer to nothing
-		}
-		return p, nil
+	case toPointer && fromPointer:
+		return initPlan(ctx, dstType, srcType, &ptrPlan{})
+	case !ctx.CopyBetweenPtrAndValue || toPointer && onlyPointers(dstType):
+		return nonCopyable(ctx, dstType, srcType)
+	case fromPointer:
+		return initPlan(ctx, dstType, srcType, &derefPlan{})
 	}
+	p := &addrPlan{}
+	if err := p.init(ctx, dstType, srcType); err != nil || p.elem == plan(defaultSkipPlan) {
+		return p.elem, err // a skipped value must not leave a pointer to nothing
+	}
+	return p, nil
+}
+
+// onlyPointers reports whether following t never ends in a value, as in type P *P.
+func onlyPointers(t reflect.Type) bool {
+	seen := map[reflect.Type]bool{}
+	for t.Kind() == reflect.Pointer && !seen[t] {
+		seen[t] = true
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Pointer
 }
 
 // newStructPlan handles struct → struct.
-func newStructPlan(ctx *Context, key planKey) (plan, error) {
-	dstType, srcType := key.dstType, key.srcType
+func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	// Reflection cannot set unexported fields one by one, so all-unexported types are copied whole.
 	if dstType == srcType && isOpaqueStruct(srcType) {
 		return defaultOpaquePlan, nil
@@ -431,7 +420,7 @@ func newStructPlan(ctx *Context, key planKey) (plan, error) {
 		return defaultAssignPlan, nil
 	}
 
-	return initPlan(ctx, key, &structPlan{})
+	return initPlan(ctx, dstType, srcType, &structPlan{})
 }
 
 func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
