@@ -169,6 +169,8 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   the root, exported fields, slice and array elements, map keys and values, pointees and interface contents, and also
   for named scalars such as `type Cents int`. Generated code assigns flat fields, slices and maps of one type
   directly and does not look for a copier there.
+- **Map to struct** skips a value whose copy fails, including an error returned by a registered copier, unless the
+  field is `required`; cycle errors are always returned.
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so other
