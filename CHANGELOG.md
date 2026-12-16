@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+- A copy that is already running when a copier is registered finishes with its old plans; copies started afterwards use the copier, as before.
+
 ## [0.1.2] - 2026-12-16
 
 **Generated files must be regenerated with v0.1.2:** upgrade the library and `fastcopier-gen` together, then run `go generate`. Files from v0.1.0 and v0.1.1 still compile, but their copiers keep the old behaviour, except where noted below.
