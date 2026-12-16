@@ -149,6 +149,59 @@ func TestMapToStructCycles(t *testing.T) {
 	}
 }
 
+type (
+	m2sVal struct{ V int }
+	m2sErr struct{ err error }
+)
+
+func (e *m2sErr) Error() string { return "copier: " + e.err.Error() }
+func (e *m2sErr) Unwrap() error { return e.err }
+
+func TestMapToStruct_FailedEntry(t *testing.T) {
+	type dst struct {
+		V  m2sVal
+		P  *m2sVal
+		S  []m2sVal
+		In struct {
+			V   m2sVal
+			Req int `fastcopier:",required"`
+		}
+		Last int
+	}
+	var fail error
+	RegisterCopier(func(_, _ *m2sVal) error { return &m2sErr{fail} })
+	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[m2sVal](), srcType: reflectTypeOf[m2sVal]()})
+	errDB, v := errors.New("db down"), m2sVal{1}
+	for name, tt := range map[string]struct {
+		key       string
+		val       any
+		fail, err error
+	}{
+		"copier":                         {"V", v, errDB, errDB},
+		"copier behind a pointer":        {"P", &v, errDB, errDB},
+		"copier in a slice":              {"S", []m2sVal{v}, errDB, errDB},
+		"copier in a slice of any":       {"S", []any{v}, errDB, errDB},
+		"copier in a nested map":         {"In", map[string]any{"V": v, "Req": 1}, errDB, errDB},
+		"copier, required key missing":   {"In", map[string]any{"V": v}, errDB, errDB},
+		"copier reports a type mismatch": {"V", v, ErrTypeNonCopyable, nil},
+		"copier reports a missing field": {"V", v, ErrFieldRequireCopying, nil},
+		"type mismatch":                  {"V", "text", errDB, nil},
+		"nested required key missing":    {"In", map[string]any{}, errDB, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fail = tt.fail
+			var d dst
+			err := Copy(&d, map[string]any{tt.key: tt.val, "Last": 7})
+			if _, ok := errors.AsType[*m2sErr](err); !errors.Is(err, tt.err) || ok != (tt.err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.err)
+			}
+			if err == nil && d.Last != 7 {
+				t.Error("the field after the skipped one was not copied")
+			}
+		})
+	}
+}
+
 func TestCopyMapPointerKey(t *testing.T) {
 	a, b := 1, 2
 	src := map[*int]string{&a: "a", &b: "b"}

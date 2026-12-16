@@ -113,6 +113,9 @@ func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error
 
 func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error {
 	for i := range n {
+		if i >= dst.Len() || i >= src.Len() {
+			break // copying an element that can reach dst or src made the slice shorter
+		}
 		if err := p.elem.Copy(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
 		}

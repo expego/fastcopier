@@ -51,7 +51,7 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 		if err == nil {
 			err = f.store(dst, val, ctx)
 		}
-		if err != nil && (f.required || errors.Is(err, ErrCircularReference)) {
+		if err != nil && (f.required || !skippable(err)) {
 			return err
 		}
 		if err != nil {
@@ -59,6 +59,11 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 		}
 	}
 	return missing
+}
+
+// skippable reports whether err says that a value does not fit its field; other errors come from cycles and registered copiers.
+func skippable(err error) bool {
+	return errors.Is(err, ErrTypeNonCopyable) || errors.Is(err, ErrFieldRequireCopying)
 }
 
 func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
