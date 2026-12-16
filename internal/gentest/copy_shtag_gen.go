@@ -6,7 +6,10 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
+
+const _ = genrt.V1
 
 func init() {
 	fastcopier.RegisterTaggedCopier(CopyShTagSrcToShTagDst, "fastcopier")

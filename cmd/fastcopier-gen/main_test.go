@@ -741,20 +741,11 @@ type Holder struct{ N Node }
 }
 
 func TestGenerate_GenrtVersionPin(t *testing.T) {
-	withGenrt := testGenerate(t, `package mypkg
-type Node struct{ Next *Node }
-`, "Node")
-	if !strings.Contains(withGenrt, `"github.com/expego/fastcopier/genrt"`) || !strings.Contains(withGenrt, "const _ = genrt.V1") {
-		t.Errorf("generated file importing genrt must pin genrt.V1:\n%s", withGenrt)
-	}
-
-	noGenrt := testGenerate(t, `package mypkg
-type Tagged struct {
-	A int `+"`"+`fastcopier:"A"`+"`"+`
-	B string
-}
-`, "Tagged")
-	if !strings.Contains(noGenrt, `"github.com/expego/fastcopier"`) || strings.Contains(noGenrt, "genrt") {
-		t.Errorf("registered file without genrt must import fastcopier only, not genrt:\n%s", noGenrt)
+	for _, decl := range []string{"type T struct{ Next *T }", "type T struct{ A int `fastcopier:\"A\"` }"} {
+		code := testGenerate(t, "package mypkg\n"+decl, "T")
+		if !strings.Contains(code, "const _ = genrt.V1") {
+			t.Errorf("a file that registers a copier must pin genrt.V1:\n%s", code)
+		}
+		assertCompiles(t, "package mypkg\n"+decl, []byte(code))
 	}
 }

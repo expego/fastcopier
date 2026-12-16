@@ -305,24 +305,9 @@ type genFunc struct {
 	Skip     bool     // same-type pair the engine already copies with a plain assign; not registered
 }
 
-// NeedsRuntime reports whether the generated file references the fastcopier package.
-func (d genData) NeedsRuntime() bool {
-	for _, f := range d.Funcs {
-		if f.Ctx || !f.Skip {
-			return true
-		}
-	}
-	return false
-}
-
-// NeedsGenrt reports whether the generated file calls into the generated-code runtime.
-func (d genData) NeedsGenrt() bool {
-	for _, f := range d.Funcs {
-		if f.Ctx || slices.ContainsFunc(f.Lines, func(l string) bool { return strings.Contains(l, "genrt.") }) {
-			return true
-		}
-	}
-	return false
+// Registers reports whether the generated file registers a copier; the others only assign fields and import nothing.
+func (d genData) Registers() bool {
+	return slices.ContainsFunc(d.Funcs, func(f genFunc) bool { return !f.Skip })
 }
 
 // generator builds the code for a set of type pairs.
@@ -768,20 +753,16 @@ var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 
 package {{.PkgName}}
 
-{{if or .NeedsRuntime .NeedsGenrt .Imports}}import (
-{{- if .NeedsRuntime}}
+{{if .Registers}}import (
 	fastcopier "github.com/expego/fastcopier"
-{{- end}}
-{{- if .NeedsGenrt}}
 	"github.com/expego/fastcopier/genrt"
-{{- end}}
 {{- range .Imports}}
 	{{.}}
 {{- end}}
 )
-{{end}}{{if .NeedsGenrt}}
+
 const _ = genrt.V1
-{{end}}{{if .NeedsRuntime}}
+
 func init() {
 {{- range .Funcs}}{{if not .Skip}}
 	{{if .Ctx}}genrt.RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}fastcopier.RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})
