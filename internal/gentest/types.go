@@ -221,7 +221,7 @@ type SliceSrc struct{ Vals []int }
 // SliceDst holds converted elements.
 type SliceDst struct{ Vals []int64 }
 
-// ValPtrSrc/ValPtrDst: the engine rejects int -> *int in a struct field, so the pair is left to reflection.
+// ValPtrSrc/ValPtrDst: the generator leaves int -> *int in a struct field to the engine.
 type ValPtrSrc struct{ N int }
 
 // ValPtrDst cannot receive a plain value.

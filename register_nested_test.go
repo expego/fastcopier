@@ -205,7 +205,7 @@ func TestRegisterCopier_FlatTypesBelowRoot(t *testing.T) {
 		for _, tt := range [][2]any{ // src, want
 			{w1, w}, {[]Wallet{w1}, []Wallet{w}}, {struct{ L []Money }{[]Money{m1}}, struct{ L []Money }{[]Money{m}}},
 			{[2]Money{m1, m1}, [2]Money{m, m}}, {[]Money{m1}, [1]Money{m}}, {map[Money]Money{m1: m1}, map[Money]Money{m: m}},
-			{[]*Money{&m1}, []*Money{&m}}, {[]*Money{&m1}, []Money{m}}, {m1, &m}, {[]any{m1, &m1, c1}, []any{m, &m, c}}, {[]Money{m1}, []any{m}},
+			{[]*Money{&m1}, []*Money{&m}}, {[]*Money{&m1}, []Money{m}}, {m1, &m}, {c1, &c}, {[]any{m1, &m1, c1}, []any{m, &m, c}}, {[]Money{m1}, []any{m}},
 			{[]Cents{c1}, []Cents{c}}, {map[Cents]Cents{c1: c1}, map[Cents]Cents{c: c}}, {[]*Cents{&c1}, []Cents{c}},
 			{in{c1}, struct{ V int }{n}}, {[]Cents{c1}, []int{n}}, {map[Cents]Cents{c1: c1}, map[int]int{n: n}},
 			{map[string]Cents{"V": c1}, struct{ V int }{n}}, {map[string]Cents{"V": c1}, in{c}}, {map[string]Cents{"V": c1}, map[string]any{"V": c}},

@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `Copy` and `Clone` between values of one type now copy every field when two fields have the same tag key and the struct holds slices. Before, the second field was left as it was in `dst`.
 - `fastcopier-gen` promotes the fields of a struct embedded through an alias (`type A = Base; type T struct{ A }`). Before, it silently left them out.
 - A registered copier is now called wherever the reflection engine copies its type pair. Before, it was ignored below the root for a type without slices, maps or pointers (`type Money struct{ Amt int }`) in a field, slice or array, and for scalars (`type Cents int`, to itself or to `int`) in fields, slices, maps and between structs and maps. Generated copiers still assign such values directly.
+- A scalar, string or func now copies to a pointer (`int` to `*int`, `string` to `*MyString`), as `WithCopyBetweenPtrAndValue`, on by default, promises; before, this was `ErrTypeNonCopyable`. The pointer is always new, also for a zero value (`0` gives a pointer to 0, not nil); `Merge` writes through an existing pointer and skips zero fields. Conversions are those of the plain types, so `int` to `*string` gives a one-character string, as `int` to `string` does.
+- With `WithIgnoreNonCopyableTypes(true)`, a value that does not fit behind a pointer (a struct to `*int`) now leaves `dst` as it was. Before, `dst` got a pointer to a zero value.
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.

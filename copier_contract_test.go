@@ -62,6 +62,8 @@ func TestCopy_ErrorContract(t *testing.T) {
 		{"value to ptr, ptr/value copy off", func() error {
 			return Copy(&PtrDst{}, &struct{ V ValDst }{}, WithCopyBetweenPtrAndValue(false))
 		}, ErrTypeNonCopyable},
+		{"scalar to ptr, ptr/value copy off", func() error { return Copy(new(*int), 1, WithCopyBetweenPtrAndValue(false)) }, ErrTypeNonCopyable},
+		{"scalar to ptr to itself", func() error { type P *P; return Copy(new(P), 1) }, ErrTypeNonCopyable},
 		{"required dst missing", func() error { return Copy(&ReqDst{}, &struct{ Name string }{"x"}) }, ErrFieldRequireCopying},
 		{"required dst skipped as non-copyable", func() error {
 			return Copy(&ReqChanDst{}, &FnSrc{}, WithIgnoreNonCopyableTypes(true))
@@ -331,6 +333,27 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 	}
 	if err := Copy(&dst, &Src{}); !errors.Is(err, ErrTypeNonCopyable) {
 		t.Fatalf("option leaked into the next default call: %v", err)
+	}
+}
+
+func TestCopy_ScalarToPointer(t *testing.T) {
+	type MyStr string
+	one, zero, i64, yes, str, old, kept := 1, 0, int64(1), true, MyStr("s"), 5, 5
+	pOne := &one
+	for _, tt := range []struct{ dst, src, want any }{
+		{new(*int), 1, &one}, {new(*int), 0, &zero}, {new(**int), 1, &pOne}, {new(*int64), 1, &i64}, {new(*MyStr), "s", &str}, {new(*bool), true, &yes},
+		{&struct{ V *int }{&old}, struct{ V int }{1}, struct{ V *int }{&one}}, {new([]*int), []int{1, 0}, []*int{&one, &zero}},
+		{&struct{ V *int64 }{}, map[string]int{"V": 1}, struct{ V *int64 }{&i64}}, {&struct{ V *MyStr }{}, map[string]any{"V": "s"}, struct{ V *MyStr }{&str}},
+		{&struct{ V *s2mInner }{&s2mInner{1}}, struct{ V int }{2}, struct{ V *s2mInner }{&s2mInner{1}}}, // ignored, not replaced
+	} {
+		mustCopy(t, tt.dst, tt.src, WithIgnoreNonCopyableTypes(true))
+		if got := reflect.ValueOf(tt.dst).Elem().Interface(); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%T to %T: got %+v, want %+v", tt.src, tt.want, got, tt.want)
+		}
+	}
+	d := struct{ A, B *int }{&kept, &kept}
+	if err := Merge(&d, struct{ A, B int }{7, 0}); err != nil || d.A != &kept || d.B != &kept || kept != 7 || old != 5 {
+		t.Errorf("Merge must write 7 through A and skip the zero B: %v, kept = %d, old = %d", err, kept, old)
 	}
 }
 

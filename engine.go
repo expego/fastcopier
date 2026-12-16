@@ -281,8 +281,9 @@ func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) 
 
 	dstKind, srcKind := dstType.Kind(), srcType.Kind()
 
-	// Scalars and funcs — no caching needed (stateless singletons).
-	if scalarKinds&(1<<srcKind) > 0 {
+	// Scalars and funcs — no caching needed (stateless singletons), except for the pointer a value is put behind.
+	scalar := scalarKinds&(1<<srcKind) > 0
+	if scalar && (dstKind != reflect.Pointer || !ctx.CopyBetweenPtrAndValue) {
 		return resolveScalarPlan(ctx, dstType, srcType)
 	}
 
@@ -300,6 +301,9 @@ func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) 
 	}
 
 	if i, ok := ctx.building[key]; ok {
+		if scalar {
+			return nonCopyable(ctx, dstType, srcType) // type P *P never ends in a value
+		}
 		b := &ctx.pending[i]
 		ctx.low = min(ctx.low, b.low)
 		if b.plan != nil {
@@ -397,7 +401,11 @@ func newPointerPlan(ctx *Context, key planKey, dstKind, srcKind reflect.Kind) (p
 	case srcKind == reflect.Pointer:
 		return initPlan(ctx, key, &derefPlan{})
 	default:
-		return initPlan(ctx, key, &addrPlan{})
+		p := &addrPlan{}
+		if err := p.init(ctx, key.dstType, key.srcType); err != nil || p.elem == plan(defaultSkipPlan) {
+			return p.elem, err // a skipped value must not leave a pointer to nothing
+		}
+		return p, nil
 	}
 }
 

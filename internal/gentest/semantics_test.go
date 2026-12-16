@@ -292,15 +292,12 @@ func TestSkippedMismatchedPairsStayOnReflection(t *testing.T) {
 			t.Errorf("generated = %s (%v), reflection = %s (%v)", mustJSON(t, gen), errG, mustJSON(t, refl), errR)
 		}
 	})
-	t.Run("value to pointer errors", func(t *testing.T) {
+	t.Run("value to pointer", func(t *testing.T) {
 		gen, refl := gentest.ValPtrDst{N: &one}, twinValPtrDst{N: &one}
 		errG := fastcopier.Copy(&gen, &gentest.ValPtrSrc{N: 5})
 		errR := fastcopier.Copy(&refl, &twinValPtrSrc{N: 5})
-		if !errors.Is(errG, fastcopier.ErrTypeNonCopyable) || !errors.Is(errR, fastcopier.ErrTypeNonCopyable) {
-			t.Errorf("both must fail with ErrTypeNonCopyable: generated %v, reflection %v", errG, errR)
-		}
-		if mustJSON(t, gen) != mustJSON(t, refl) {
-			t.Errorf("dst after error: generated %s, reflection %s", mustJSON(t, gen), mustJSON(t, refl))
+		if errG != nil || errR != nil || *gen.N != 5 || *refl.N != 5 || one != 1 {
+			t.Errorf("generated = %s (%v), reflection = %s (%v), old pointee = %d", mustJSON(t, gen), errG, mustJSON(t, refl), errR, one)
 		}
 	})
 	t.Run("slice elements", func(t *testing.T) {
