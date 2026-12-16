@@ -151,7 +151,7 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 		}
 	}
 
-	if p.assignWhole {
+	if whole {
 		if err := p.addHiddenFields(ctx, dstType, nil); err != nil {
 			return err
 		}
@@ -204,13 +204,13 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	return nil
 }
 
-// addHiddenFields plans the exported reference fields no key reaches (shadowed, ambiguous), as the whole Set shares them.
+// addHiddenFields plans the exported fields no key reaches (shadowed, ambiguous); a whole Set already copied the flat ones.
 func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int) error {
 	for i := range t.NumField() {
 		sf, index := t.Field(i), append(slices.Clone(parent), i)
 		planned := func(fp *fieldPlan) bool { return slices.Equal(fp.dstIndex, index) }
 		switch {
-		case isFlatType(sf.Type) || slices.ContainsFunc(p.fields, planned):
+		case p.assignWhole && isFlatType(sf.Type) || slices.ContainsFunc(p.fields, planned):
 		case sf.IsExported():
 			m := &fieldMeta{field: &sf, index: index}
 			applyTag(m, p.tagName)
@@ -218,7 +218,11 @@ func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int)
 			if err != nil {
 				return err
 			}
-			p.addDeepField(fp, sf.Type)
+			if p.assignWhole {
+				p.addDeepField(fp, sf.Type)
+			} else {
+				p.fields = append(p.fields, fp)
+			}
 		case sf.Anonymous && sf.Type.Kind() == reflect.Struct:
 			if err := p.addHiddenFields(ctx, sf.Type, index); err != nil {
 				return err

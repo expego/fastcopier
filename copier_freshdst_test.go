@@ -146,8 +146,8 @@ func TestFreshDst_RenamedAndShadowedTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.A, []int{1}) || got.B != nil || !reflect.DeepEqual(got.Rest, []int{3}) {
-		t.Fatalf("shadowed key behaviour changed: %+v", got)
+	if !reflect.DeepEqual(got, src) || &got.B[0] == &src.B[0] {
+		t.Fatalf("a field hidden by its key must still be copied: %+v", got)
 	}
 }
 

@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `Copy` and `Clone` no longer share slices, maps and pointers with `src` in two kinds of struct: one whose only exported fields are promoted from an unexported embedded struct (`type T struct{ base }`), and one copied as a whole in which an exported field is hidden by another with the same key or name. `Merge` and `WithFields` now treat the first kind field by field; before, they replaced the whole value.
 - The reflection engine no longer writes into `src` or mixes up `dst` when a `dst` slice points into an array field of either struct (`dst.F = src.Arr[:0]`), nested structs included. Generated copiers do not make this check yet.
 - A slice that holds a slice of its own first element's array (`a[0].S = a[0].Raw[:]`) is no longer reported as a cycle, or cut with `CircularRefSkip`, when both have the same length. This also applies to generated copiers, without regenerating them.
+- `Copy` and `Clone` between values of one type now copy every field when two fields have the same tag key and the struct holds slices. Before, the second field was left as it was in `dst`.
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.
