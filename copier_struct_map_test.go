@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -112,5 +113,38 @@ func TestMapToStructReplacesDstFields(t *testing.T) {
 				t.Errorf("old=%d dst=%+v", old, dst)
 			}
 		})
+	}
+}
+
+type m2sNode struct {
+	Name string
+	Next *m2sNode
+	Kids []m2sNode
+}
+
+func TestMapToStructCycles(t *testing.T) {
+	self, inKids, via := map[string]any{"Name": "n"}, map[string]any{"Name": "n"}, map[string]any{"Name": "n"}
+	self["Next"], inKids["Kids"], via["Next"] = self, []any{inKids}, map[string]any{"Name": "i", "Next": via}
+	ring, twice := &shNode{Name: "r"}, map[string]any{"Name": "x"}
+	ring.Next = ring
+	for name, tt := range map[string]struct {
+		src  map[string]any
+		err  error
+		want m2sNode // under CircularRefSkip
+	}{
+		"map in itself":   {self, ErrCircularReference, m2sNode{Name: "n"}},
+		"through a slice": {inKids, ErrCircularReference, m2sNode{Name: "n", Kids: []m2sNode{{}}}},
+		"through a map":   {via, ErrCircularReference, m2sNode{Name: "n", Next: &m2sNode{Name: "i"}}},
+		"pointer ring":    {map[string]any{"Next": ring}, ErrCircularReference, m2sNode{Next: &m2sNode{Name: "r"}}},
+		"one map twice":   {map[string]any{"Next": twice, "Kids": []any{twice}}, nil, m2sNode{Next: &m2sNode{Name: "x"}, Kids: []m2sNode{{Name: "x"}}}},
+	} {
+		if err := Copy(&m2sNode{}, tt.src); !errors.Is(err, tt.err) {
+			t.Errorf("%s: err = %v, want %v", name, err, tt.err)
+		}
+		var dst m2sNode
+		mustCopy(t, &dst, tt.src, WithCircularReferencePolicy(CircularRefSkip))
+		if !reflect.DeepEqual(dst, tt.want) {
+			t.Errorf("%s: skip: got %+v, want %+v", name, dst, tt.want)
+		}
 	}
 }

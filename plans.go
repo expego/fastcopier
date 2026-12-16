@@ -327,6 +327,11 @@ type addrPlan struct {
 }
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	// A map that closes a cycle is cut here, so that dst gets nil and not a pointer to an empty value.
+	if src.Kind() == reflect.Map && ctx.CircularRef == CircularRefSkip && ctx.aggOnPath(aggKeyOf(src)) {
+		dst.SetZero()
+		return nil
+	}
 	if !dst.IsNil() && ctx.SkipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
 	}

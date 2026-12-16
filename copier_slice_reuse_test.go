@@ -100,9 +100,9 @@ func TestCopy_ReusesDstSliceArrayWhenItDoesNotOverlapSrc(t *testing.T) {
 	}
 }
 
-func mustCopy(t *testing.T, dst, src any) {
+func mustCopy(t *testing.T, dst, src any, opts ...Option) {
 	t.Helper()
-	if err := Copy(dst, src); err != nil {
+	if err := Copy(dst, src, opts...); err != nil {
 		t.Fatal(err)
 	}
 }

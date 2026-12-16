@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 )
@@ -11,6 +12,7 @@ import (
 type mapToStructPlan struct {
 	dstFields     map[string]mapField
 	requiredCount int
+	track         bool // values can lead back to this map without a pointer
 }
 
 // mapField is a dst field with its plan for the map's static value type; plan is nil when that failed to build.
@@ -22,6 +24,18 @@ type mapField struct {
 func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) error {
 	if !srcMap.IsValid() || srcMap.IsNil() {
 		return nil
+	}
+	if p.track && srcMap.Len() > 0 {
+		key := aggKeyOf(srcMap)
+		skip, err := ctx.enterAgg(key)
+		if err != nil {
+			return err
+		}
+		if skip {
+			dstStruct.SetZero()
+			return nil
+		}
+		defer ctx.leaveAgg(key)
 	}
 
 	dstStructType := dstStruct.Type()
@@ -76,6 +90,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			ErrTypeNonCopyable, srcType.Key(), srcType.Elem(), dstType)
 	}
 
+	p.track = needsAggTrack(srcType.Elem())
 	dkKeys, mapDkDirect, dkInhKeys, mapDkInherited := parseStructFields(dstType, ctx.effectiveTagName())
 	p.dstFields = make(map[string]mapField, len(dkKeys)+len(dkInhKeys))
 
@@ -153,7 +168,7 @@ func (p *val2FieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 
 	if p.elem != nil {
 		if err = p.elem.Copy(dst, src, ctx); err != nil {
-			if p.required {
+			if p.required || errors.Is(err, ErrCircularReference) {
 				return err
 			}
 			return nil
