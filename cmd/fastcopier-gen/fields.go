@@ -152,6 +152,12 @@ func appendEmbedded(next []embedded, m *fieldMeta, repeated bool) []embedded {
 type fieldPair struct {
 	DstField, SrcField *types.Var
 	DstPath, SrcPath   string
+	dst, src           *fieldMeta
+}
+
+// nameable reports whether code in pkg can write the path of m.
+func (m *fieldMeta) nameable(pkg *types.Package) bool {
+	return m == nil || (m.v.Exported() || m.v.Pkg() == pkg) && m.parent.nameable(pkg)
 }
 
 // matchFields pairs dst and src fields exactly like the engine's structPlan.initField.
@@ -175,7 +181,7 @@ func matchStructFields(dst, src *types.Struct) []fieldPair {
 		if dm.isMatched() || !dm.v.Exported() {
 			return
 		}
-		pairs = append(pairs, fieldPair{DstField: dm.v, SrcField: sm.v, DstPath: dm.path, SrcPath: sm.path})
+		pairs = append(pairs, fieldPair{DstField: dm.v, SrcField: sm.v, DstPath: dm.path, SrcPath: sm.path, dst: dm, src: sm})
 		dm.setCopied(sm.v.Type())
 	}
 	for _, sm := range sf.list {

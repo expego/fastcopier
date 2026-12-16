@@ -22,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"go/format"
+	"go/token"
 	"go/types"
 	"io"
 	"log"
@@ -91,7 +92,9 @@ func collectPairs(pkg *pkgInfo, types, src, dst string) ([]typePair, error) {
 			if t == nil {
 				return nil, fmt.Errorf("type %q not found in package", name)
 			}
-			pairs = append(pairs, typePair{Dst: t, Src: t, SameType: true})
+			if p := (typePair{Dst: t, Src: t, SameType: true}); !slices.Contains(pairs, p) {
+				pairs = append(pairs, p)
+			}
 		}
 		return pairs, nil
 	}
@@ -388,6 +391,20 @@ type generator struct {
 	usesCtx  bool              // the func being generated references the Context
 	ov       *overlapPlan      // overlap checks of the func being generated
 	imports  map[string]string // import path -> package name used by typeStr
+	names    *types.Package    // its scope holds every identifier the generated code sees
+	unnamed  string            // what the func being generated needs but cannot name
+}
+
+// newNames starts the scope of the generated code with its own identifiers, which hide those of pkg.
+func newNames(pkg *pkgInfo) *types.Package {
+	names := types.NewPackage(pkg.path, pkg.name)
+	for _, n := range strings.Fields("fastcopier genrt dst src c err from to skip i k v dstKey dstVal") {
+		names.Scope().Insert(types.NewVar(token.NoPos, names, n, types.Typ[types.Invalid]))
+	}
+	for _, n := range pkg.scope.Names() {
+		names.Scope().Insert(pkg.scope.Lookup(n))
+	}
+	return names
 }
 
 // copierSet maps each {src, dst} this run generates to its func name.
@@ -430,16 +447,32 @@ func (g *generator) copyExpr(st, dt types.Type, dst, src string) string {
 
 func checked(call string) string { return "if err := " + call + "; err != nil { return err }" }
 
-// typeStr returns the Go source representation of t, stripping the current
-// package qualifier so that types within the same package are unqualified.
+// typeStr returns the Go source representation of t and sets g.unnamed when that does not mean t in the generated file.
 func (g *generator) typeStr(t types.Type) string {
-	return types.TypeString(t, func(p *types.Package) string {
-		if p.Path() == g.pkg.path {
-			return "" // same package — no qualifier needed
-		}
-		g.imports[p.Path()] = p.Name()
-		return p.Name()
-	})
+	s := types.TypeString(t, g.qualifier)
+	if tv, err := types.Eval(token.NewFileSet(), g.names, token.NoPos, s); err != nil || !types.Identical(tv.Type, t) {
+		g.unnamed = s
+	}
+	return s
+}
+
+// qualifier returns the name p is imported under, numbered when its own name is taken.
+func (g *generator) qualifier(p *types.Package) string {
+	if p.Path() == g.pkg.path {
+		return "" // same package — no qualifier needed
+	}
+	if i := strings.LastIndex("/"+p.Path()+"/", "/internal/"); i >= 0 && !strings.HasPrefix(g.pkg.path+"/", p.Path()[:i]) {
+		return p.Path() // not importable here: typeStr cannot evaluate a path
+	}
+	if name, ok := g.imports[p.Path()]; ok {
+		return name
+	}
+	name := p.Name()
+	for n := 2; g.names.Scope().Insert(types.NewPkgName(token.NoPos, g.names, name, p)) != nil; n++ {
+		name = fmt.Sprintf("%s_%d", p.Name(), n)
+	}
+	g.imports[p.Path()] = name
+	return name
 }
 
 // importSpecs renders import lines sorted by path, aliasing a package whose name differs from its path's last element.
@@ -466,17 +499,16 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 	if len(pairs) == 0 {
 		return nil, nil
 	}
-	g := &generator{pkg: pkg, copiers: newCopierSet(pairs)}
+	g := &generator{pkg: pkg, copiers: newCopierSet(pairs), imports: map[string]string{}, names: newNames(pkg)}
 
 	data := genData{PkgName: pkg.name, Tag: tagName}
 
 	// Needing a Context spreads to callers, so regenerate until the set stops growing.
 	for {
 		g.ctxFuncs = nextCtxFuncs(g.ctxFuncs, data.Funcs)
-		g.imports = map[string]string{}
-		funcs, err := g.genFuncs(pairs)
-		if err != nil {
-			return nil, err
+		funcs, kept := g.genFuncs(pairs)
+		if len(kept) < len(pairs) {
+			return generate(pkg, kept) // the others must not call the dropped copiers
 		}
 		data.Funcs = funcs
 		data.Imports = importSpecs(g.imports)
@@ -498,16 +530,18 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 	return formatted, nil
 }
 
-func (g *generator) genFuncs(pairs []typePair) ([]genFunc, error) {
-	funcs := make([]genFunc, 0, len(pairs))
+// genFuncs also returns the pairs it generated, leaving out, with a warning, those that need something it cannot name.
+func (g *generator) genFuncs(pairs []typePair) (funcs []genFunc, kept []typePair) {
 	for _, pair := range pairs {
-		fn, err := g.genFunc(pair)
-		if err != nil {
-			return nil, err
+		g.unnamed = ""
+		fn := g.genFunc(pair)
+		if g.unnamed != "" {
+			warnSkip(pair, "generated code cannot name "+g.unnamed)
+			continue
 		}
-		funcs = append(funcs, fn)
+		funcs, kept = append(funcs, fn), append(kept, pair)
 	}
-	return funcs, nil
+	return funcs, kept
 }
 
 // nextCtxFuncs adds every func that used the Context to prev.
@@ -524,7 +558,7 @@ func nextCtxFuncs(prev map[string]bool, funcs []genFunc) map[string]bool {
 	return next
 }
 
-func (g *generator) genFunc(pair typePair) (genFunc, error) {
+func (g *generator) genFunc(pair typePair) genFunc {
 	g.usesCtx = false
 	dstName := pair.Dst.Obj().Name()
 	srcName := pair.Src.Obj().Name()
@@ -539,24 +573,25 @@ func (g *generator) genFunc(pair typePair) (genFunc, error) {
 	g.ov = newOverlapPlan(pair.Dst, pair.Src)
 	fps := matchFields(pair.Dst, pair.Src)
 	for _, fp := range fps {
-		lines, err := g.fieldLines(fp)
-		if err != nil {
-			return genFunc{}, err
-		}
-		fn.Lines = append(fn.Lines, lines...)
+		fn.Lines = append(fn.Lines, g.fieldLines(fp)...)
 	}
 	fn.Lines = append(g.ov.prelude(), fn.Lines...)
 	if types.Identical(pair.Dst, pair.Src) {
 		// Copy(&x, &x): every field is already in place; the steps below would clear src first.
 		fn.Lines = append([]string{"if dst == src {", "\treturn nil", "}"}, fn.Lines...)
 	}
+	for _, builtin := range []string{"make", "len", "cap", "copy", "new"} {
+		if g.pkg.scope.Lookup(builtin) != nil && strings.Contains(strings.Join(fn.Lines, "\n"), builtin+"(") {
+			g.unnamed = builtin
+		}
+	}
 	fn.Ctx = g.usesCtx
-	return fn, nil
+	return fn
 }
 
 // fieldLines returns the Go statements that copy fp.SrcField into fp.DstField.
 // Helpers emit @D@/@S@ placeholders for the dst/src field names, which differ for renamed fields.
-func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
+func (g *generator) fieldLines(fp fieldPair) []string {
 	st, dt := fp.SrcField.Type(), fp.DstField.Type()
 	var lines []string
 	if types.Identical(st, dt) {
@@ -574,7 +609,7 @@ func (g *generator) fieldLines(fp fieldPair) ([]string, error) {
 		}
 		lines[i] = r.Replace(l)
 	}
-	return lines, nil
+	return lines
 }
 
 // mismatchLines copies between different types; supportedPairs admitted only conversions and known pairs.

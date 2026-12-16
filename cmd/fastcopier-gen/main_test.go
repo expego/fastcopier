@@ -134,12 +134,19 @@ func TestClassifyType(t *testing.T) {
 
 // ── loadPackage + lookupStruct + matchFields integration ─────────────────────
 
-// makeTmpPkg writes src as "types.go" in a temp dir and returns the dir path.
+// makeTmpPkg writes src as "types.go" of a temp module "m" that also holds stubHid, and returns the module dir.
 func makeTmpPkg(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "types.go"), []byte(src), 0o644); err != nil {
-		t.Fatalf("writing temp file: %v", err)
+	if err := os.MkdirAll(filepath.Join(dir, "hid", "internal", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"go.mod": "module m\n\ngo 1.27\n", "types.go": src, "hid/hid.go": stubHid, "hid/internal/deep/deep.go": stubDeep,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatalf("writing temp file: %v", err)
+		}
 	}
 	return dir
 }
@@ -511,13 +518,9 @@ func genWithWarnings(t *testing.T, src string, names ...string) (code, warnings 
 	warnOut = &buf
 	defer func() { warnOut = prev }()
 
-	var pairs []typePair
-	for _, n := range names {
-		tp := lookupStruct(pkg.scope, n)
-		if tp == nil {
-			t.Fatalf("type %q not found", n)
-		}
-		pairs = append(pairs, typePair{Dst: tp, Src: tp, SameType: true})
+	pairs, err := collectPairs(pkg, strings.Join(names, ","), "", "")
+	if err != nil {
+		t.Fatal(err)
 	}
 	out, err := generate(pkg, pairs)
 	if err != nil {
@@ -540,6 +543,9 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 		{"required in embedded value", "type B struct {\n\tA int `fastcopier:\",required\"`\n}\ntype T struct {\n\tB\n\tX int\n}", "required"},
 		{"exported embedded pointer", "type B struct{ A int }\ntype T struct {\n\t*B\n\tX int\n}", "embedded pointer"},
 		{"embedded pointer in embedded value", "type B struct{ A int }\ntype C struct{ *B }\ntype T struct {\n\tC\n\tX int\n}", "embedded pointer"},
+		{"generic", "type T[E any] struct{ A []E }", "generic type"},
+		{"own genrt", "type T struct{ A []int }\nfunc genrt() {}", "declares genrt"},
+		{"own copy", "type T struct{ A []int }\nfunc copy() {}", "cannot name copy"},
 		{"unsafe pointer", "type T struct {\n\tA int\n\tP unsafe.Pointer\n}", "non-copyable"},
 		{"unsafe pointer in slice", "type T struct {\n\tP []unsafe.Pointer\n}", "non-copyable"},
 	}

@@ -10,6 +10,11 @@ import (
 
 // unsupportedReason explains why dst<-src must stay on the reflection engine, or returns "".
 func unsupportedReason(dst, src *types.Named) string {
+	for _, n := range []string{"fastcopier", "genrt"} {
+		if dst.Obj().Pkg().Scope().Lookup(n) != nil {
+			return "the package declares " + n + ", the name of a package the generated code imports"
+		}
+	}
 	if types.Identical(dst, src) && hasUnexportedField(dst.Underlying().(*types.Struct)) {
 		return "unexported fields: only the engine's whole-struct copy carries them over"
 	}
@@ -17,6 +22,9 @@ func unsupportedReason(dst, src *types.Named) string {
 		return "two fields share one key: the engine's result depends on whether it assigns the struct whole"
 	}
 	for _, n := range []*types.Named{dst, src} {
+		if n.TypeParams().Len() > 0 {
+			return "generic type; only its instances can be copied"
+		}
 		st := n.Underlying().(*types.Struct)
 		if r := structReason(st, map[*types.Struct]bool{}); r != "" {
 			return fmt.Sprintf("%s: %s", n.Obj().Name(), r)
@@ -143,6 +151,9 @@ func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
 func mismatchReason(dst, src *types.Named, copiers copierSet) string {
 	for _, fp := range matchFields(dst, src) {
 		st, dt := fp.SrcField.Type(), fp.DstField.Type()
+		if pkg := dst.Obj().Pkg(); !fp.dst.nameable(pkg) || !fp.src.nameable(pkg) {
+			return fmt.Sprintf("field %s is promoted through an unexported field of another package", fp.DstField.Name())
+		}
 		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, copiers) || knownSlicePair(st, dt, copiers) {
 			continue
 		}

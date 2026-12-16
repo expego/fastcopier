@@ -40,7 +40,24 @@ func SlicesOverlap[E any](a, b []E) bool { return false }
 func MixedSlicesOverlap[A, B any](a []A, b []B) bool { return false }
 `
 
+// stubHid has types whose parts other packages cannot name.
+const (
+	stubHid = `package hid
+
+import "m/hid/internal/deep"
+
+type Named map[string]hidden
+type Deep map[string]deep.D
+type Outer struct{ inner }
+type inner struct{ ID int }
+type hidden struct{ V []int }
+`
+	stubDeep = "package deep\n\ntype D struct{ V []int }\n"
+)
+
 var stubSources = map[string]string{
+	"m/hid":                              stubHid,
+	"m/hid/internal/deep":                stubDeep,
 	"github.com/expego/fastcopier":       stubFastcopier,
 	"github.com/expego/fastcopier/genrt": stubGenrt,
 }
@@ -170,6 +187,45 @@ func TestGenerate_CrossTypeMismatchedFields(t *testing.T) {
 				t.Errorf("want %q in:\n%s", tc.want, code)
 			}
 			assertCompiles(t, src, code)
+		})
+	}
+}
+
+func TestGenerate_NamesCompile(t *testing.T) {
+	const imports = "package mypkg\nimport (\n\t\"m/hid\"\n\tu \"net/url\"\n\tgs \"go/scanner\"\n\tts \"text/scanner\"\n)\n" +
+		"var _ hid.Named; var _ u.URL; var _ gs.Error; var _ ts.Position\n"
+	tests := []struct {
+		name, decls string
+		want        string // in the code, or in the warning when the pair is skipped
+		skipped     bool
+	}{
+		{name: "packages with one name", decls: "type S struct{ A []ts.Position; B []gs.Error }", want: `scanner_2 "go/scanner"`},
+		{name: "package named like a func", decls: "type S struct{ U *u.URL }\nfunc url() {}", want: `url_2 "net/url"`},
+		{name: "type listed twice", decls: "type S struct{ F []int }", want: "func CopySToS("},
+		{name: "unexported type", decls: "type S struct{ F hid.Named }", want: "cannot name hid.hidden", skipped: true},
+		{name: "internal package", decls: "type S struct{ F hid.Deep }", want: "cannot name m/hid/internal/deep.D", skipped: true},
+		{name: "unexported embedded struct", decls: "type S struct{ hid.Outer; N []int }\ntype D struct{ ID int; N []int }", want: "ID", skipped: true},
+		{name: "unexported embedded struct copied whole", decls: "type S struct{ hid.Outer; N []int }", want: "dst.Outer = src.Outer"},
+		{name: "type named like a local", decls: "type from struct{ V []int }\ntype S struct{ F []from }", want: "cannot name []from", skipped: true},
+		{name: "instantiated generic", decls: "type Box[E any] struct{ V []E }\ntype S struct{ F []Box[string] }", want: "make([]Box[string]"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := imports + tc.decls
+			var code []byte
+			var warn string
+			if strings.Contains(src, "type D ") {
+				code, warn = genCross(t, src, "S", "D")
+			} else {
+				text, w := genWithWarnings(t, src, "S", "S")
+				code, warn = []byte(text), w
+			}
+			if got := string(code) + warn; !strings.Contains(got, tc.want) || (len(code) == 0) != tc.skipped {
+				t.Errorf("want %q, skipped %v; got:\n%s", tc.want, tc.skipped, got)
+			}
+			if !tc.skipped {
+				assertCompiles(t, src, code)
+			}
 		})
 	}
 }
