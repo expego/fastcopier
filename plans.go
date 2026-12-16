@@ -3,7 +3,6 @@ package fastcopier
 import (
 	"fmt"
 	"reflect"
-	"sync"
 )
 
 // plan executes a copy from src to dst using the provided per-call Context.
@@ -72,80 +71,86 @@ var defaultChanPlan = chanPlan{}
 
 // ── Circular reference helper ─────────────────────────────────────────────────
 
-// maxPathDepth is how many in-progress pointers or aggregates a Context tracks linearly before spilling to a map.
+// maxPathDepth is how many in-progress values a Context tracks linearly before spilling to a map.
 const maxPathDepth = 16
 
-// ptrKey identifies an in-progress pointer by address and type: a struct and its first field share an address.
-type ptrKey struct {
-	ptr uintptr
-	typ uint32 // typeID of the pointer type
+// pathKey identifies a pointer, map or slice being copied. The address is not enough, as a value and its first part share one.
+type pathKey struct {
+	addr uintptr
+	kind uintptr // the type of a pointer, the element size of a map or slice
+	len  int     // pointerLen for a pointer
 }
 
-var (
-	typeIDs  sync.Map // reflect.Type -> uint32
-	typeIDMu sync.Mutex
-	nextType uint32
-)
+const pointerLen = -1
 
-// typeID returns a small stable id per type, so path keys compare as integers without pinning interface values.
-func typeID(t reflect.Type) uint32 {
-	if id, ok := typeIDs.Load(t); ok {
-		return id.(uint32)
-	}
-	typeIDMu.Lock()
-	defer typeIDMu.Unlock()
-	if id, ok := typeIDs.Load(t); ok {
-		return id.(uint32)
-	}
-	nextType++
-	typeIDs.Store(t, nextType)
-	return nextType
+func pointerKey(v reflect.Value) pathKey { return pathKey{v.Pointer(), typePtr(v.Type()), pointerLen} }
+
+// listKey is the pathKey of a map or slice.
+func listKey(v reflect.Value) pathKey {
+	return pathKey{v.Pointer(), v.Type().Elem().Size(), v.Len()}
 }
 
-// cycle applies the caller's policy to a cycle through what.
-func (ctx *Context) cycle(what string) (skip bool, err error) {
-	if ctx.CircularRef == CircularRefSkip {
-		return true, nil
+// enter records key as being copied; callers must pair it with leave. It reports false if key already is, which closes a cycle.
+func (ctx *Context) enter(key pathKey) bool {
+	if ctx.onPath(key) {
+		return false
 	}
-	return false, fmt.Errorf("%w: %s cycle", ErrCircularReference, what)
+	if ctx.depth < maxPathDepth {
+		ctx.path[ctx.depth] = key
+		ctx.depth++
+		return true
+	}
+	if ctx.deepPath == nil {
+		ctx.deepPath = make(map[pathKey]bool, 4)
+	}
+	ctx.deepPath[key] = true
+	return true
 }
 
-func (ctx *Context) onPath(key ptrKey) bool {
-	for i, p := range ctx.ptrPath[:ctx.nPtr] {
-		if p == key.ptr && ctx.ptrTyp[i] == key.typ {
+func (ctx *Context) onPath(key pathKey) bool {
+	for i := range ctx.path[:ctx.depth] {
+		if ctx.path[i] == key {
 			return true
 		}
 	}
-	return false
+	return len(ctx.deepPath) > 0 && ctx.deepPath[key]
 }
 
-// enterPtr marks a non-nil src pointer as in progress; callers must defer leavePtr(key) unless skip or err is set.
-func (ctx *Context) enterPtr(src reflect.Value, typ uint32) (key ptrKey, skip bool, err error) {
-	key = ptrKey{src.Pointer(), typ}
-	if ctx.onPath(key) || ctx.visited[key] {
-		skip, err = ctx.cycle("pointer")
-		return key, skip, err
-	}
-	if ctx.nPtr < maxPathDepth {
-		ctx.ptrPath[ctx.nPtr] = key.ptr
-		ctx.ptrTyp[ctx.nPtr] = key.typ
-		ctx.nPtr++
-		return key, false, nil
-	}
-	if ctx.visited == nil {
-		ctx.visited = make(map[ptrKey]bool, 4)
-	}
-	ctx.visited[key] = true
-	return key, false, nil
-}
-
-// leavePtr undoes enterPtr; a pointer is on the stack top or, past maxPathDepth, in the map.
-func (ctx *Context) leavePtr(key ptrKey) {
-	if ctx.nPtr > 0 && ctx.ptrPath[ctx.nPtr-1] == key.ptr && ctx.ptrTyp[ctx.nPtr-1] == key.typ {
-		ctx.nPtr--
+// leave undoes enter; key is on the stack top or, past maxPathDepth, in the map.
+func (ctx *Context) leave(key pathKey) {
+	if ctx.depth > 0 && ctx.path[ctx.depth-1] == key {
+		ctx.depth--
 		return
 	}
-	delete(ctx.visited, key)
+	delete(ctx.deepPath, key)
+}
+
+// unwind drops the entries above depth after an error that does not end the call: generated code returns errors without leaving.
+func (ctx *Context) unwind(depth int) {
+	ctx.depth = depth
+	if depth < maxPathDepth {
+		clear(ctx.deepPath)
+	}
+}
+
+// cycleError returns the error for the cycle that key closes, or nil if the caller's policy is to skip it.
+func (ctx *Context) cycleError(key pathKey) error {
+	switch {
+	case ctx.CircularRef == CircularRefSkip:
+		return nil
+	case key.len == pointerLen:
+		return fmt.Errorf("%w: pointer cycle", ErrCircularReference)
+	}
+	return fmt.Errorf("%w: map or slice cycle", ErrCircularReference)
+}
+
+// cut ends the copy of a value that closes a cycle: dst becomes zero, or the copy fails.
+func (ctx *Context) cut(key pathKey, dst reflect.Value) error {
+	err := ctx.cycleError(key)
+	if err == nil {
+		dst.SetZero()
+	}
+	return err
 }
 
 // memoKey identifies a src pointee by address and both types: a struct and its first field share an address.
@@ -163,68 +168,6 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 	ctx.memo[key] = dst
 }
 
-// aggKey identifies a map or slice instance on the current copy path.
-type aggKey struct {
-	ptr  uintptr
-	n    int
-	elem uintptr // element size: an array inside the first element shares its address and can match its length
-}
-
-// enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
-func (ctx *Context) enterAgg(key aggKey) (skip bool, err error) {
-	if ctx.aggOnPath(key) {
-		return ctx.cycle("map or slice")
-	}
-	if ctx.nAgg < maxPathDepth {
-		ctx.aggPath[ctx.nAgg] = key
-		ctx.nAgg++
-		return false, nil
-	}
-	if ctx.visitedAgg == nil {
-		ctx.visitedAgg = make(map[aggKey]struct{}, 4)
-	}
-	ctx.visitedAgg[key] = struct{}{}
-	return false, nil
-}
-
-func (ctx *Context) aggOnPath(key aggKey) bool {
-	for _, k := range ctx.aggPath[:ctx.nAgg] {
-		if k == key {
-			return true
-		}
-	}
-	_, seen := ctx.visitedAgg[key]
-	return seen
-}
-
-func (ctx *Context) leaveAgg(key aggKey) {
-	if ctx.nAgg > 0 && ctx.aggPath[ctx.nAgg-1] == key {
-		ctx.nAgg--
-		return
-	}
-	delete(ctx.visitedAgg, key)
-}
-
-// needsAggTrack reports whether a value of type t can reach a map, slice or
-// interface without crossing a pointer; cycles through pointers are caught by ptrPlan.
-func needsAggTrack(t reflect.Type) bool { return memoByType(&aggCache, t, computeAggTrack) }
-
-func computeAggTrack(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Interface, reflect.Map, reflect.Slice:
-		return true
-	case reflect.Array:
-		return needsAggTrack(t.Elem())
-	case reflect.Struct:
-		for field := range t.Fields() {
-			if needsAggTrack(field.Type) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ── Pointer plans ─────────────────────────────────────────────────────────────
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
@@ -232,7 +175,7 @@ type ptrPlan struct {
 	elem  plan
 	fresh freshCopier // elem, when it can exploit the zero pointee allocated here
 	share bool        // reuse one dst copy per src pointee instead of cycle checks
-	src   uint32      // typeID of the src pointer type
+	track bool        // the pointee can lead back to this pointer
 }
 
 func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -243,15 +186,13 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		dst.SetZero()
 		return nil
 	}
-	key, skip, err := ctx.enterPtr(src, p.src)
-	if err != nil {
-		return err
+	if p.track {
+		key := pointerKey(src)
+		if !ctx.enter(key) {
+			return ctx.cut(key, dst)
+		}
+		defer ctx.leave(key)
 	}
-	if skip {
-		dst.SetZero()
-		return nil
-	}
-	defer ctx.leavePtr(key)
 	src = src.Elem()
 	if !dst.IsNil() && ctx.SkipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
@@ -260,6 +201,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	v := reflect.New(dst.Type().Elem())
 	outer := ctx.detached
 	ctx.detached = true
+	var err error
 	if p.fresh != nil {
 		err = p.fresh.copyFresh(v.Elem(), src, ctx)
 	} else {
@@ -297,7 +239,7 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 
 func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
 	p.share = ctx.sharing()
-	p.src = typeID(srcType)
+	p.track = !isFlatType(srcType.Elem())
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem())
 	p.fresh, _ = p.elem.(freshCopier)
 	return
@@ -305,8 +247,8 @@ func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 
 // derefPlan copies *T → V (dereferences src pointer).
 type derefPlan struct {
-	elem plan
-	src  uint32 // typeID of the src pointer type
+	elem  plan
+	track bool // the pointee can lead back to this pointer
 }
 
 func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -314,21 +256,19 @@ func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		dst.SetZero()
 		return nil
 	}
-	key, skip, err := ctx.enterPtr(src, p.src)
-	if err != nil {
-		return err
+	if p.track {
+		key := pointerKey(src)
+		if !ctx.enter(key) {
+			return ctx.cut(key, dst)
+		}
+		defer ctx.leave(key)
 	}
-	if skip {
-		dst.SetZero()
-		return nil
-	}
-	defer ctx.leavePtr(key)
 	src = src.Elem()
 	return p.elem.Copy(dst, src, ctx)
 }
 
 func (p *derefPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
-	p.src = typeID(srcType)
+	p.track = !isFlatType(srcType.Elem())
 	p.elem, err = resolvePlan(ctx, dstType, srcType.Elem())
 	return
 }
@@ -340,7 +280,7 @@ type addrPlan struct {
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	// A map that closes a cycle is cut here, so that dst gets nil and not a pointer to an empty value.
-	if src.Kind() == reflect.Map && ctx.CircularRef == CircularRefSkip && ctx.aggOnPath(aggKeyOf(src)) {
+	if src.Kind() == reflect.Map && ctx.CircularRef == CircularRefSkip && ctx.onPath(listKey(src)) {
 		dst.SetZero()
 		return nil
 	}
@@ -439,8 +379,4 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 	dst.Set(cloned)
 	return nil
-}
-
-func aggKeyOf(v reflect.Value) aggKey {
-	return aggKey{ptr: v.Pointer(), n: v.Len(), elem: v.Type().Elem().Size()}
 }

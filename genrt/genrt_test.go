@@ -144,6 +144,35 @@ func TestEnterPtr_SameAddressDifferentTypeIsNotACycle(t *testing.T) {
 	}
 }
 
+type failing struct{ S []int }
+
+// Generated code returns an error without leaving the slice it is in, and map to struct goes on with the next field.
+func TestEnterSlice_SkippedErrorLeavesNoFalseCycle(t *testing.T) {
+	genrt.RegisterTaggedContextCopier(func(dst, src *failing, c *fastcopier.Context) error {
+		if _, err := genrt.EnterSlice(c, src.S); err != nil {
+			return err
+		}
+		return errors.New("failed inside S")
+	}, fastcopier.DefaultTagName)
+
+	f := failing{S: []int{1}}
+	if err := fastcopier.Copy(&struct{ A, B failing }{}, map[string]failing{"A": f, "B": f}); err != nil {
+		t.Errorf("slice copied twice: %v", err)
+	}
+	type holder struct {
+		V int
+		M map[string]failing
+	}
+	h := &holder{V: 1, M: map[string]failing{"A": f}}
+	var dst struct {
+		First  *struct{ M struct{ A failing } }
+		Second *struct{ V int }
+	}
+	if err := fastcopier.Copy(&dst, struct{ First, Second *holder }{h, h}); err != nil || dst.Second.V != 1 {
+		t.Errorf("pointer copied twice: %v, %+v", err, dst)
+	}
+}
+
 type regSrc struct{ V int }
 type regDst struct{ V int }
 

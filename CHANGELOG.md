@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A copy that is already running when a copier is registered finishes with its old plans; copies started afterwards use the copier, as before.
 - Copying a map to a struct goes through the fields in order instead of the map's random order. When several `required` keys are missing, the error always names the first one.
 
+### Fixed
+- Copying a map to a struct no longer returns a false `ErrCircularReference` after a generated copier fails while copying a slice or map. The failed value is skipped as documented, and the same slice, map or pointer can be copied again later in the call.
+
 ## [0.1.2] - 2026-12-16
 
 **Generated files must be regenerated with v0.1.2:** upgrade the library and `fastcopier-gen` together, then run `go generate`. Files from v0.1.0 and v0.1.1 still compile, but their copiers keep the old behaviour, except where noted below.

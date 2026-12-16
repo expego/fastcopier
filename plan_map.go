@@ -22,16 +22,11 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if p.track && src.Len() > 0 {
-		key := aggKeyOf(src)
-		skip, err := ctx.enterAgg(key)
-		if err != nil {
-			return err
+		key := listKey(src)
+		if !ctx.enter(key) {
+			return ctx.cut(key, dst)
 		}
-		if skip {
-			dst.Set(reflect.Zero(dst.Type()))
-			return nil
-		}
-		defer ctx.leaveAgg(key)
+		defer ctx.leave(key)
 	}
 	if p.typed != nil && (dst.IsNil() || !ctx.SkipZeroFields) && p.typed(dst, src) {
 		return nil

@@ -79,15 +79,9 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 		return nil, err
 	}
 
-	ctx := ctxPool.Get().(*Context)
-	for _, opt := range options {
-		opt(ctx)
-	}
-	ctx.prepare()
-
+	ctx := newCall(options)
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
-	ctx.reset()
-	ctxPool.Put(ctx)
+	ctx.release()
 	if err != nil {
 		return nil, err
 	}

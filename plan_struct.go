@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // ── Struct → Struct ───────────────────────────────────────────────────────────
@@ -138,7 +139,7 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.assignWhole = whole && (len(p.dstSlices) == 0 || hasUnexported(dstType))
 	// Tagged types and slices in arrays stay field by field: key shadowing and array-element reuse are not modelled.
 	p.freshOK = p.assignWhole || (whole &&
-		!typeHasTag(dstType, p.tagName, make(map[reflect.Type]bool)) && !p.hasArrays)
+		!typeHasTag(dstType, p.tagName) && !p.hasArrays)
 	p.pure = true
 
 	for _, sm := range p.src.list {
@@ -267,7 +268,7 @@ func canAssignWholeStruct(ctx *Context, dstType, srcType reflect.Type, tagName s
 		ctx.fieldMask != nil {
 		return false
 	}
-	return !typeHasSkipTag(srcType, tagName, make(map[reflect.Type]bool))
+	return !typeHasSkipTag(srcType, tagName)
 }
 
 // hasUnexported reports whether t has an unexported field, which only a whole-struct Set copies.
@@ -293,13 +294,30 @@ func hasSettableField(t reflect.Type) bool {
 }
 
 // typeHasTag reports whether t, looking through pointers and arrays, has a struct field carrying tagName.
-func typeHasTag(t reflect.Type, tagName string, seen map[reflect.Type]bool) bool {
-	return findTag(t, tagName, false, seen)
+func typeHasTag(t reflect.Type, tagName string) bool {
+	return cachedFindTag(tagQuery{t, tagName, false})
 }
 
 // typeHasSkipTag reports whether t, looking through pointers and arrays, has a field tagged to be skipped.
-func typeHasSkipTag(t reflect.Type, tagName string, seen map[reflect.Type]bool) bool {
-	return findTag(t, tagName, true, seen)
+func typeHasSkipTag(t reflect.Type, tagName string) bool {
+	return cachedFindTag(tagQuery{t, tagName, true})
+}
+
+type tagQuery struct {
+	t        reflect.Type
+	tagName  string
+	skipOnly bool
+}
+
+var tagCache sync.Map // tagQuery -> bool
+
+func cachedFindTag(q tagQuery) bool {
+	if v, ok := tagCache.Load(q); ok {
+		return v.(bool)
+	}
+	found := findTag(q.t, q.tagName, q.skipOnly, make(map[reflect.Type]bool))
+	tagCache.Store(q, found)
+	return found
 }
 
 // findTag searches each type once: seen keeps finished types too, as paths between types can be exponentially many.
@@ -330,7 +348,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
 	if sf.Type == df.Type &&
 		ctx.plainFlat(sf.Type) &&
-		!typeHasTag(sf.Type, p.tagName, make(map[reflect.Type]bool)) {
+		!typeHasTag(sf.Type, p.tagName) {
 		return makeFieldPlan(dm, sm, nil), nil
 	}
 
