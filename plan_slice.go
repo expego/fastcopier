@@ -194,7 +194,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		p.empty = reflect.MakeSlice(dstType, 0, 0)
 	}
 	// Flat elements hold no references, so one reflect.Copy of the array is a correct deep copy.
-	if dstElem == srcElem && isFlatType(srcElem) &&
+	if dstElem == srcElem && ctx.plainFlat(srcElem) &&
 		!typeHasTag(srcElem, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
 		p.bulkCopy = true
 		if dstType == srcType {

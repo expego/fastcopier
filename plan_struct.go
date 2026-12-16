@@ -213,7 +213,7 @@ func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int)
 		sf, index := t.Field(i), append(slices.Clone(parent), i)
 		planned := func(fp *fieldPlan) bool { return slices.Equal(fp.dstIndex, index) }
 		switch {
-		case p.assignWhole && isFlatType(sf.Type) || slices.ContainsFunc(p.fields, planned):
+		case p.assignWhole && ctx.plainFlat(sf.Type) || slices.ContainsFunc(p.fields, planned):
 		case sf.IsExported():
 			m := &fieldMeta{field: &sf, index: index}
 			applyTag(m, p.tagName)
@@ -327,16 +327,11 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, seen map[reflect.Typ
 func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (*fieldPlan, error) {
 	df, sf := dm.field, sm.field
 
-	// Same type and flat: a direct Set is a correct deep copy, no inner plan needed.
+	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
 	if sf.Type == df.Type &&
-		isFlatType(sf.Type) &&
+		ctx.plainFlat(sf.Type) &&
 		!typeHasTag(sf.Type, p.tagName, make(map[reflect.Type]bool)) {
 		return makeFieldPlan(dm, sm, nil), nil
-	}
-	if scalarKinds&(1<<sf.Type.Kind()) > 0 {
-		if sf.Type.ConvertibleTo(df.Type) {
-			return makeFieldPlan(dm, sm, defaultConvertPlan), nil
-		}
 	}
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)

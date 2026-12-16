@@ -114,15 +114,6 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 }
 
 func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *fieldMeta) (plan, error) {
-	if scalarKinds&(1<<srcValType.Kind()) > 0 {
-		if srcValType == dm.field.Type {
-			return makeVal2FieldPlan(dm, nil), nil
-		}
-		if srcValType.ConvertibleTo(dm.field.Type) {
-			return makeVal2FieldPlan(dm, defaultConvertPlan), nil
-		}
-	}
-
 	cp, err := resolvePlan(ctx, dm.field.Type, srcValType)
 	if err != nil {
 		if !dm.required {
@@ -134,6 +125,9 @@ func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType
 		if _, isSkip := cp.(skipPlan); isSkip {
 			return nil, newRequiredFieldError(dstStructType, dm.key)
 		}
+	}
+	if cp == plan(defaultAssignPlan) {
+		cp = nil // a plain Set needs no call through the interface
 	}
 	return makeVal2FieldPlan(dm, cp), nil
 }

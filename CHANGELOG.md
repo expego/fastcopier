@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A slice that holds a slice of its own first element's array (`a[0].S = a[0].Raw[:]`) is no longer reported as a cycle, or cut with `CircularRefSkip`, when both have the same length. This also applies to generated copiers, without regenerating them.
 - `Copy` and `Clone` between values of one type now copy every field when two fields have the same tag key and the struct holds slices. Before, the second field was left as it was in `dst`.
 - `fastcopier-gen` promotes the fields of a struct embedded through an alias (`type A = Base; type T struct{ A }`). Before, it silently left them out.
+- A registered copier is now called wherever the reflection engine copies its type pair. Before, it was ignored below the root for a type without slices, maps or pointers (`type Money struct{ Amt int }`) in a field, slice or array, and for scalars (`type Cents int`, to itself or to `int`) in fields, slices, maps and between structs and maps. Generated copiers still assign such values directly.
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.

@@ -163,6 +163,10 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   cycles under the caller's `CircularRefPolicy`, are used only when the call's tag key matches the one they
   were generated with, and are bypassed by `Merge`, `WithFields` and `WithPreserveSharing`. Hand-written
   `RegisterCopier` functions manage their own cycles.
+- **Registered copiers apply at every level**: the reflection engine calls the copier of a (dst, src) type pair for
+  the root, exported fields, slice and array elements, map keys and values, pointees and interface contents, and also
+  for named scalars such as `type Cents int`. Generated code assigns flat fields, slices and maps of one type
+  directly and does not look for a copier there.
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so other

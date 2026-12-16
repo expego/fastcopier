@@ -247,6 +247,28 @@ func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool)
 	return p.(plan), true
 }
 
+// plainFlat reports whether one Set copies a t-to-t pair: t is flat and no registered copier applies to it or inside it.
+// It is checked at every plan build and not remembered by type, as a copier can be registered at any time.
+func (ctx *Context) plainFlat(t reflect.Type) bool {
+	if !isFlatType(t) || !customRegistry.flat.Load() {
+		return isFlatType(t)
+	}
+	if _, ok := registeredPlanFor(ctx, t, t); ok {
+		return false
+	}
+	switch t.Kind() { //nolint:exhaustive
+	case reflect.Array:
+		return ctx.plainFlat(t.Elem())
+	case reflect.Struct:
+		for field := range t.Fields() {
+			if (field.IsExported() || field.Anonymous) && !ctx.plainFlat(field.Type) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
 		return p, nil
@@ -357,6 +379,9 @@ func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error
 		return defaultAssignPlan, nil
 	}
 	if srcType.ConvertibleTo(dstType) {
+		if dstType.Kind() == reflect.Interface && !ctx.plainFlat(srcType) {
+			return &ifaceDstPlan{}, nil
+		}
 		return defaultConvertPlan, nil
 	}
 	return nonCopyable(ctx, dstType, srcType)
@@ -385,7 +410,7 @@ func newStructPlan(ctx *Context, key planKey) (plan, error) {
 	}
 	// A flat type has no heap-allocated fields, so one Set is a correct deep copy.
 	// Merge, WithFields and tags decide per field, so they cannot use it.
-	if dstType == srcType && isFlatType(srcType) &&
+	if dstType == srcType && ctx.plainFlat(srcType) &&
 		ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
 		ctx.fieldMask == nil &&
 		!typeHasTag(srcType, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {

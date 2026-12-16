@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -179,4 +180,49 @@ func TestCopy_SharedSlicesInArrayFields(t *testing.T) {
 	RegisterCopier(copyRnIn)
 	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[rnIn](), srcType: reflectTypeOf[rnIn]()})
 	t.Run("registered copier", check)
+}
+
+func TestRegisterCopier_FlatTypesBelowRoot(t *testing.T) {
+	type Money struct{ Amt int }
+	type Cents int
+	type Inner struct {
+		M Money
+		_ int // only a whole Set copies it
+	}
+	type Wallet struct {
+		M, N Money
+		In   [1]Inner
+		C    Cents
+	}
+	type in struct{ V Cents }
+	check := func(m Money, c Cents, n int, opts ...Option) {
+		t.Helper()
+		m1, c1 := Money{1}, Cents(1)
+		w1, w := Wallet{m1, m1, [1]Inner{{M: m1}}, c1}, Wallet{m, m, [1]Inner{{M: m}}, c}
+		if got, err := Clone(w1, opts...); err != nil || got != w {
+			t.Errorf("Clone: got %+v, %v, want %+v", got, err, w)
+		}
+		for _, tt := range [][2]any{ // src, want
+			{w1, w}, {[]Wallet{w1}, []Wallet{w}}, {struct{ L []Money }{[]Money{m1}}, struct{ L []Money }{[]Money{m}}},
+			{[2]Money{m1, m1}, [2]Money{m, m}}, {[]Money{m1}, [1]Money{m}}, {map[Money]Money{m1: m1}, map[Money]Money{m: m}},
+			{[]*Money{&m1}, []*Money{&m}}, {[]*Money{&m1}, []Money{m}}, {m1, &m}, {[]any{m1, &m1, c1}, []any{m, &m, c}}, {[]Money{m1}, []any{m}},
+			{[]Cents{c1}, []Cents{c}}, {map[Cents]Cents{c1: c1}, map[Cents]Cents{c: c}}, {[]*Cents{&c1}, []Cents{c}},
+			{in{c1}, struct{ V int }{n}}, {[]Cents{c1}, []int{n}}, {map[Cents]Cents{c1: c1}, map[int]int{n: n}},
+			{map[string]Cents{"V": c1}, struct{ V int }{n}}, {map[string]Cents{"V": c1}, in{c}}, {map[string]Cents{"V": c1}, map[string]any{"V": c}},
+			{in{c1}, map[string]int{"V": n}}, {in{c1}, map[string]Cents{"V": c}}, {in{c1}, map[string]any{"V": c}}, {in{c1}, struct{ V any }{c}},
+		} {
+			got := reflect.New(reflect.TypeOf(tt[1]))
+			if mustCopy(t, got.Interface(), tt[0], opts...); !reflect.DeepEqual(got.Elem().Interface(), tt[1]) {
+				t.Errorf("%T to %T: got %+v, want %+v", tt[0], tt[1], got.Elem(), tt[1])
+			}
+		}
+	}
+	check(Money{1}, 1, 1) // caches plans without the copiers
+	RegisterTaggedCopier(func(d, s *Money) error { d.Amt = s.Amt * 100; return nil }, DefaultTagName)
+	RegisterTaggedCopier(func(d, s *Cents) error { *d = *s + 6; return nil }, DefaultTagName)
+	RegisterTaggedCopier(func(d *int, s *Cents) error { *d = int(*s) + 8; return nil }, DefaultTagName)
+	check(Money{100}, 7, 9)
+	for _, bypass := range []Option{WithSkipZeroFields(true), WithPreserveSharing(true), WithTagName("other")} {
+		check(Money{1}, 1, 1, bypass)
+	}
 }

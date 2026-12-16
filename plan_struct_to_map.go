@@ -71,25 +71,16 @@ func (p *structToMapPlan) buildFieldPlan(
 		mapKey = mapKey.Convert(mapKeyType)
 	}
 
-	if scalarKinds&(1<<sf.Type.Kind()) > 0 {
-		if sf.Type == mapValType {
-			return makeField2MapPlan(sm, mapKey, nil), nil
-		}
-		if sf.Type.ConvertibleTo(mapValType) {
-			return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: defaultConvertPlan}), nil
-		}
-	}
-
-	cp, err := resolvePlan(ctx, mapValType, sf.Type)
+	entry, err := newMapEntryPlan(ctx, mapValType, sf.Type)
 	if err != nil {
 		return nil, err
 	}
-	if ctx.IgnoreNonCopyableTypes && sm.required {
-		if _, isSkip := cp.(skipPlan); isSkip {
+	if ctx.IgnoreNonCopyableTypes && sm.required && entry != nil {
+		if _, isSkip := entry.elem.(skipPlan); isSkip {
 			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
-	return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: cp}), nil
+	return makeField2MapPlan(sm, mapKey, entry), nil
 }
 
 func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) *field2MapPlan {

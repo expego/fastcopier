@@ -3,6 +3,7 @@ package fastcopier
 import (
 	"reflect"
 	"sync"
+	"sync/atomic"
 )
 
 // customKey identifies a registered copier by its (dst, src) type pair.
@@ -12,13 +13,19 @@ type customKey struct {
 }
 
 // registry holds user-registered Plans; every write drops the lookup table so registrations win over cached plans.
-type registry struct{ m sync.Map }
+type registry struct {
+	m    sync.Map
+	flat atomic.Bool // some pair of one flat type was registered, so flat types need a look inside
+}
 
 func (r *registry) Load(k customKey) (any, bool) { return r.m.Load(k) }
 
 func (r *registry) Store(k customKey, v any) {
 	r.m.Store(k, v)
-	resetPlans() // after the store: a racing insert read its epoch before it
+	if k.dstType == k.srcType && isFlatType(k.srcType) {
+		r.flat.Store(true)
+	}
+	resetPlans() // after the stores: a racing insert read its epoch before it
 }
 
 // customRegistry maps (dstType, srcType) pairs to user-registered Plans.
@@ -28,7 +35,8 @@ var customRegistry registry
 //
 // When fastcopier.Copy(&dst, &src) is called and the concrete types of dst
 // and src match Dst and Src exactly, fn is called directly — the reflection
-// engine is bypassed entirely.
+// engine is bypassed entirely. The engine also calls fn for every such pair
+// it meets inside a larger value.
 //
 // Typical usage is in an init() function inside a file produced by
 // fastcopier-gen:
