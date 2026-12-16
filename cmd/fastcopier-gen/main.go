@@ -128,7 +128,7 @@ func collectPairs(pkg *pkgInfo, types, src, dst string) ([]typePair, error) {
 			if err != nil {
 				return nil, err
 			}
-			if p := (typePair{Dst: t, Src: t, SameType: true}); !slices.Contains(pairs, p) {
+			if p := (typePair{Dst: t, Src: t}); !slices.Contains(pairs, p) {
 				pairs = append(pairs, p)
 			}
 		}
@@ -219,9 +219,8 @@ func lookupStruct(scope *types.Scope, name string) *types.Named {
 // ── Type model ────────────────────────────────────────────────────────────────
 
 type typePair struct {
-	Dst      *types.Named
-	Src      *types.Named
-	SameType bool
+	Dst *types.Named
+	Src *types.Named
 }
 
 const defaultTag = "fastcopier"
@@ -745,7 +744,6 @@ func (g *generator) pointerLines(t types.Type) []string {
 // ── Templates ─────────────────────────────────────────────────────────────────
 
 var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
-	"join":    strings.Join,
 	"ctxName": ctxName,
 }).Parse(generatedHeader + ` DO NOT EDIT.
 

@@ -316,7 +316,7 @@ type UserDTO struct {
 
 	srcTyp := lookupStruct(pkg.scope, "UserEntity")
 	dstTyp := lookupStruct(pkg.scope, "UserDTO")
-	pairs := []typePair{{Dst: dstTyp, Src: srcTyp, SameType: false}}
+	pairs := []typePair{{Dst: dstTyp, Src: srcTyp}}
 
 	out, err := generate(pkg, pairs)
 	if err != nil {
@@ -396,7 +396,7 @@ type Dst struct {
 		t.Fatalf("loadPackage: %v", err)
 	}
 	out, err := generate(pkg, []typePair{
-		{Dst: lookupStruct(pkg.scope, "Inner"), Src: lookupStruct(pkg.scope, "Inner"), SameType: true},
+		{Dst: lookupStruct(pkg.scope, "Inner"), Src: lookupStruct(pkg.scope, "Inner")},
 		{Dst: lookupStruct(pkg.scope, "Dst"), Src: lookupStruct(pkg.scope, "Src")},
 	})
 	if err != nil {
