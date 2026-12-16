@@ -14,33 +14,33 @@ func init() {
 	genbridge.EnterPtr = enterPtr
 	genbridge.LeavePtr = leavePtr
 	genbridge.EnterAgg = func(c *Context, ptr uintptr, n int, elem uintptr) (bool, error) {
-		return c.enterAgg(aggKey{ptr, n, elem})
+		return c.enterOrSkip(pathKey{ptr, elem, n})
 	}
-	genbridge.LeaveAgg = func(c *Context, ptr uintptr, n int, elem uintptr) { c.leaveAgg(aggKey{ptr, n, elem}) }
+	genbridge.LeaveAgg = func(c *Context, ptr uintptr, n int, elem uintptr) { c.leave(pathKey{ptr, elem, n}) }
 	genbridge.StorePlan = storePlan
 }
 
+// enterOrSkip is enter for generated code: skip=true means the caller should zero dst.
+func (ctx *Context) enterOrSkip(key pathKey) (skip bool, err error) {
+	if ctx.enter(key) {
+		return false, nil
+	}
+	err = ctx.cycleError(key)
+	return err == nil, err
+}
+
 // enterPtr marks the non-nil pointer p as in progress and pairs with leavePtr; other values are ignored.
-// It returns skip=true when the caller should zero dst, and an error on a cycle under CircularRefError.
 func enterPtr(c *Context, p any) (skip bool, err error) {
 	v := reflect.ValueOf(p)
 	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return false, nil
 	}
-	key := ptrKey{v.Pointer(), typeID(v.Type())}
-	if c.onPath(key) || c.visited[key] {
-		return c.cycle("pointer")
-	}
-	if c.visited == nil {
-		c.visited = make(map[ptrKey]bool, 4)
-	}
-	c.visited[key] = true
-	return false, nil
+	return c.enterOrSkip(pointerKey(v))
 }
 
 func leavePtr(c *Context, p any) {
 	if v := reflect.ValueOf(p); v.Kind() == reflect.Pointer && !v.IsNil() {
-		delete(c.visited, ptrKey{v.Pointer(), typeID(v.Type())})
+		c.leave(pointerKey(v))
 	}
 }
 

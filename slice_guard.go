@@ -201,7 +201,7 @@ func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) 
 		if own == nil {
 			own = make(map[[2]any]reflect.Value)
 		}
-		key := [2]any{v.Type(), aggKeyOf(v)}
+		key := [2]any{v.Type(), listKey(v)}
 		if c, ok := own[key]; ok {
 			v.Set(c)
 			return

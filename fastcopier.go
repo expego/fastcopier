@@ -66,18 +66,10 @@ type Context struct {
 	// acquired is set while a Context handed out by AcquireContext is held, so ReleaseContext is idempotent.
 	acquired atomic.Bool
 
-	// visited tracks pointer addresses for circular-reference detection (lazy-initialised).
-	visited map[ptrKey]bool
-
-	// visitedAgg tracks maps and slices on the current copy path (lazy-initialised).
-	visitedAgg map[aggKey]struct{}
-
-	// ptrPath and aggPath hold the first maxPathDepth in-progress pointers and aggregates; deeper ones spill to the maps.
-	ptrPath [maxPathDepth]uintptr
-	ptrTyp  [maxPathDepth]uint32
-	aggPath [maxPathDepth]aggKey
-	nPtr    int
-	nAgg    int
+	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath.
+	path     [maxPathDepth]pathKey
+	depth    int
+	deepPath map[pathKey]bool
 
 	// memo maps each src pointee to its dst copy when PreserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value
@@ -260,9 +252,8 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 // reset clears per-call state so the Context can be returned to the pool.
 // It resets ALL fields to their defaults so that no stale state leaks between calls.
 func (ctx *Context) reset() {
-	ctx.nPtr, ctx.nAgg = 0, 0
-	clear(ctx.visited)
-	clear(ctx.visitedAgg)
+	ctx.depth = 0
+	clear(ctx.deepPath)
 	if len(ctx.memo) > maxPooledMemo {
 		ctx.memo = nil // don't pin a huge table in the pool
 	} else if len(ctx.memo) > 0 {
