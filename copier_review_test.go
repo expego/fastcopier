@@ -27,6 +27,12 @@ func TestReviewUnexportedEmbeddedPointer(t *testing.T) {
 			t.Fatalf("dst = %+v, want X 3 and the unexported pointer shared", dst)
 		}
 	})
+	t.Run("nil pointer", func(t *testing.T) {
+		var dst revEUP
+		if err := Copy(&dst, &revEUP{X: 3}); err != nil || dst.X != 3 || dst.revUbase != nil {
+			t.Fatalf("dst = %+v, err = %v", dst, err)
+		}
+	})
 	t.Run("slice", func(t *testing.T) {
 		var dst []revEUP
 		src := []revEUP{mk()}

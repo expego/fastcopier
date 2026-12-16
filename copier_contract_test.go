@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"unsafe"
 )
 
 // Public-contract tests: invalid input, option semantics and plan paths that
@@ -103,6 +104,30 @@ func TestCopy_ErrorContract(t *testing.T) {
 				t.Fatalf("got %v, want errors.Is %v", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestCopy_MismatchedFieldTypes(t *testing.T) {
+	type IntCode struct{ Code int }
+	type StrCode struct{ Code string }
+	type Ints struct{ Vals []int }
+	type Int64s struct{ Vals []int64 }
+	type Raw struct{ P unsafe.Pointer }
+
+	s := StrCode{Code: "old"}
+	if err := Copy(&s, &IntCode{Code: 65}); err != nil || s.Code != "A" {
+		t.Errorf("int to string: %+v, %v", s, err)
+	}
+	v := Int64s{Vals: []int64{9, 9, 9}}
+	if err := Copy(&v, &Ints{Vals: []int{1, 2}}); err != nil || !reflect.DeepEqual(v.Vals, []int64{1, 2}) {
+		t.Errorf("slice elements: %+v, %v", v, err)
+	}
+	x := 1
+	if err := Copy(&Raw{}, &Raw{unsafe.Pointer(&x)}); !errors.Is(err, ErrTypeNonCopyable) {
+		t.Errorf("unsafe.Pointer field: got %v, want ErrTypeNonCopyable", err)
+	}
+	if err := Copy(&Raw{}, &Raw{unsafe.Pointer(&x)}, WithIgnoreNonCopyableTypes(true)); err != nil {
+		t.Errorf("unsafe.Pointer field ignored: %v", err)
 	}
 }
 

@@ -7,24 +7,16 @@ import (
 	"math/big"
 	"net/url"
 	"time"
-	"unsafe"
 )
 
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Simple,Nested,Complex -out=copy_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=UserEntity -dst=UserDTO -out=copy_user_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Tagged,TaggedInner -out=copy_tagged_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=TagRenameSrc -dst=TagRenameDst -out=copy_tagrename_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NilOnZero -out=copy_nilonzero_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=RequiredSrc -dst=RequiredDst -out=copy_required_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrEmbed,EmbBase -out=copy_ptrembed_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=Handles -out=copy_handles_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=RawHolder -out=copy_rawholder_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -tag=copier -src=AltTagSrc -dst=AltTagDst -out=copy_alttag_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ConvSrc -dst=ConvDst -out=copy_conv_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=StrSrc -dst=StrDst -out=copy_str_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PtrValSrc -dst=PtrValDst -out=copy_ptrval_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ValPtrSrc -dst=ValPtrDst -out=copy_valptr_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=SliceSrc -dst=SliceDst -out=copy_slice_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShDirect -out=copy_shdirect_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShDirect -dst=ShFlat -out=copy_shflat_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTagSrc -dst=ShTagDst -out=copy_shtag_gen.go
@@ -32,7 +24,6 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=ShTwo -dst=ShTwoFlat -out=copy_shtwo_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycNode,CycHolder -out=copy_cyc_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvNestInner,OvNestOuter,OvNestEngine,OvNestArr,OvArr -out=copy_ovnest_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NvIn,NvOut,SkIn,SkOut,RuIn,RuOut,TwoBuf -out=copy_ovnest2_gen.go
@@ -120,22 +111,6 @@ type TagRenameDst struct {
 	Plain  int
 }
 
-// NilOnZero uses the nilonzero option, which generated code cannot honour.
-type NilOnZero struct {
-	Name string
-	Ptr  *int     `fastcopier:",nilonzero"`
-	Rows []string `fastcopier:",nilonzero"`
-}
-
-// RequiredSrc / RequiredDst: the destination demands a field the source lacks.
-type RequiredSrc struct{ ID int }
-
-// RequiredDst has a required field with no source counterpart.
-type RequiredDst struct {
-	ID   int
-	Code string `fastcopier:",required"`
-}
-
 // EmbBase is promoted through the embedded pointer in PtrEmbed.
 type EmbBase struct {
 	ID   int
@@ -148,26 +123,12 @@ type PtrEmbed struct {
 	X int
 }
 
-type hiddenBase struct{ ID int }
-
-// HiddenEmbed embeds an unexported pointer type; the engine does not promote through it.
-type HiddenEmbed struct {
-	*hiddenBase
-	X int
-}
-
 // Handles holds reference-only kinds that reflection copies by reference.
 type Handles struct {
 	ID   int
 	C    chan int
 	F    func() int
 	Name string
-}
-
-// RawHolder holds a kind the reflection engine reports as non-copyable.
-type RawHolder struct {
-	ID  int
-	Raw unsafe.Pointer
 }
 
 // AltTagSrc / AltTagDst use the `copier` tag key and are generated with -tag=copier.
@@ -216,30 +177,6 @@ type ConvDst struct {
 	Neg   uint8
 	Huge  int32
 }
-
-// StrSrc/StrDst: the engine turns an int into a rune string, so the pair is left to reflection.
-type StrSrc struct{ Code int }
-
-// StrDst receives Code as a rune string.
-type StrDst struct{ Code string }
-
-// PtrValSrc/PtrValDst: the engine's nil and pointer handling for *int -> int is not mirrored, so the pair is left to reflection.
-type PtrValSrc struct{ N *int }
-
-// PtrValDst receives the dereferenced value.
-type PtrValDst struct{ N int }
-
-// SliceSrc/SliceDst: element conversion is an engine feature, so the pair is left to reflection.
-type SliceSrc struct{ Vals []int }
-
-// SliceDst holds converted elements.
-type SliceDst struct{ Vals []int64 }
-
-// ValPtrSrc/ValPtrDst: the generator leaves int -> *int in a struct field to the engine.
-type ValPtrSrc struct{ N int }
-
-// ValPtrDst cannot receive a plain value.
-type ValPtrDst struct{ N *int }
 
 // ShBase and ShOther are embedded below to exercise key shadowing.
 type ShBase struct {
@@ -314,12 +251,6 @@ type CycKid struct {
 type CycTree struct {
 	Name string
 	Sub  map[string]CycTree
-}
-
-// ShSame holds two fields under key A in one type; the engine copies same-type pairs as a whole.
-type ShSame struct {
-	A int
-	B int `fastcopier:"A"`
 }
 
 // OvLeaf is a slice element holding its own slice.

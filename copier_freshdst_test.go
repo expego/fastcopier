@@ -133,6 +133,10 @@ func TestFreshDst_RenamedAndShadowedTags(t *testing.T) {
 	if !reflect.DeepEqual(got, src) || &got.B[0] == &src.B[0] {
 		t.Fatalf("a field hidden by its key must still be copied: %+v", got)
 	}
+	seeded := fwShadow{A: []int{90}, B: []int{91}, Rest: []int{92}}
+	if err := Copy(&seeded, &src); err != nil || !reflect.DeepEqual(seeded, src) {
+		t.Fatalf("copy over a populated dst: %+v, %v", seeded, err)
+	}
 }
 
 func TestFreshDst_SelfReferentialTypes(t *testing.T) {
