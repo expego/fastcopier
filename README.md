@@ -126,7 +126,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - ✅ **`Inspect`** — human-readable plan of which fields are copied and how
 - ✅ **`MustRegister`** — panics at startup if field types do not fit or a `required` field has no match
 - ✅ **Structured errors** — `*CopyError` with field-level context; `errors.Is` / `errors.As` compatible
-- ✅ **Flat struct fast path** — same-type, tag-free structs with only scalar fields are assigned whole; `Clone` of such a type just returns the value
+- ✅ **Flat struct fast path** — same-type, tag-free structs without pointers, slices, maps or interfaces are assigned whole; `Clone` of such a type just returns the value
 - ✅ **Flat-struct-slice bulk copy** — `[]FlatStruct`, `[]string`, `[]int`, etc. copied in one bulk copy, not element by element
 - ✅ **`RegisterCopier`** — register a hand-written or generated copy function for any type pair
 - ✅ **`fastcopier-gen`** — optional CLI that generates copiers from your Go types; they follow the caller's options and cycle policy
@@ -424,7 +424,7 @@ if errors.Is(err, fastcopier.ErrTypeNonCopyable) { ... }
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for a full walkthrough of the algorithm — entry-point flow, plan resolution tree, caching design, circular-reference detection, and flat-type fast paths.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the engine works: one copy call, the plan table, plan kinds, cycle tracking, slice reuse, generated copiers and the invariants a change must keep.
 
 See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the benchmark method, the code-generation numbers and the safety matrix.
 

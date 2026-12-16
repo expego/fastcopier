@@ -5,10 +5,10 @@
 ```
 fastcopier/
 ├── fastcopier.go         # Public API: Copy, Clone, Map, Merge, MustRegister, options
-├── engine.go             # Plan resolution and building, isFlatType
+├── engine.go             # Plan resolution, building and choice (newPlan), flat checks
 ├── plan_table.go         # Plan table with lock-free reads, plan keys
-├── plans.go              # Leaf plans, cycle tracking (path stack + map)
-├── plan_typed.go         # Typed plans for flat slices and maps
+├── plans.go              # Leaf, pointer and interface plans, cycle path, sharing memo
+├── plan_typed.go         # Native copiers for common flat slice and map types
 ├── slice_guard.go        # Overlap guard for dst slice reuse
 ├── plan_struct.go        # structPlan: struct to struct, field by field or whole
 ├── plan_slice.go         # slicePlan: slice/array copy with bulk-copy fast path
@@ -77,8 +77,7 @@ CI regenerates the README tables from this output (`scripts/update-readme.py`), 
 
 1. Implement the unexported `plan` interface (`Copy(dst, src reflect.Value, ctx *Context) error`).
 2. If the plan has nested plans, build them in an `init(ctx *Context, dstType, srcType reflect.Type) error` method.
-3. Return the plan from `newPlan` in `engine.go`. Plans for scalars, funcs, channels and interfaces are chosen before
-   that, in `resolvePlanSlow`.
+3. Return the plan from `newPlan` in `engine.go`, which picks a plan by the kinds of the two types.
 4. Add the plan to `inspectPlan` in `inspect.go`, so that `Inspect` shows it.
 
 ### Performance
