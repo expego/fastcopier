@@ -26,6 +26,11 @@ type keepHolder struct {
 func TestCopyKeepsUnwrittenFields(t *testing.T) {
 	e := func(a int, data any, skip int) keepElem { return keepElem{a, data, skip} }
 	kids := []keepNode{{A: 7}}
+	type forest struct { // no tags, so only the differing types make a new array start with dst's elements
+		Note int
+		Kids []SelfNode
+	}
+	trees := []SelfNode{{V: []int{1}}}
 	cases := []struct {
 		name           string
 		dst, src, want any
@@ -38,6 +43,7 @@ func TestCopyKeepsUnwrittenFields(t *testing.T) {
 			&[]keepNode{{A: 10, Skip: 901, Kids: kids}, {A: 20, Skip: 902}}, &[]keepNode{{A: 10, Skip: 61, Kids: kids}, {A: 20, Skip: 62}}},
 		{"array of self-referential elements", &[2]keepNode{{A: 1, Skip: 61}, {A: 2, Skip: 62}},
 			&[2]keepNode{{A: 10, Skip: 901, Kids: kids}, {A: 20, Skip: 902}}, &[2]keepNode{{A: 10, Skip: 61, Kids: kids}, {A: 20, Skip: 62}}},
+		{"slice of elements that can hold src", &[]forest{{Note: 61}}, &[]SelfNode{{Kids: trees}}, &[]forest{{61, trees}}},
 		{"nested struct values", &keepHolder{e(1, "x", 71), keepNode{A: 2, Skip: 62}},
 			&keepHolder{e(10, "y", 999), keepNode{A: 20, Skip: 998, Kids: kids}}, &keepHolder{e(10, "y", 71), keepNode{A: 20, Skip: 62, Kids: kids}}},
 		{"top-level struct with any", &keepElem{A: 1, Data: "x", Skip: 71}, &keepElem{A: 10, Data: "y", Skip: 999}, &keepElem{A: 10, Data: "y", Skip: 71}},

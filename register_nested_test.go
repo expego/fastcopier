@@ -96,12 +96,27 @@ func TestRegisterCopier_NestedSharedSlices(t *testing.T) {
 	}
 	f := []int{1, 2, 3}
 	for _, src := range []any{ // the copier is reached through a pointer, an interface and a map
+		struct {
+			F  []int
+			In *rnIn
+		}{f, &in},
 		struct{ F, In any }{f, &in}, struct{ F, In any }{f, in}, struct{ F, Mid any }{f, map[string]rnIn{"In": in}},
 	} {
 		d := rnOut{In: rnIn{G: f[:0]}}
 		d.Mid.In.G = f[:0]
 		mustCopy(t, &d, src)
 		assertInts(t, "src.F", f, 1, 2, 3)
+	}
+
+	type hidden struct { // the unexported field makes the engine assign the whole struct first
+		In rnIn
+		T  []int
+		_  int
+	}
+	for _, d := range []hidden{{}, {T: make([]int, 1)}} {
+		mustCopy(t, &d, &hidden{In: in, T: []int{1}})
+		d.In.G[0] = 99
+		assertInts(t, "src.In.G", in.G, 7, 8)
 	}
 }
 

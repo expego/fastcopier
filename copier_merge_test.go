@@ -118,7 +118,7 @@ func TestMerge_ZeroBoolIsSkipped(t *testing.T) {
 }
 
 func TestMerge_PointerField(t *testing.T) {
-	type Inner struct{ X int }
+	type Inner struct{ X, Y int }
 	type Outer struct {
 		A *Inner
 		B *Inner
@@ -137,6 +137,11 @@ func TestMerge_PointerField(t *testing.T) {
 	}
 	if dst.B == nil || dst.B.X != 2 {
 		t.Errorf("B should be unchanged: got %v", dst.B)
+	}
+
+	dst.A = &Inner{X: 1, Y: 2}
+	if err := Merge(&dst, &struct{ A Inner }{Inner{X: 5}}); err != nil || *dst.A != (Inner{X: 5, Y: 2}) {
+		t.Errorf("a value must merge into the existing pointee: got %v, %v", dst.A, err)
 	}
 }
 

@@ -14,7 +14,9 @@ var errAny = errors.New("any error")
 func TestCopy_ErrorContract(t *testing.T) {
 	type PtrSrc struct{ V *int }
 	type ValDst struct{ V int }
-	type PtrDst struct{ V *int }
+	type PtrDst struct{ V *ValDst }
+	type PtrList struct{ L []*PtrList }
+	type ValList struct{ L []ValList }
 	type ReqDst struct {
 		Name  string
 		Email string `fastcopier:",required"`
@@ -34,6 +36,8 @@ func TestCopy_ErrorContract(t *testing.T) {
 	}
 	cycle := &Node{V: 5}
 	cycle.Next = cycle
+	listCycle := &PtrList{L: make([]*PtrList, 1)}
+	listCycle.L[0] = listCycle
 	one := 1
 
 	tests := []struct {
@@ -56,8 +60,8 @@ func TestCopy_ErrorContract(t *testing.T) {
 			return Copy(&ValDst{}, &PtrSrc{&one}, WithCopyBetweenPtrAndValue(false))
 		}, errAny},
 		{"value to ptr, ptr/value copy off", func() error {
-			return Copy(&PtrDst{}, &ValDst{7}, WithCopyBetweenPtrAndValue(false))
-		}, errAny},
+			return Copy(&PtrDst{}, &struct{ V ValDst }{}, WithCopyBetweenPtrAndValue(false))
+		}, ErrTypeNonCopyable},
 		{"required dst missing", func() error { return Copy(&ReqDst{}, &struct{ Name string }{"x"}) }, ErrFieldRequireCopying},
 		{"required dst skipped as non-copyable", func() error {
 			return Copy(&ReqChanDst{}, &FnSrc{}, WithIgnoreNonCopyableTypes(true))
@@ -68,6 +72,7 @@ func TestCopy_ErrorContract(t *testing.T) {
 		{"cycle through interface", func() error {
 			return Copy(&struct{ V any }{}, &struct{ V any }{cycle})
 		}, ErrCircularReference},
+		{"cycle from pointers to values", func() error { return Copy(&ValList{}, listCycle) }, ErrCircularReference},
 		{"cycle via Clone", func() error { _, err := Clone(cycle); return err }, ErrCircularReference},
 		{"map to struct required missing", func() error {
 			return Copy(&ReqDst{}, map[string]any{"Name": "x"})
@@ -323,6 +328,9 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 	dst := Dst{Ch: "keep"}
 	if err := Copy(&dst, &Src{make(chan int), 4}, WithIgnoreNonCopyableTypes(true)); err != nil || dst.Ch != "keep" || dst.N != 4 {
 		t.Fatalf("got %+v, %v", dst, err)
+	}
+	if err := Copy(&dst, &Src{}); !errors.Is(err, ErrTypeNonCopyable) {
+		t.Fatalf("option leaked into the next default call: %v", err)
 	}
 }
 
