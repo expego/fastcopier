@@ -150,6 +150,7 @@ func TestGenerate_CrossTypeMismatchedFields(t *testing.T) {
 		{name: "string to named string", decls: "type Name string\n", src: "string", dst: "Name", want: "dst.X = Name(src.X)"},
 		{name: "complex", src: "complex64", dst: "complex128", want: "dst.X = complex128(src.X)"},
 		{name: "renamed int to int64", src: "int", dst: "int64", tag: "`fastcopier:\"X\"`", want: "dst.X = int64(src.Y)"},
+		{name: "slices of the pair itself", src: "[]S", dst: "[]D", want: "CopySToD(&to[i], &from[i]"},
 		{name: "int to string", src: "int", dst: "string", reason: "X"},
 		{name: "bool to int", src: "bool", dst: "int", reason: "X"},
 		{name: "string to bytes", src: "string", dst: "[]byte", reason: "X"},
@@ -230,42 +231,6 @@ func TestGenerate_NamesCompile(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestGenerate_CrossTypeNestedPairs(t *testing.T) {
-	const decls = `package mypkg
-type A struct{ N int }
-type B struct{ N int64 }
-type Outer struct {
-	In   A
-	Rows []A
-}
-type OuterDst struct {
-	In   B
-	Rows []B
-}
-`
-	t.Run("nested pair generated", func(t *testing.T) {
-		code, warn := genCross(t, decls, "A", "B", "Outer", "OuterDst")
-		if warn != "" {
-			t.Errorf("unexpected warning %q", warn)
-		}
-		if !strings.Contains(string(code), "CopyAToB(&dst.In, &src.In)") ||
-			!strings.Contains(string(code), "CopyAToB(&to[i], &from[i])") {
-			t.Errorf("outer must call the generated nested copier:\n%s", code)
-		}
-		assertCompiles(t, decls, code)
-	})
-	t.Run("nested pair skipped drags outer along", func(t *testing.T) {
-		src := strings.Replace(decls, "N int64", "N int64 `fastcopier:\",required\"`", 1)
-		code, warn := genCross(t, src, "A", "B", "Outer", "OuterDst")
-		if len(code) != 0 {
-			t.Errorf("both pairs must be skipped, got:\n%s", code)
-		}
-		if !strings.Contains(warn, "skipping Outer -> OuterDst") {
-			t.Errorf("outer skip must be reported, got %q", warn)
-		}
-	})
 }
 
 func TestGenerate_CallsOnlyGeneratedCopiers(t *testing.T) {

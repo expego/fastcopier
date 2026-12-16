@@ -128,7 +128,7 @@ func collectPairs(pkg *pkgInfo, types, src, dst string) ([]typePair, error) {
 			if err != nil {
 				return nil, err
 			}
-			if p := (typePair{Dst: t, Src: t, SameType: true}); !slices.Contains(pairs, p) {
+			if p := (typePair{Dst: t, Src: t}); !slices.Contains(pairs, p) {
 				pairs = append(pairs, p)
 			}
 		}
@@ -183,19 +183,9 @@ type pkgInfo struct {
 }
 
 func loadPackage(dir string) (*pkgInfo, error) {
-	// If there is no go.mod in or above dir, fall back to GOPATH mode so that
-	// loadPackage works on bare directories (e.g. in tests).
-	env := os.Environ()
-	if !hasGoMod(dir) {
-		env = append(env, "GO111MODULE=off", "GOWORK=off")
-	}
-
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax,
 		Dir:  dir,
-		Env:  env,
-		// Exclude test files and previously generated files via build tags / patterns.
-		Tests: false,
 	}
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {
@@ -204,45 +194,11 @@ func loadPackage(dir string) (*pkgInfo, error) {
 	if len(pkgs) == 0 {
 		return nil, fmt.Errorf("no packages found in %s", dir)
 	}
-
-	// Pick the first non-test package.
-	var pkg *packages.Package
-	for _, p := range pkgs {
-		if !strings.HasSuffix(p.Name, "_test") {
-			pkg = p
-			break
-		}
+	pkg := pkgs[0]
+	if pkg.Types.Name() == "" && len(pkg.Errors) > 0 { // other errors matter only to the types they break
+		return nil, fmt.Errorf("loading package in %s: %w", dir, pkg.Errors[0])
 	}
-	if pkg == nil {
-		return nil, fmt.Errorf("no non-test package found in %s", dir)
-	}
-
-	if pkg.Types == nil || pkg.Types.Name() == "" {
-		if len(pkg.Errors) > 0 {
-			return nil, fmt.Errorf("loading package in %s: %v", dir, pkg.Errors[0])
-		}
-		return nil, fmt.Errorf("no packages found in %s", dir)
-	}
-
-	if len(pkg.Errors) > 0 && pkg.Types == nil {
-		return nil, fmt.Errorf("type-checking %s: %v", dir, pkg.Errors[0])
-	}
-
 	return &pkgInfo{name: pkg.Types.Name(), path: pkg.Types.Path(), scope: pkg.Types.Scope()}, nil
-}
-
-// hasGoMod reports whether dir or any of its parents contains a go.mod file.
-func hasGoMod(dir string) bool {
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return false
-		}
-		dir = parent
-	}
 }
 
 func lookupStruct(scope *types.Scope, name string) *types.Named {
@@ -263,9 +219,8 @@ func lookupStruct(scope *types.Scope, name string) *types.Named {
 // ── Type model ────────────────────────────────────────────────────────────────
 
 type typePair struct {
-	Dst      *types.Named
-	Src      *types.Named
-	SameType bool
+	Dst *types.Named
+	Src *types.Named
 }
 
 const defaultTag = "fastcopier"
@@ -331,48 +286,6 @@ func isFlatGoType(t types.Type) bool {
 	}
 }
 
-// typeKind classifies a types.Type for code generation.
-type typeKind int
-
-const (
-	kindFlat        typeKind = iota // scalars, flat structs — direct assignment
-	kindSliceFlat                   // []flatType — make + builtin copy
-	kindSliceStruct                 // []struct — make + loop
-	kindMapFlat                     // map[scalar]scalar — make + range
-	kindMapComplex                  // map with non-flat value — make + range + fallback
-	kindPointer                     // *T — nil check + new + recurse
-	kindStruct                      // non-flat struct — recurse or fallback
-	kindFallback                    // anything else — fastcopier.Copy fallback
-)
-
-func classifyType(t types.Type) typeKind {
-	if isFlatGoType(t) {
-		return kindFlat
-	}
-	switch u := t.Underlying().(type) {
-	case *types.Slice:
-		elem := u.Elem()
-		if isFlatGoType(elem) {
-			return kindSliceFlat
-		}
-		if _, ok := elem.Underlying().(*types.Struct); ok {
-			return kindSliceStruct
-		}
-		return kindFallback
-	case *types.Map:
-		if isFlatGoType(u.Key()) && isFlatGoType(u.Elem()) {
-			return kindMapFlat
-		}
-		return kindMapComplex
-	case *types.Pointer:
-		return kindPointer
-	case *types.Struct:
-		return kindStruct
-	default:
-		return kindFallback
-	}
-}
-
 // ── Code generation ───────────────────────────────────────────────────────────
 
 type genData struct {
@@ -391,47 +304,9 @@ type genFunc struct {
 	Skip     bool     // same-type pair the engine already copies with a plain assign; not registered
 }
 
-// enginePlainAssign reports whether the engine copies a t-to-t pair with a single Set, so a registered copier only slows it down.
-func enginePlainAssign(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Basic:
-		return u.Kind() != types.UnsafePointer
-	case *types.Signature:
-		return true
-	case *types.Array:
-		return enginePlainAssign(u.Elem())
-	case *types.Struct:
-		for i := 0; i < u.NumFields(); i++ {
-			if _, tagged := reflect.StructTag(u.Tag(i)).Lookup(tagName); tagged {
-				return false
-			}
-			if !enginePlainAssign(u.Field(i).Type()) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
-}
-
-// NeedsRuntime reports whether the generated file references the fastcopier package.
-func (d genData) NeedsRuntime() bool {
-	for _, f := range d.Funcs {
-		if f.Ctx || !f.Skip {
-			return true
-		}
-	}
-	return false
-}
-
-// NeedsGenrt reports whether the generated file calls into the generated-code runtime.
-func (d genData) NeedsGenrt() bool {
-	for _, f := range d.Funcs {
-		if f.Ctx || slices.ContainsFunc(f.Lines, func(l string) bool { return strings.Contains(l, "genrt.") }) {
-			return true
-		}
-	}
-	return false
+// Registers reports whether the generated file registers a copier; the others only assign fields and import nothing.
+func (d genData) Registers() bool {
+	return slices.ContainsFunc(d.Funcs, func(f genFunc) bool { return !f.Skip })
 }
 
 // generator builds the code for a set of type pairs.
@@ -625,7 +500,8 @@ func (g *generator) genFunc(pair typePair) genFunc {
 		FuncName: "Copy" + srcName + "To" + dstName,
 		DstType:  dstName,
 		SrcType:  srcName,
-		Skip:     types.Identical(pair.Dst, pair.Src) && enginePlainAssign(pair.Dst),
+		Skip: types.Identical(pair.Dst, pair.Src) && isFlatGoType(pair.Dst) &&
+			!hasBasic(pair.Dst, types.UnsafePointer, true, map[types.Type]bool{}), // the engine copies these field by field
 	}
 
 	g.ov = newOverlapPlan(pair.Dst, pair.Src)
@@ -670,13 +546,10 @@ func (g *generator) fieldLines(fp fieldPair) []string {
 	return lines
 }
 
-// mismatchLines copies between different types; supportedPairs admitted only conversions and known pairs.
+// mismatchLines copies between different types: the conversions and slices that mismatchReason admits.
 func (g *generator) mismatchLines(st, dt types.Type) []string {
 	if _, isSlice := st.Underlying().(*types.Slice); isSlice {
 		return g.sliceStructLines(st, dt)
-	}
-	if fn, ok := g.copiers[[2]types.Type{st, dt}]; ok {
-		return []string{checked(g.callExpr(fn, "&dst.@D@", "&src.@S@"))}
 	}
 	from := "src.@S@"
 	if via := viaKind(st, dt); via != types.Invalid {
@@ -687,26 +560,23 @@ func (g *generator) mismatchLines(st, dt types.Type) []string {
 
 // identicalLines fills new memory through a local and links it into dst last, as src may reach dst.
 func (g *generator) identicalLines(st, dt types.Type) []string {
-	var lines []string
-	switch classifyType(st) {
-	case kindFlat:
-		lines = []string{"dst.@D@ = src.@S@"}
-	case kindSliceFlat:
-		lines = g.sliceFlatLines(st)
-	case kindSliceStruct:
-		lines = g.sliceStructLines(st, dt)
-	case kindMapFlat:
-		lines = g.mapLines(st, false)
-	case kindMapComplex:
-		lines = g.mapLines(st, true)
-	case kindPointer:
-		lines = g.pointerLines(st)
-	case kindStruct:
-		lines = []string{checked(g.copyExpr(st, dt, "&dst.@D@", "&src.@S@"))}
-	default:
-		lines = []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
+	if isFlatGoType(st) {
+		return []string{"dst.@D@ = src.@S@"}
 	}
-	return lines
+	switch u := st.Underlying().(type) {
+	case *types.Slice:
+		if isFlatGoType(u.Elem()) {
+			return g.sliceFlatLines(st)
+		}
+		if _, ok := u.Elem().Underlying().(*types.Struct); ok {
+			return g.sliceStructLines(st, dt)
+		}
+	case *types.Map:
+		return g.mapLines(st)
+	case *types.Pointer:
+		return g.pointerLines(st)
+	}
+	return []string{checked(g.copyExpr(st, dt, "&dst.@D@", "&src.@S@"))}
 }
 
 func (g *generator) sliceFlatLines(t types.Type) []string {
@@ -798,13 +668,15 @@ func needsAggTrack(t types.Type) bool {
 	return false
 }
 
-func (g *generator) mapLines(t types.Type, complex bool) []string {
+func (g *generator) mapLines(t types.Type) []string {
 	m := t.Underlying().(*types.Map)
 	lines := []string{
 		fmt.Sprintf("to := make(%s, len(from))", g.typeStr(t)),
 		"for k, v := range from {",
 	}
-	if complex {
+	if isFlatGoType(m.Key()) && isFlatGoType(m.Elem()) {
+		lines = append(lines, "  to[k] = v")
+	} else {
 		key := "k"
 		if !isFlatGoType(m.Key()) {
 			// The engine deep-copies keys that hold references, so dst never shares them with src.
@@ -819,10 +691,8 @@ func (g *generator) mapLines(t types.Type, complex bool) []string {
 			"  "+checked(g.engineExpr("&dstVal", "&v")),
 			"  to["+key+"] = dstVal",
 		)
-	} else {
-		lines = append(lines, "  to[k] = v")
 	}
-	return g.guardAgg(append(lines, "}", "dst.@D@ = to"), complex && needsAggTrack(m.Elem()), "Map")
+	return g.guardAgg(append(lines, "}", "dst.@D@ = to"), needsAggTrack(m.Elem()), "Map")
 }
 
 func (g *generator) pointerLines(t types.Type) []string {
@@ -874,7 +744,6 @@ func (g *generator) pointerLines(t types.Type) []string {
 // ── Templates ─────────────────────────────────────────────────────────────────
 
 var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
-	"join":    strings.Join,
 	"ctxName": ctxName,
 }).Parse(generatedHeader + ` DO NOT EDIT.
 
@@ -882,20 +751,16 @@ var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 
 package {{.PkgName}}
 
-{{if or .NeedsRuntime .NeedsGenrt .Imports}}import (
-{{- if .NeedsRuntime}}
+{{if .Registers}}import (
 	fastcopier "github.com/expego/fastcopier"
-{{- end}}
-{{- if .NeedsGenrt}}
 	"github.com/expego/fastcopier/genrt"
-{{- end}}
 {{- range .Imports}}
 	{{.}}
 {{- end}}
 )
-{{end}}{{if .NeedsGenrt}}
+
 const _ = genrt.V1
-{{end}}{{if .NeedsRuntime}}
+
 func init() {
 {{- range .Funcs}}{{if not .Skip}}
 	{{if .Ctx}}genrt.RegisterTaggedContextCopier({{ctxName .FuncName}}{{else}}fastcopier.RegisterTaggedCopier({{.FuncName}}{{end}}, {{printf "%q" $.Tag}})
@@ -945,21 +810,6 @@ func supportedPairs(pairs []typePair) []typePair {
 			continue
 		}
 		kept = append(kept, p)
-	}
-	// Dropping a pair can orphan a field that relied on its copier, so iterate to a fixpoint.
-	for changed := true; changed; {
-		changed = false
-		copiers := newCopierSet(kept)
-		next := make([]typePair, 0, len(kept))
-		for _, p := range kept {
-			if r := mismatchReason(p.Dst, p.Src, copiers); r != "" {
-				warnSkip(p, r)
-				changed = true
-				continue
-			}
-			next = append(next, p)
-		}
-		kept = next
 	}
 	return kept
 }

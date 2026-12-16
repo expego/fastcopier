@@ -82,56 +82,6 @@ func TestIsFlatGoType(t *testing.T) {
 	}
 }
 
-// ── classifyType ──────────────────────────────────────────────────────────────
-
-func TestClassifyType(t *testing.T) {
-	intType := types.Typ[types.Int]
-	strType := types.Typ[types.String]
-	flatStruct := types.NewStruct([]*types.Var{
-		types.NewVar(0, nil, "X", intType),
-	}, nil)
-	nonFlatStruct := types.NewStruct([]*types.Var{
-		types.NewVar(0, nil, "S", types.NewSlice(intType)),
-	}, nil)
-
-	tests := []struct {
-		name string
-		t    types.Type
-		want typeKind
-	}{
-		// Flat types → kindFlat.
-		{"int", intType, kindFlat},
-		{"string", strType, kindFlat},
-		{"flat struct", flatStruct, kindFlat},
-		// Slice of flat → kindSliceFlat.
-		{"[]int", types.NewSlice(intType), kindSliceFlat},
-		// Slice of non-flat struct → kindSliceStruct.
-		{"[]nonFlatStruct", types.NewSlice(nonFlatStruct), kindSliceStruct},
-		// Slice of slice (non-flat, non-struct) → kindFallback.
-		{"[][]int", types.NewSlice(types.NewSlice(intType)), kindFallback},
-		// Map with flat key and value → kindMapFlat.
-		{"map[string]int", types.NewMap(strType, intType), kindMapFlat},
-		// Map with non-flat value → kindMapComplex.
-		{"map[string][]int", types.NewMap(strType, types.NewSlice(intType)), kindMapComplex},
-		// Pointer → kindPointer.
-		{"*int", types.NewPointer(intType), kindPointer},
-		// Non-flat struct → kindStruct.
-		{"non-flat struct", nonFlatStruct, kindStruct},
-		// Chan → kindFallback.
-		{"chan int", types.NewChan(types.SendRecv, intType), kindFallback},
-		// Interface → kindFallback.
-		{"interface{}", types.NewInterfaceType(nil, nil), kindFallback},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyType(tc.t); got != tc.want {
-				t.Errorf("classifyType(%s) = %v, want %v", tc.name, got, tc.want)
-			}
-		})
-	}
-}
-
 // ── loadPackage + lookupStruct + matchFields integration ─────────────────────
 
 // makeTmpPkg writes src as "types.go" of a temp module "m" that also holds stubHid, and returns the module dir.
@@ -168,12 +118,18 @@ type Foo struct {
 	}
 }
 
-func TestLoadPackage_NoPackage(t *testing.T) {
-	// Empty dir → no non-test package.
-	dir := t.TempDir()
-	_, err := loadPackage(dir)
-	if err == nil {
-		t.Fatal("expected error for empty dir, got nil")
+func TestLoadPackage_Errors(t *testing.T) {
+	bare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bare, "types.go"), []byte("package p\n\ntype T struct{ X int }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]string{
+		bare: "go.mod", // outside a module
+		filepath.Join(makeTmpPkg(t, "package p\n"), "hid", "internal"): "no Go files",
+	} {
+		if _, err := loadPackage(dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want containing %q", dir, err, want)
+		}
 	}
 }
 
@@ -290,6 +246,7 @@ func TestGenerate_FlatTypesNeedingEngineSemanticsStayRegistered(t *testing.T) {
 		"nested tag":   "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In In }",
 		"array of tag": "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In [2]In }",
 		"non-flat":     "type T struct{ S []int }",
+		"unsafe":       "import \"unsafe\"\ntype In struct{ p unsafe.Pointer }\ntype T struct{ In In }",
 	}
 	for name, decl := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -359,7 +316,7 @@ type UserDTO struct {
 
 	srcTyp := lookupStruct(pkg.scope, "UserEntity")
 	dstTyp := lookupStruct(pkg.scope, "UserDTO")
-	pairs := []typePair{{Dst: dstTyp, Src: srcTyp, SameType: false}}
+	pairs := []typePair{{Dst: dstTyp, Src: srcTyp}}
 
 	out, err := generate(pkg, pairs)
 	if err != nil {
@@ -439,7 +396,7 @@ type Dst struct {
 		t.Fatalf("loadPackage: %v", err)
 	}
 	out, err := generate(pkg, []typePair{
-		{Dst: lookupStruct(pkg.scope, "Inner"), Src: lookupStruct(pkg.scope, "Inner"), SameType: true},
+		{Dst: lookupStruct(pkg.scope, "Inner"), Src: lookupStruct(pkg.scope, "Inner")},
 		{Dst: lookupStruct(pkg.scope, "Dst"), Src: lookupStruct(pkg.scope, "Src")},
 	})
 	if err != nil {
@@ -784,20 +741,11 @@ type Holder struct{ N Node }
 }
 
 func TestGenerate_GenrtVersionPin(t *testing.T) {
-	withGenrt := testGenerate(t, `package mypkg
-type Node struct{ Next *Node }
-`, "Node")
-	if !strings.Contains(withGenrt, `"github.com/expego/fastcopier/genrt"`) || !strings.Contains(withGenrt, "const _ = genrt.V1") {
-		t.Errorf("generated file importing genrt must pin genrt.V1:\n%s", withGenrt)
-	}
-
-	noGenrt := testGenerate(t, `package mypkg
-type Tagged struct {
-	A int `+"`"+`fastcopier:"A"`+"`"+`
-	B string
-}
-`, "Tagged")
-	if !strings.Contains(noGenrt, `"github.com/expego/fastcopier"`) || strings.Contains(noGenrt, "genrt") {
-		t.Errorf("registered file without genrt must import fastcopier only, not genrt:\n%s", noGenrt)
+	for _, decl := range []string{"type T struct{ Next *T }", "type T struct{ A int `fastcopier:\"A\"` }"} {
+		code := testGenerate(t, "package mypkg\n"+decl, "T")
+		if !strings.Contains(code, "const _ = genrt.V1") {
+			t.Errorf("a file that registers a copier must pin genrt.V1:\n%s", code)
+		}
+		assertCompiles(t, "package mypkg\n"+decl, []byte(code))
 	}
 }

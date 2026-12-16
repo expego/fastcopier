@@ -30,7 +30,10 @@ func unsupportedReason(dst, src *types.Named) string {
 			return fmt.Sprintf("%s: %s", n.Obj().Name(), r)
 		}
 	}
-	return overlapReason(dst, src)
+	if r := overlapReason(dst, src); r != "" {
+		return r
+	}
+	return mismatchReason(dst, src)
 }
 
 // structReason walks st like the engine's field discovery and reports the first construct generated code cannot mirror.
@@ -47,7 +50,7 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 		if r := optionReason(f, st.Tag(i)); r != "" {
 			return r
 		}
-		if f.Exported() && hasBasic(f.Type(), types.UnsafePointer, map[types.Type]bool{}) { // the engine rejects it
+		if f.Exported() && hasBasic(f.Type(), types.UnsafePointer, false, map[types.Type]bool{}) { // the engine rejects it
 			return fmt.Sprintf("field %s has a non-copyable type", f.Name())
 		}
 		if r := embeddedReason(f, seen); r != "" {
@@ -120,8 +123,8 @@ func embeddedReason(f *types.Var, seen map[*types.Struct]bool) string {
 	return structReason(st, seen)
 }
 
-// hasBasic reports whether copying a t copies a value of the basic kind.
-func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool {
+// hasBasic reports whether t leads to a value of the basic kind, with unexported also through unexported fields.
+func hasBasic(t types.Type, kind types.BasicKind, unexported bool, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
 	}
@@ -130,12 +133,12 @@ func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool
 	case *types.Basic:
 		return u.Kind() == kind
 	case *types.Pointer, *types.Slice, *types.Array:
-		return hasBasic(elemOf(u), kind, seen)
+		return hasBasic(elemOf(u), kind, unexported, seen)
 	case *types.Map:
-		return hasBasic(u.Key(), kind, seen) || hasBasic(u.Elem(), kind, seen)
+		return hasBasic(u.Key(), kind, unexported, seen) || hasBasic(u.Elem(), kind, unexported, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if (field.Exported() || kind == types.Invalid) && hasBasic(field.Type(), kind, seen) {
+			if (field.Exported() || unexported) && hasBasic(field.Type(), kind, unexported, seen) {
 				return true
 			}
 		}
@@ -146,7 +149,7 @@ func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool
 // checkResolved rejects a type that the package's errors left incomplete, as its missing parts would pass for flat.
 func checkResolved(n *types.Named) error {
 	for f := range n.Underlying().(*types.Struct).Fields() {
-		if hasBasic(f.Type(), types.Invalid, map[types.Type]bool{}) {
+		if hasBasic(f.Type(), types.Invalid, true, map[types.Type]bool{}) {
 			return fmt.Errorf("%s: field %s has a type that does not resolve; fix the errors that go build reports for it", n.Obj().Name(), f.Name())
 		}
 	}
@@ -154,13 +157,13 @@ func checkResolved(n *types.Named) error {
 }
 
 // mismatchReason reports why a field whose dst and src types differ cannot be generated exactly like the engine, or "".
-func mismatchReason(dst, src *types.Named, copiers copierSet) string {
+func mismatchReason(dst, src *types.Named) string {
 	for _, fp := range matchFields(dst, src) {
 		st, dt := fp.SrcField.Type(), fp.DstField.Type()
 		if pkg := dst.Obj().Pkg(); !fp.dst.nameable(pkg) || !fp.src.nameable(pkg) {
 			return fmt.Sprintf("field %s is promoted through an unexported field of another package", fp.DstField.Name())
 		}
-		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, copiers) || knownSlicePair(st, dt, copiers) {
+		if types.Identical(st, dt) || convertibleScalar(st, dt) || slicesOf(st, dt, src, dst) {
 			continue
 		}
 		return fmt.Sprintf("field %s: %s -> %s is left to the engine", fp.DstField.Name(), st, dt)
@@ -201,15 +204,9 @@ func viaKind(st, dt types.Type) types.BasicKind {
 	return types.Invalid
 }
 
-// knownStructPair reports whether st -> dt is a struct pair with a generated copier.
-func knownStructPair(st, dt types.Type, copiers copierSet) bool {
-	_, ok := copiers[[2]types.Type{st, dt}]
-	return ok
-}
-
-// knownSlicePair reports whether both are slices whose element pair has a generated copier.
-func knownSlicePair(st, dt types.Type, copiers copierSet) bool {
+// slicesOf reports whether st and dt are slices of src and dst, whose copier then copies the elements.
+func slicesOf(st, dt types.Type, src, dst *types.Named) bool {
 	s, ok1 := st.Underlying().(*types.Slice)
 	d, ok2 := dt.Underlying().(*types.Slice)
-	return ok1 && ok2 && knownStructPair(s.Elem(), d.Elem(), copiers)
+	return ok1 && ok2 && types.Identical(s.Elem(), src) && types.Identical(d.Elem(), dst)
 }

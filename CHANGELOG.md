@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Copying a map to a struct now returns the error of a registered or generated copier**, at any depth under the map entry. Before, the value was skipped without an error unless its field was tagged `required`, so code that relied on this now gets the error. Values that do not fit their field are still skipped. To have a value skipped, a copier can return an error that matches `ErrTypeNonCopyable` (or `ErrFieldRequireCopying`).
 - A copy that is already running when a copier is registered finishes with its old plans; copies started afterwards use the copier, as before.
 - Copying a map to a struct goes through the fields in order instead of the map's random order. When several `required` keys are missing, the error always names the first one.
+- `fastcopier-gen` reports an error when it runs outside a Go module. Before, it wrote a file that could not find the library. In GOPATH mode (`GO111MODULE=off`) it still works.
+- Every generated file that registers a copier now imports `genrt` and pins `genrt.V1`, also when it calls nothing else in `genrt`. If you vendor dependencies, run `go mod vendor` after regenerating.
 
 ### Fixed
 - `Merge` no longer panics with "slice index out of range" when it writes through a pointer in `dst` and so shortens the `src` or `dst` slice it is copying; the copy stops at the new, shorter length. The same goes for `Copy` between two recursive types when the `dst` slice is part of its own elements.

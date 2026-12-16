@@ -328,7 +328,7 @@ if err := fastcopier.Copy(&dto, &entity); err != nil {
 
 `fastcopier.Copy` now calls the generated function for this pair, which assigns the fields without reflection.
 
-Generated files that import `github.com/expego/fastcopier/genrt` pin `genrt.V1`, so they stop compiling until regenerated when a release bumps that pin. Package `genrt` is for generated code only and is not covered by the stability promise of package `fastcopier`: regenerate after upgrading.
+Generated files that register a copier import `github.com/expego/fastcopier/genrt` and pin `genrt.V1`, so they stop compiling until regenerated when a release bumps that pin. Package `genrt` is for generated code only and is not covered by the stability promise of package `fastcopier`: regenerate after upgrading.
 
 ### Struct Tags
 
