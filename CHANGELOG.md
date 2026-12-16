@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The first copy of a type no longer hangs when a struct field holds a pointer type that leads back to itself (`type A [2]*A`, `type P *P`) or a struct embeds a pointer to itself, directly or through another struct (`type T struct{ *T; X int }`). It is also no longer exponentially slow when many struct types point at each other.
 - Copying a map that contains itself into a struct (`m["Next"] = m`) no longer overflows the stack and kills the process. It is a cycle like any other: `ErrCircularReference`, or with `CircularRefSkip` a nil pointer (a zero struct where `dst` holds the struct by value).
 - `Copy` and `Clone` no longer share slices, maps and pointers with `src` in two kinds of struct: one whose only exported fields are promoted from an unexported embedded struct (`type T struct{ base }`), and one copied as a whole in which an exported field is hidden by another with the same key or name. `Merge` and `WithFields` now treat the first kind field by field; before, they replaced the whole value.
-- The reflection engine no longer writes into `src` or mixes up `dst` when a `dst` slice points into an array field of either struct (`dst.F = src.Arr[:0]`), nested structs included. Generated copiers do not make this check yet.
+- The reflection engine no longer writes into `src` or mixes up `dst` when a `dst` slice points into an array field of either struct (`dst.F = src.Arr[:0]`), nested structs included. Generated copiers make the same check once their files are regenerated.
 - A slice that holds a slice of its own first element's array (`a[0].S = a[0].Raw[:]`) is no longer reported as a cycle, or cut with `CircularRefSkip`, when both have the same length. This also applies to generated copiers, without regenerating them.
 - `Copy` and `Clone` between values of one type now copy every field when two fields have the same tag key and the struct holds slices. Before, the second field was left as it was in `dst`.
 - `fastcopier-gen` promotes the fields of a struct embedded through an alias (`type A = Base; type T struct{ A }`). Before, it silently left them out.
@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   - A `string` field matched with an array field no longer crashes the generator; the pair is left to the engine with a warning.
   - Generated files compile when they import two packages with the same name or one named like an identifier of your package (the import gets a number), and when `-types` lists a type twice.
   - Type pairs whose copier would have to name something it cannot (an unexported type or field, or an `internal` package, of another package, a generic type without type arguments, a type named like a variable of the generated code) are left to the engine with a warning. Before, the generated file did not compile.
+  - A nested struct left to the engine no longer writes into `src` through a `dst` slice in a field hidden by another with the same key.
   - A copier generated with `-tag` and called directly now passes that tag key on to the engine for the fields it leaves to it. When the key is not the default one (`SetDefaultTagName`), such a call builds its copy plan each time, like `Copy` with `WithTagName`.
 
 ### Changed

@@ -16,6 +16,7 @@ func init() {
 	fastcopier.RegisterTaggedCopier(CopyOvNestOuterToOvNestOuter, "fastcopier")
 	genrt.RegisterTaggedContextCopier(ctxCopyOvNestEngineToOvNestEngine, "fastcopier")
 	genrt.RegisterTaggedContextCopier(ctxCopyOvNestArrToOvNestArr, "fastcopier")
+	genrt.RegisterTaggedContextCopier(ctxCopyOvArrToOvArr, "fastcopier")
 }
 
 // CopyOvNestInnerToOvNestInner copies src into dst with zero reflection overhead.
@@ -164,5 +165,52 @@ func ctxCopyOvNestArrToOvNestArr(dst *OvNestArr, src *OvNestArr, c *fastcopier.C
 	if err := genrt.CopyInto(c, &dst.S, &src.S); err != nil {
 		return err
 	}
+	return nil
+}
+
+// CopyOvArrToOvArr copies src into dst with zero reflection overhead.
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
+// fastcopier.Copy(&dst, &src) routes here automatically.
+// You may also call it directly for the lowest possible overhead.
+func CopyOvArrToOvArr(dst *OvArr, src *OvArr) error {
+	c := genrt.AcquireContext()
+	err := ctxCopyOvArrToOvArr(dst, src, c)
+	genrt.ReleaseContext(c)
+	return err
+}
+
+func ctxCopyOvArrToOvArr(dst *OvArr, src *OvArr, c *fastcopier.Context) error {
+	if dst == src {
+		return nil
+	}
+	ov0 := cap(dst.F) > 0 && (genrt.SlicesOverlap(dst.F, src.F) || genrt.SlicesOverlap(dst.F, src.In.G) || genrt.SlicesOverlap(dst.F, src.Plain.G) || genrt.SlicesOverlap(dst.F, dst.In.G) || genrt.SlicesOverlap(dst.F, dst.Plain.G) || genrt.PointsInto(dst.F, dst, src))
+	ovn0 := cap(dst.In.G) > 0 && (genrt.SlicesOverlap(dst.In.G, src.F) || genrt.SlicesOverlap(dst.In.G, src.Plain.G) || genrt.SlicesOverlap(dst.In.G, dst.F) || genrt.SlicesOverlap(dst.In.G, dst.Plain.G) || genrt.PointsInto(dst.In.G, dst, src))
+	ovn1 := cap(dst.Plain.G) > 0 && (genrt.SlicesOverlap(dst.Plain.G, src.F) || genrt.SlicesOverlap(dst.Plain.G, src.In.G) || genrt.SlicesOverlap(dst.Plain.G, dst.F) || genrt.SlicesOverlap(dst.Plain.G, dst.In.G) || genrt.PointsInto(dst.Plain.G, dst, src))
+	if src.F != nil {
+		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
+			dst.F = dst.F[:len(src.F)]
+			copy(dst.F, src.F)
+		} else {
+			to := make([]int, len(src.F))
+			copy(to, src.F)
+			dst.F = to
+		}
+	} else {
+		dst.F = nil
+	}
+	if ovn0 {
+		dst.In.G = nil
+	}
+	if err := CopyOvNestInnerToOvNestInner(&dst.In, &src.In); err != nil {
+		return err
+	}
+	dst.Arr = src.Arr
+	if ovn1 {
+		dst.Plain.G = nil
+	}
+	if err := genrt.CopyInto(c, &dst.Plain, &src.Plain); err != nil {
+		return err
+	}
+	dst.Matrix = src.Matrix
 	return nil
 }

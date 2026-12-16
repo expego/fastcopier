@@ -170,22 +170,21 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so other
-  references to that array see the new contents. Recursive types always get new arrays:
-  a `dst` slice whose elements can hold the `src` slice (`type Node struct{ Kids []Node }`), and every slice
-  inside it. `Merge` copies the old elements into the new array first. A `dst` slice whose array is shared with
-  a `src` slice or another `dst` slice of the same struct (or of the same struct element of a slice or root
-  array), array fields included, gets a new array instead; so does every `dst` array once more than 8 distinct
-  shared arrays are found in one call. A struct with slices in array fields and more than 64 slices in total is
-  not searched: each of its `dst` slices first gets its own copy of the elements, so repeated copies allocate.
-  Not detected: sharing reached through pointers, maps or interfaces, across different elements, between a slice or
-  array field and a slice nested inside an element of another slice, or between rows of a `[][]T`. Generated
-  copiers follow the same rules, but they do not detect a `dst` slice of an array field (`dst.F = src.Arr[:0]`),
-  and past 64 comparisons they stop reusing `dst` arrays. If such a type pair has slices in array fields, or
-  slice elements with fields the copy leaves alone, `fastcopier-gen` leaves it to the engine with a warning. When the reflection path hands a nested struct
-  value to a registered or generated copier, it first gives each shared `dst` slice in it its own copy of the
-  elements, so the copier finds the same contents and does not write into the shared array. Unexported slice
-  fields are the exception: reflection cannot replace them, so a copier that reuses the array of one can still
-  write into memory it shares.
+  references to that array see the new contents. Recursive types always get new arrays: a `dst` slice whose elements
+  can hold the `src` slice (`type Node struct{ Kids []Node }`), and every slice inside it. `Merge` copies the old
+  elements into the new array first. A `dst` slice whose array is shared with a `src` slice or another `dst` slice of
+  the same struct (or of the same struct element of a slice or root array), array fields included, or with an array
+  field (`dst.F = src.Arr[:0]`), gets a new array instead; so does every `dst` array once more than 8 distinct shared
+  arrays are found in one call. A struct with slices in array fields and more than 64 slices in total is not searched:
+  each of its `dst` slices first gets its own copy of the elements, so repeated copies allocate. Not detected: sharing
+  reached through pointers, maps or interfaces, across different elements, between a slice or array field and a slice
+  nested inside an element of another slice, or between rows of a `[][]T`. Generated copiers follow the same rules,
+  but past 64 comparisons they stop reusing `dst` arrays. If such a type pair has slices in array fields, or slice
+  elements with fields the copy leaves alone, `fastcopier-gen` leaves it to the engine with a warning. When the
+  reflection path hands a nested struct value to a registered or generated copier, it first gives each shared `dst`
+  slice in it its own copy of the elements, so the copier finds the same contents and does not write into the shared
+  array. Unexported slice fields are the exception: reflection cannot replace them, so a copier that reuses the array
+  of one can still write into memory it shares.
 - **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
   cache. `register.go` and `genrt/register.go` call `reflect.Value.UnsafePointer` and cast the result to typed pointers to call registered copiers without boxing.
 - **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted and hide nothing.

@@ -109,12 +109,19 @@ type Inner struct {
 	Keep []int ` + "`fastcopier:\"-\"`" + `
 }
 type Holder struct {
-	F  []int
-	In Inner
+	F   []int
+	In  Inner
+	Hid struct {
+		G []int
+		N int ` + "`fastcopier:\"G\"`" + `
+	}
 }
 `
 	code, _ := genCross(t, decls, "Holder", "Holder")
 	src := string(code)
+	if !strings.Contains(src, "dst.Hid.G = nil") {
+		t.Errorf("slice Hid.G, which the engine copies although N hides it, is not dropped on overlap:\n%s", src)
+	}
 	if !strings.Contains(src, "dst.In.G = nil") {
 		t.Errorf("written slice In.G is not dropped on overlap:\n%s", src)
 	}

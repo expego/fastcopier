@@ -38,6 +38,7 @@ func LeaveSlice[S ~[]E, E any](c *fastcopier.Context, s S)               {}
 func EnterMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M) (bool, error) { return false, nil }
 func LeaveMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M)               {}
 func SlicesOverlap[E any](a, b []E) bool { return false }
+func PointsInto[E, D, S any](s []E, dst *D, src *S) bool { return false }
 func MixedSlicesOverlap[A, B any](a []A, b []B) bool { return false }
 `
 

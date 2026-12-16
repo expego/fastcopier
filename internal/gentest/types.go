@@ -34,7 +34,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvNestInner,OvNestOuter,OvNestEngine,OvNestArr -out=copy_ovnest_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvNestInner,OvNestOuter,OvNestEngine,OvNestArr,OvArr -out=copy_ovnest_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NvIn,NvOut,SkIn,SkOut,RuIn,RuOut,TwoBuf -out=copy_ovnest2_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=MapKeys -out=copy_mapkeys_gen.go
@@ -362,6 +362,15 @@ type OvNestArr struct {
 	F    []int
 	In   [2]OvNestInner
 	R, S [][]int
+}
+
+// OvArr has array fields that its slices can point into.
+type OvArr struct {
+	F      []int
+	In     OvNestInner
+	Arr    [2]int
+	Plain  OvNestPlain
+	Matrix [2]struct{ Row [2]int }
 }
 
 // NvIn has a slice the copy skips by tag; NvOut has enough slices that its own overlap checks pass

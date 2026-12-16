@@ -688,7 +688,7 @@ func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
 			"  to = " + newArray,
 			"}",
 		}
-	} else if !types.Identical(dstElem, elem) || hasSkipTag(dstElem, map[types.Type]bool{}) {
+	} else if !types.Identical(dstElem, elem) || hasSkipTag(dstElem, true, map[types.Type]bool{}) {
 		// The new array must start with what the copy leaves alone in the old elements.
 		return []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
 	}

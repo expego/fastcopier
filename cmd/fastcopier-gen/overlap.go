@@ -20,6 +20,8 @@ type overlapPlan struct {
 	order        []string          // dst paths in declaration order
 	used         map[string]bool
 	never        bool // too many checks: never reuse
+	dstType      types.Type
+	srcType      types.Type
 	cross        bool // dst and src types differ, so the copier has no dst == src guard
 	dst          []sliceRef
 	src          []sliceRef
@@ -117,8 +119,8 @@ func holdsListOf(dst, elem types.Type) bool {
 
 func elemOf(t types.Type) types.Type { return t.Underlying().(interface{ Elem() types.Type }).Elem() }
 
-// hasSkipTag reports whether t reaches a struct field that copies leave alone.
-func hasSkipTag(t types.Type, seen map[types.Type]bool) bool {
+// hasSkipTag reports whether t reaches a struct field that copies leave alone, with deep also behind slices and maps.
+func hasSkipTag(t types.Type, deep bool, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
 	}
@@ -126,12 +128,14 @@ func hasSkipTag(t types.Type, seen map[types.Type]bool) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Struct:
 		for i := range u.NumFields() {
-			if _, skip := fieldKey(u.Field(i), u.Tag(i)); skip || hasSkipTag(u.Field(i).Type(), seen) {
+			if _, skip := fieldKey(u.Field(i), u.Tag(i)); skip || hasSkipTag(u.Field(i).Type(), deep, seen) {
 				return true
 			}
 		}
-	case *types.Slice, *types.Array, *types.Pointer, *types.Map:
-		return hasSkipTag(elemOf(u), seen)
+	case *types.Array, *types.Pointer:
+		return hasSkipTag(elemOf(u), deep, seen)
+	case *types.Slice, *types.Map:
+		return deep && hasSkipTag(elemOf(u), deep, seen)
 	}
 	return false
 }
@@ -148,20 +152,10 @@ func overlapCall(a, b sliceRef, aRoot, bRoot string) string {
 func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	pkg := dst.(*types.Named).Obj().Pkg()
 	dp, sp := slicePaths(dst, "", pkg, nil), slicePaths(src, "", pkg, nil)
-	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}, dst: dp, src: sp, cross: !types.Identical(dst, src)}
+	p := &overlapPlan{vars: map[string]string{}, checks: map[string]string{}, used: map[string]bool{}, dst: dp, src: sp, dstType: dst, srcType: src, cross: !types.Identical(dst, src)}
 	total := 0
 	for i, d := range dp {
-		var parts []string
-		for _, s := range sp {
-			if canAlias(d.elem, s.elem) {
-				parts = append(parts, overlapCall(d, s, "dst.", "src."))
-			}
-		}
-		for j, o := range dp {
-			if j != i && canAlias(d.elem, o.elem) {
-				parts = append(parts, overlapCall(d, o, "dst.", "dst."))
-			}
-		}
+		parts := p.sharedBy(d, "", "")
 		if len(parts) == 0 {
 			continue
 		}
@@ -174,6 +168,25 @@ func newOverlapPlan(dst, src types.Type) *overlapPlan {
 	return p
 }
 
+// sharedBy returns the checks of dst slice d against the slices outside dstPath and srcPath, and against array fields.
+func (p *overlapPlan) sharedBy(d sliceRef, dstPath, srcPath string) []string {
+	var parts []string
+	for _, s := range p.src {
+		if !within(s.path, srcPath) && canAlias(d.elem, s.elem) {
+			parts = append(parts, overlapCall(d, s, "dst.", "src."))
+		}
+	}
+	for _, o := range p.dst {
+		if o.path != d.path && !within(o.path, dstPath) && canAlias(d.elem, o.elem) {
+			parts = append(parts, overlapCall(d, o, "dst.", "dst."))
+		}
+	}
+	if holdsArrayOf(p.dstType, d.elem) || holdsArrayOf(p.srcType, d.elem) {
+		parts = append(parts, fmt.Sprintf("genrt.PointsInto(dst.%s, dst, src)", d.path))
+	}
+	return parts
+}
+
 // overlapReason reports why dst<-src must stay on the engine, or returns "". Past the check limit dst slices
 // are dropped unchecked, which must not lose what the copy leaves alone in their elements.
 func overlapReason(dst, src *types.Named) string {
@@ -182,7 +195,7 @@ func overlapReason(dst, src *types.Named) string {
 	for _, r := range slices.Concat(p.dst, p.src) {
 		from, written := writes[r.path]
 		inArray := strings.Contains(r.path, "[") && (p.never || max(len(p.dst), len(p.src)) > maxOverlapChecks)
-		if inArray || p.never && written && (from == "" || hasSkipTag(r.elem, map[types.Type]bool{})) {
+		if inArray || p.never && written && (from == "" || hasSkipTag(r.elem, true, map[types.Type]bool{})) {
 			return fmt.Sprintf("too many slices to check whether %s shares its array", r.path)
 		}
 	}
@@ -214,7 +227,13 @@ func nestedWrites(dt, st types.Type, dstPath, srcPath string) map[string]string 
 		}
 		out[dstPath] = srcPath
 	case *types.Struct:
-		if s, ok := st.Underlying().(*types.Struct); ok {
+		if types.Identical(dt, st) && !hasSkipTag(dt, false, map[types.Type]bool{}) {
+			for f := range d.Fields() { // the engine copies fields hidden by another with their key too
+				if f.Exported() || f.Anonymous() {
+					maps.Copy(out, nestedWrites(f.Type(), f.Type(), joinPath(dstPath, f.Name()), joinPath(srcPath, f.Name())))
+				}
+			}
+		} else if s, ok := st.Underlying().(*types.Struct); ok {
 			for _, fp := range matchStructFields(d, s) {
 				maps.Copy(out, nestedWrites(fp.DstField.Type(), fp.SrcField.Type(), joinPath(dstPath, fp.DstPath), joinPath(srcPath, fp.SrcPath)))
 			}
@@ -253,17 +272,7 @@ func (p *overlapPlan) nestedResets(dt, st types.Type, dstPath, srcPath string) [
 		if !written {
 			continue
 		}
-		var parts []string
-		for _, s := range p.src {
-			if !within(s.path, srcPath) && canAlias(d.elem, s.elem) {
-				parts = append(parts, overlapCall(d, s, "dst.", "src."))
-			}
-		}
-		for _, o := range p.dst {
-			if !within(o.path, dstPath) && canAlias(d.elem, o.elem) {
-				parts = append(parts, overlapCall(d, o, "dst.", "dst."))
-			}
-		}
+		parts := p.sharedBy(d, dstPath, srcPath)
 		if len(parts) == 0 {
 			continue
 		}
