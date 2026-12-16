@@ -117,6 +117,53 @@ func TestPlanTable_RegisterTaggedCopierAfterCaching(t *testing.T) {
 	}
 }
 
+// ptHookPlan is a registered plan that runs hook while the engine is building the plans around it.
+type ptHookPlan struct{ hook func() }
+
+func (ptHookPlan) Copy(_, _ reflect.Value, _ *Context) error { return nil }
+
+func (p ptHookPlan) BoundTag() string { p.hook(); return "" }
+
+func TestPlanTable_RegistrationDuringBuild(t *testing.T) {
+	type hooked struct{ V int }
+	type outer struct {
+		R ptRegSrc
+		H hooked
+		I any
+	}
+	type outerDst struct {
+		R ptRegDst
+		H hooked
+		I any
+	}
+	hookKey := customKey{dstType: reflectTypeOf[hooked](), srcType: reflectTypeOf[hooked]()}
+	defer customRegistry.Delete(hookKey)
+	defer customRegistry.Delete(ptRegKey())
+	customRegistry.Store(hookKey, ptHookPlan{hook: sync.OnceFunc(func() {
+		RegisterCopier(func(dst *ptRegDst, _ *ptRegSrc) error { dst.V = 42; return nil })
+	})})
+
+	// I is planned after the registration, in the same call that still holds the old plan of R.
+	src := outer{R: ptRegSrc{V: 1}, I: []string{"a"}}
+	for i, want := range []int{1, 42} {
+		var d outerDst
+		if err := Copy(&d, &src); err != nil || d.R.V != want {
+			t.Errorf("copy %d: V = %d, err = %v, want %d", i, d.R.V, err, want)
+		}
+	}
+}
+
+func TestPlanTable_FailedBuildKeepsTable(t *testing.T) {
+	ptCopy(t)
+	before := tablePtr.Load()
+	if err := Copy(&struct{ V chan int }{}, &struct{ V []int }{}); err == nil {
+		t.Fatal("want an error")
+	}
+	if tablePtr.Load() != before {
+		t.Error("a failed build must not copy the table")
+	}
+}
+
 type ptNode struct {
 	V    int
 	Next *ptNode

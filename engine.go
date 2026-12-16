@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"maps"
 	"reflect"
 	"sync"
 	"unsafe"
@@ -14,40 +15,6 @@ type planKey struct {
 	tagGen  uint32 // default-tag generation; see SetDefaultTagName
 }
 
-// planCache is the interface satisfied by both shardedCache (global, concurrent-safe)
-// and simpleCache (per-call, lock-free).
-type planCache interface {
-	get(key planKey) plan
-	// publish stores finished plans whose nested plans are all finished too.
-	publish(epoch uint64, group []pendingPlan)
-}
-
-// pendingPlan is a plan that one Context is building; no other goroutine sees it before publish.
-type pendingPlan struct {
-	key  planKey
-	plan plan // nil until its own init succeeded
-	low  int  // oldest index in Context.pending this plan relies on
-}
-
-// ── Sharded plan cache (global) ───────────────────────────────────────────────
-
-const numShards = 64
-
-type planShard struct {
-	mu sync.RWMutex
-	m  map[planKey]plan
-}
-
-type shardedCache [numShards]planShard
-
-func newShardedCache() *shardedCache {
-	sc := &shardedCache{}
-	for i := range sc {
-		sc[i].m = make(map[planKey]plan, 4)
-	}
-	return sc
-}
-
 // typeHash returns a stable hash for a reflect.Type using its interface data pointer.
 // reflect.Type values for the same type are always the same pointer, so this is
 // both allocation-free and collision-free for distinct types.
@@ -58,54 +25,6 @@ func typeHash(t reflect.Type) uint64 {
 	// Mix with a Fibonacci-hashing constant for good bit distribution.
 	h := uint64(p.data) * 11400714819323198485
 	return h ^ (h >> 30)
-}
-
-func (sc *shardedCache) shard(key planKey) *planShard {
-	h := typeHash(key.dstType)*2654435761 ^ typeHash(key.srcType)*2246822519 ^ uint64(key.flags)*374761393
-	return &sc[h&(numShards-1)]
-}
-
-func (sc *shardedCache) get(key planKey) plan {
-	s := sc.shard(key)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.m[key]
-}
-
-// publish skips plans whose build overlapped an invalidation. The check holds the shard lock:
-// resetPlans bumps the epoch before it clears a shard, so it removes any plan stored just before.
-func (sc *shardedCache) publish(epoch uint64, group []pendingPlan) {
-	for i := range group {
-		s := sc.shard(group[i].key)
-		s.mu.Lock()
-		if epoch%2 == 0 && planEpoch.Load() == epoch {
-			s.m[group[i].key] = group[i].plan
-		}
-		s.mu.Unlock()
-	}
-}
-
-func (sc *shardedCache) clear() {
-	for i := range sc {
-		sc[i].mu.Lock()
-		sc[i].m = make(map[planKey]plan, 4)
-		sc[i].mu.Unlock()
-	}
-}
-
-var globalCache = newShardedCache()
-
-// ── Simple per-call cache (lock-free) ─────────────────────────────────────────
-
-// simpleCache serves one call that cannot use the global cache, so it needs no lock and no shards.
-type simpleCache map[planKey]plan
-
-func (c simpleCache) get(key planKey) plan { return c[key] }
-
-func (c simpleCache) publish(_ uint64, group []pendingPlan) {
-	for i := range group {
-		c[group[i].key] = group[i].plan
-	}
 }
 
 // Results of isFlatType, needsAggTrack and heldTypes per type, to avoid repeated field traversal.
@@ -178,13 +97,8 @@ const (
 func (ctx *Context) prepare() {
 	ts := defaultTagState.Load()
 	ctx.defTag, ctx.tagGen = ts.name, ts.gen
-	// Plans built under a per-call tag key or field mask must not land in the global cache, which is
-	// keyed by neither.
-	if ctx.UseGlobalCache && ctx.TagName == "" && ctx.fieldMask == nil {
-		ctx.cache = globalCache
-	} else {
-		ctx.cache = make(simpleCache, 8)
-	}
+	// Plans built under a per-call tag key or field mask must not be published, as their key holds neither.
+	ctx.private = !ctx.UseGlobalCache || ctx.TagName != "" || ctx.fieldMask != nil
 
 	// Built in a local and stored once: prepare must stay within the inlining budget.
 	var f uint8
@@ -211,27 +125,57 @@ func (ctx *Context) keyFor(dstType, srcType reflect.Type) planKey {
 
 // resolvePlan returns the plan for (dstType, srcType), building it on first use.
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
-	eligible := ctx.tableEligible()
-	if eligible {
-		if e := tableGet(dstType, srcType, ctx.flags, ctx.tagGen); e != nil {
+	key := ctx.keyFor(dstType, srcType)
+	if !ctx.private {
+		if e := tableGet(key); e != nil {
 			return e.plan, nil
 		}
 	}
-	top := len(ctx.pending) == 0
-	if top {
-		ctx.epoch = planEpoch.Load() // before any registry or cache read, so a later invalidation is noticed
+	if b, ok := ctx.built[key]; ok {
+		if b.plan == nil {
+			b.plan = &deferredPlan{}
+			ctx.built[key] = b
+		}
+		return b.plan, nil
 	}
-	p, err := resolvePlanSlow(ctx, dstType, srcType)
-	// Only outermost results are stored: nested builds would turn first use into repeated table copies.
-	if err == nil && top && eligible {
-		tableInsert(ctx.epoch, dstType, srcType, ctx.flags, ctx.tagGen, p)
-	}
-	return p, err
+	return ctx.buildPlan(key)
 }
 
-// tableEligible reports whether ctx's plans are fully described by the table key.
-func (ctx *Context) tableEligible() bool {
-	return ctx.fieldMask == nil && ctx.TagName == "" && ctx.cache == planCache(globalCache)
+// builtPlan is a plan only its Context can see. Until its build ends, plan is nil or a deferredPlan that stands in for it.
+type builtPlan struct {
+	plan plan
+	n    int // position in build order
+}
+
+// buildPlan builds key's plan; the outermost build publishes all plans it needed at once.
+func (ctx *Context) buildPlan(key planKey) (plan, error) {
+	if ctx.built == nil {
+		ctx.built = make(map[planKey]builtPlan, 8)
+	}
+	outermost, n := !ctx.building, len(ctx.built)
+	if n == 0 { // plans kept from an unpublished build keep their old epoch
+		ctx.epoch = planEpoch.Load() // before any registry or table read, so a later invalidation is noticed
+	}
+	ctx.building = true
+	ctx.built[key] = builtPlan{n: n}
+
+	p, err := newPlan(ctx, key.dstType, key.srcType)
+	if err != nil {
+		// Later plans may defer to this one, so they go too.
+		maps.DeleteFunc(ctx.built, func(_ planKey, b builtPlan) bool { return b.n >= n })
+	} else {
+		if d, ok := ctx.built[key].plan.(*deferredPlan); ok {
+			d.plan = p
+		}
+		ctx.built[key] = builtPlan{plan: p, n: n}
+	}
+	if outermost {
+		ctx.building = false
+		if err == nil && !ctx.private && publishPlans(ctx.epoch, ctx.built) {
+			clear(ctx.built)
+		}
+	}
+	return p, err
 }
 
 // registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
@@ -269,57 +213,11 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 	return true
 }
 
-func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+// newPlan builds the plan for one type pair.
+func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
 		return p, nil
 	}
-
-	key := ctx.keyFor(dstType, srcType)
-	if p := ctx.cache.get(key); p != nil {
-		return p, nil
-	}
-
-	if i, ok := ctx.building[key]; ok {
-		b := &ctx.pending[i]
-		ctx.low = min(ctx.low, b.low)
-		if b.plan != nil {
-			return b.plan, nil
-		}
-		return &deferredPlan{dstType: dstType, srcType: srcType}, nil
-	}
-	return ctx.buildPending(key)
-}
-
-// buildPending builds key's plan and publishes it once everything it relies on is finished.
-// Plans in a cycle wait for the oldest of them, as in Tarjan's algorithm; if that one fails, all are dropped.
-func (ctx *Context) buildPending(key planKey) (plan, error) {
-	idx, outerLow := len(ctx.pending), ctx.low
-	if ctx.building == nil {
-		ctx.building = make(map[planKey]int, 4)
-	}
-	ctx.building[key] = idx
-	ctx.pending = append(ctx.pending, pendingPlan{key: key, low: idx})
-	ctx.low = idx
-
-	p, err := newPlan(ctx, key.dstType, key.srcType)
-	if err == nil {
-		ctx.pending[idx].plan, ctx.pending[idx].low = p, ctx.low
-		if ctx.low < idx {
-			ctx.low = min(ctx.low, outerLow)
-			return p, nil
-		}
-		ctx.cache.publish(ctx.epoch, ctx.pending[idx:])
-	}
-	for i := idx; i < len(ctx.pending); i++ {
-		delete(ctx.building, ctx.pending[i].key)
-	}
-	clear(ctx.pending[idx:]) // a pooled Context must not keep dropped plans alive
-	ctx.pending, ctx.low = ctx.pending[:idx], outerLow
-	return p, err
-}
-
-// newPlan builds the plan for one type pair.
-func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	dstKind, srcKind := dstType.Kind(), srcType.Kind()
 	switch {
 	case scalarKinds&(1<<srcKind) > 0 && (dstKind != reflect.Pointer || !ctx.CopyBetweenPtrAndValue):

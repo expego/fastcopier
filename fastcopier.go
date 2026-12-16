@@ -75,8 +75,6 @@ type Context struct {
 	// fieldMask, when non-nil, restricts copying to only the named fields (matched by key after tag resolution).
 	fieldMask map[string]struct{}
 
-	cache planCache
-
 	// acquired is set while a Context handed out by AcquireContext is held, so ReleaseContext is idempotent.
 	acquired atomic.Bool
 
@@ -96,11 +94,11 @@ type Context struct {
 	// memo maps each src pointee to its dst copy when PreserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value
 
-	// pending stacks the plans not yet published, oldest first; building maps their keys to indexes.
-	// low is the oldest index the plan being built relies on, epoch the plan epoch the build started in.
-	pending  []pendingPlan
-	building map[planKey]int
-	low      int
+	// built holds the plans this Context has built but not published; building is set during a build.
+	// epoch is the plan epoch the outermost build started in.
+	built    map[planKey]builtPlan
+	building bool
+	private  bool // this call's plans are never published
 	epoch    uint64
 
 	// bufs holds zeroed scratch values for map iteration; it deliberately survives reset for reuse.
@@ -303,7 +301,10 @@ func (ctx *Context) reset() {
 	ctx.detached = false
 	ctx.defTag = ""
 	ctx.tagGen = 0
-	ctx.cache = nil
+	ctx.building = false // only left set if a build panicked
+	if len(ctx.built) > 0 {
+		clear(ctx.built)
+	}
 }
 
 // effectiveTagName returns the tag name to use for this context.

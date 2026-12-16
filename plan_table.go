@@ -19,11 +19,9 @@ const (
 const defaultFlags uint8 = 1 << flagBitCopyBetweenPtrAndValue
 
 type tableEntry struct {
-	dst, src reflect.Type
-	flags    uint8
-	tagGen   uint32
-	mode     planMode
-	plan     plan // nil marks an empty slot
+	key  planKey
+	mode planMode
+	plan plan // nil marks an empty slot
 }
 
 // planTable is an immutable open-addressing table (load <= 0.5); writers copy it.
@@ -36,25 +34,25 @@ type planTable struct {
 var (
 	tablePtr  atomic.Pointer[planTable]
 	tableMu   sync.Mutex
-	planEpoch atomic.Uint64 // odd while resetPlans runs; inserts from an older or odd epoch are dropped
+	planEpoch atomic.Uint64 // counts invalidations; plans of an older epoch are never published
 )
 
-func tableHash(dst, src reflect.Type, flags uint8, tagGen uint32) uint64 {
-	return typeHash(dst)*2654435761 ^ typeHash(src)*2246822519 ^ uint64(flags)*374761393 ^ uint64(tagGen)*668265263
+func (k planKey) hash() uint64 {
+	return typeHash(k.dstType)*2654435761 ^ typeHash(k.srcType)*2246822519 ^ uint64(k.flags)*374761393 ^ uint64(k.tagGen)*668265263
 }
 
 // tableGet is the lock-free hit path: one atomic load and a short probe.
-func tableGet(dst, src reflect.Type, flags uint8, tagGen uint32) *tableEntry {
+func tableGet(key planKey) *tableEntry {
 	t := tablePtr.Load()
 	if t == nil {
 		return nil
 	}
-	for i := tableHash(dst, src, flags, tagGen) & t.mask; ; i = (i + 1) & t.mask {
+	for i := key.hash() & t.mask; ; i = (i + 1) & t.mask {
 		e := &t.slots[i]
 		if e.plan == nil {
 			return nil
 		}
-		if e.dst == dst && e.src == src && e.flags == flags && e.tagGen == tagGen {
+		if e.key == key {
 			return e
 		}
 	}
@@ -62,60 +60,54 @@ func tableGet(dst, src reflect.Type, flags uint8, tagGen uint32) *tableEntry {
 
 // lookupDefault finds the plan for an option-free call.
 func lookupDefault(dst, src reflect.Type) *tableEntry {
-	return tableGet(dst, src, defaultFlags, defaultTagState.Load().gen)
+	return tableGet(planKey{dst, src, defaultFlags, defaultTagState.Load().gen})
 }
 
-// tableInsert publishes p unless an invalidation happened since epoch was read.
-func tableInsert(epoch uint64, dst, src reflect.Type, flags uint8, tagGen uint32, p plan) {
+// publishPlans adds built to the table, unless an invalidation happened since epoch was read; then it reports false.
+func publishPlans(epoch uint64, built map[planKey]builtPlan) bool {
 	tableMu.Lock()
 	defer tableMu.Unlock()
 	if planEpoch.Load() != epoch {
-		return
-	}
-	e := tableEntry{dst: dst, src: src, flags: flags, tagGen: tagGen, plan: p}
-	if flags == defaultFlags {
-		e.mode = modeFor(p)
+		return false
 	}
 	old := tablePtr.Load()
-	size := 16
-	if old != nil {
-		size = len(old.slots)
-		if (old.n+1)*2 > size {
-			size *= 2
-		}
+	if old == nil {
+		old = &planTable{}
+	}
+	size := max(16, len(old.slots))
+	for size < (old.n+len(built))*2 {
+		size *= 2
 	}
 	next := &planTable{mask: uint64(size - 1), slots: make([]tableEntry, size)}
-	if old != nil {
-		for i := range old.slots {
-			if old.slots[i].plan != nil {
-				next.put(old.slots[i])
-			}
+	for _, e := range old.slots {
+		if e.plan != nil {
+			next.put(e)
 		}
 	}
-	next.put(e)
+	for key, b := range built {
+		next.put(tableEntry{key: key, mode: modeFor(b.plan), plan: b.plan})
+	}
 	tablePtr.Store(next)
+	return true
 }
 
 func (t *planTable) put(e tableEntry) {
-	i := tableHash(e.dst, e.src, e.flags, e.tagGen) & t.mask
-	for ; t.slots[i].plan != nil; i = (i + 1) & t.mask {
-		if s := &t.slots[i]; s.dst == e.dst && s.src == e.src && s.flags == e.flags && s.tagGen == e.tagGen {
-			*s = e
-			return
-		}
+	i := e.key.hash() & t.mask
+	for t.slots[i].plan != nil && t.slots[i].key != e.key {
+		i = (i + 1) & t.mask
+	}
+	if t.slots[i].plan == nil {
+		t.n++
 	}
 	t.slots[i] = e
-	t.n++
 }
 
 // resetPlans drops all cached plans: outer plans bake in nested plans, so a registry change must rebuild them.
 func resetPlans() {
 	tableMu.Lock()
 	defer tableMu.Unlock()
-	planEpoch.Add(1) // odd: a build started from here on may still read old plans, so it is never stored
-	globalCache.clear()
-	tablePtr.Store(nil)
 	planEpoch.Add(1)
+	tablePtr.Store(nil)
 }
 
 // modeFor classifies plans under default flags.
