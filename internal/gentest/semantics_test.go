@@ -195,17 +195,10 @@ func TestRawHolderMatchesReflection(t *testing.T) {
 	}
 }
 
-type twinAltSrc struct {
-	Full   string `copier:"Name"`
-	Hidden int    `copier:"-"`
-	Plain  int
-}
-
-type twinAltDst struct {
-	Name   string
-	Hidden int
-	Plain  int
-}
+type (
+	twinAltSrc gentest.AltTagSrc
+	twinAltDst gentest.AltTagDst
+)
 
 // Run under both tag keys: the copier generated for `copier` tags may only serve that key.
 func TestAltTagMatchesReflection(t *testing.T) {
@@ -235,33 +228,24 @@ func TestGeneratedCopierBypassedUnderOtherTag(t *testing.T) {
 	}
 }
 
-type twinLevel int
-
-type twinConvSrc struct {
-	Count int
-	Ratio int
-	Level twinLevel
-	Label string `fastcopier:"Name"`
-}
-
-type twinConvDst struct {
-	Count int64
-	Ratio float64
-	Level int
-	Name  string
-}
+// The twins are not registered, so Copy on them runs the reflection engine.
+type (
+	twinConvSrc gentest.ConvSrc
+	twinConvDst gentest.ConvDst
+)
 
 func TestGeneratedMatchesReflection_FieldConversions(t *testing.T) {
+	src := gentest.ConvSrc{Count: 1, Ratio: 2, Level: 3, Label: "n", Big: 1<<60 + 1<<36 + 1, Neg: -1, Huge: 1 << 40}
 	gen := gentest.ConvDst{Count: 9, Ratio: 9, Level: 9, Name: "old"}
-	refl := twinConvDst{Count: 9, Ratio: 9, Level: 9, Name: "old"}
-	if err := fastcopier.Copy(&gen, &gentest.ConvSrc{Count: 1, Ratio: 2, Level: 3, Label: "n"}); err != nil {
+	refl := twinConvDst(gen)
+	if err := fastcopier.Copy(&gen, &src); err != nil {
 		t.Fatal(err)
 	}
-	if err := fastcopier.Copy(&refl, &twinConvSrc{Count: 1, Ratio: 2, Level: 3, Label: "n"}); err != nil {
+	if err := fastcopier.Copy(&refl, (*twinConvSrc)(&src)); err != nil {
 		t.Fatal(err)
 	}
-	if mustJSON(t, gen) != mustJSON(t, refl) {
-		t.Errorf("generated = %s, reflection = %s", mustJSON(t, gen), mustJSON(t, refl))
+	if twinConvDst(gen) != refl {
+		t.Errorf("generated = %+v, reflection = %+v", gen, refl)
 	}
 }
 
@@ -292,15 +276,12 @@ func TestSkippedMismatchedPairsStayOnReflection(t *testing.T) {
 			t.Errorf("generated = %s (%v), reflection = %s (%v)", mustJSON(t, gen), errG, mustJSON(t, refl), errR)
 		}
 	})
-	t.Run("value to pointer errors", func(t *testing.T) {
+	t.Run("value to pointer", func(t *testing.T) {
 		gen, refl := gentest.ValPtrDst{N: &one}, twinValPtrDst{N: &one}
 		errG := fastcopier.Copy(&gen, &gentest.ValPtrSrc{N: 5})
 		errR := fastcopier.Copy(&refl, &twinValPtrSrc{N: 5})
-		if !errors.Is(errG, fastcopier.ErrTypeNonCopyable) || !errors.Is(errR, fastcopier.ErrTypeNonCopyable) {
-			t.Errorf("both must fail with ErrTypeNonCopyable: generated %v, reflection %v", errG, errR)
-		}
-		if mustJSON(t, gen) != mustJSON(t, refl) {
-			t.Errorf("dst after error: generated %s, reflection %s", mustJSON(t, gen), mustJSON(t, refl))
+		if errG != nil || errR != nil || *gen.N != 5 || *refl.N != 5 || one != 1 {
+			t.Errorf("generated = %s (%v), reflection = %s (%v), old pointee = %d", mustJSON(t, gen), errG, mustJSON(t, refl), errR, one)
 		}
 	})
 	t.Run("slice elements", func(t *testing.T) {

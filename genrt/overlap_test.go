@@ -25,6 +25,7 @@ func TestSlicesOverlap(t *testing.T) {
 	}
 	recs := make([]overlapRec, 3)
 	inner := recs[1].A[:]
+	rec := overlapRec{}
 	cases = append(cases,
 		struct {
 			name string
@@ -42,6 +43,9 @@ func TestSlicesOverlap(t *testing.T) {
 			want bool
 		}{"mixed: nil", MixedSlicesOverlap(recs, nilS), false},
 	)
+	if !PointsInto(inner[3:], &rec, &recs[1]) || !PointsInto(rec.A[:0], &rec, &recs[1]) || PointsInto(arr, &rec, &recs[1]) {
+		t.Error("PointsInto must report slices of an array field of dst or src, and only those")
+	}
 	for _, c := range cases {
 		if c.got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)

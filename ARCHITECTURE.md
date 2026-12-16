@@ -99,8 +99,8 @@ When `structPlan.init` runs, it builds a field list once per `(dstType, srcType)
 parseStructFields(srcType)          parseStructFields(dstType)
        │                                      │
        ▼                                      ▼
- srcDirect  map[key]*fieldMeta    dstDirect  map[key]*fieldMeta
- srcInherited (embedded)          dstInherited (embedded)
+ src structFields                 dst structFields
+ (list and map[key]*fieldMeta)    (list and map[key]*fieldMeta)
        │                                      │
        └──────────────── match by key ────────┘
                                │
@@ -116,7 +116,8 @@ parseStructFields(srcType)          parseStructFields(dstType)
 **Key resolution order:**
 1. Struct tag `fastcopier:"name"` overrides field name
 2. `fastcopier:"-"` skips the field entirely
-3. Embedded / anonymous struct fields are promoted (with ambiguity detection)
+3. Embedded struct fields are promoted level by level: the shallowest wins, two at one depth are ambiguous
+4. An embedded struct that matches as a whole is copied before its promoted fields
 
 ---
 

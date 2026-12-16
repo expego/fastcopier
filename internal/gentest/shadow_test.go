@@ -84,7 +84,7 @@ func TestShadowedKeysMatchEngine(t *testing.T) {
 			want: gentest.ShNamedDst{ShBase: base},
 		},
 		{
-			name: "same promoted key from two embedded structs",
+			name: "same promoted key from two embedded structs is ambiguous",
 			gen: func() (any, error) {
 				var d gentest.ShTwoFlat
 				err := gentest.CopyShTwoToShTwoFlat(&d, &gentest.ShTwo{ShBase: base, ShOther: gentest.ShOther{Name: "other", Extra: 5}})
@@ -95,7 +95,7 @@ func TestShadowedKeysMatchEngine(t *testing.T) {
 				engineCopy(t, &d, &gentest.ShTwo{ShBase: base, ShOther: gentest.ShOther{Name: "other", Extra: 5}})
 				return d
 			},
-			want: gentest.ShTwoFlat{ID: 1, Name: "other", Extra: 5},
+			want: gentest.ShTwoFlat{ID: 1, Extra: 5},
 		},
 	}
 	for _, tc := range cases {

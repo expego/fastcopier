@@ -29,3 +29,9 @@ func MixedSlicesOverlap[A, B any](a []A, b []B) bool {
 	pa, pb := reflect.ValueOf(&a[:1][0]).Pointer(), reflect.ValueOf(&b[:1][0]).Pointer()
 	return pa < pb+uintptr(cap(b))*sb && pb < pa+uintptr(cap(a))*sa
 }
+
+// PointsInto reports whether s, which has capacity, starts inside *dst or *src, as a slice of an array field does.
+func PointsInto[E, D, S any](s []E, dst *D, src *S) bool {
+	p := reflect.ValueOf(&s[:1][0]).Pointer()
+	return p-reflect.ValueOf(dst).Pointer() < reflect.TypeFor[D]().Size() || p-reflect.ValueOf(src).Pointer() < reflect.TypeFor[S]().Size()
+}

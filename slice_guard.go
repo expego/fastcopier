@@ -13,6 +13,16 @@ type memSpan struct{ start, end uintptr }
 
 func (s memSpan) overlaps(o memSpan) bool { return s.start < o.end && o.start < s.end }
 
+// partOf reports whether s is smaller than o and inside it, as a slice of an array field is inside its struct.
+func (s memSpan) partOf(o memSpan) bool { return s != o && o.start <= s.start && s.end <= o.end }
+
+func structSpan(v reflect.Value) memSpan {
+	if !v.CanAddr() {
+		return memSpan{}
+	}
+	return memSpan{v.UnsafeAddr(), v.UnsafeAddr() + v.Type().Size()}
+}
+
 // sliceField locates a slice reachable from a struct through struct and array values only.
 type sliceField struct {
 	index    []int // field and array indexes
@@ -23,7 +33,7 @@ type sliceField struct {
 // sliceGuard holds dst arrays that must not be reused because another slice in dst or src shares them.
 type sliceGuard struct {
 	active bool
-	root   memSpan // the guarded dst struct; only set when it has slices in array fields
+	root   memSpan // the guarded dst struct; only set when it or src has array fields
 	n      int
 	spans  [maxBlockedSpans]memSpan
 }
@@ -32,8 +42,8 @@ type sliceGuard struct {
 const arraySlicesMax = 64
 
 // collectSlices lists every slice of t reachable by value, exported or not.
-// Expanding an array stops once the list is longer than arraySlicesMax.
-func collectSlices(t reflect.Type, index []int, inArray bool, out []sliceField) []sliceField {
+// Expanding an array stops once the list is longer than arraySlicesMax. It sets arrays if t holds an array by value.
+func collectSlices(t reflect.Type, index []int, inArray bool, out []sliceField, arrays *bool) []sliceField {
 	last := len(index)
 	switch t.Kind() { //nolint:exhaustive
 	case reflect.Slice:
@@ -42,14 +52,15 @@ func collectSlices(t reflect.Type, index []int, inArray bool, out []sliceField) 
 		index = append(index, 0)
 		for i := range t.NumField() {
 			index[last] = i
-			out = collectSlices(t.Field(i).Type, index, inArray, out)
+			out = collectSlices(t.Field(i).Type, index, inArray, out, arrays)
 		}
 	case reflect.Array:
+		*arrays = true
 		index = append(index, 0)
 		for i := range t.Len() {
 			index[last] = i
 			n := len(out)
-			out = collectSlices(t.Elem(), index, true, out)
+			out = collectSlices(t.Elem(), index, true, out, arrays)
 			if len(out) == n || len(out) > arraySlicesMax {
 				break
 			}
@@ -84,12 +95,13 @@ func (f *sliceField) span(v reflect.Value) memSpan {
 // guardSlicesMax caps the struct size handled by the stack-array fast path.
 const guardSlicesMax = 16
 
-// guardSlices blocks reuse of every dst array that overlaps another dst slice or any src slice.
+// guardSlices blocks reuse of every dst array that overlaps another dst slice, any src slice or an array field.
 // It returns the number of dst slices holding capacity; structs beyond the stack arrays report 1, as they do not count.
 func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int) {
 	ctx.guard.active = true
-	if p.hasArrays {
-		ctx.guard.root = memSpan{dst.UnsafeAddr(), dst.UnsafeAddr() + dst.Type().Size()}
+	var srcRoot memSpan
+	if p.holdsArray {
+		ctx.guard.root, srcRoot = structSpan(dst), structSpan(src)
 	}
 	if p.detachAll && !sameAddr(dst, src) {
 		ctx.guard.n = maxBlockedSpans + 1
@@ -111,14 +123,15 @@ func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int
 		}
 	}
 	// Nothing to reuse, or a lone dst array with no src slice to collide with.
-	if !big && (live == 0 || (live == 1 && ns == 0)) {
+	if !big && (live == 0 || (live == 1 && ns == 0 && !p.holdsArray)) {
 		return live
 	}
 	for j := range ns {
 		sspans[j] = p.srcSlices[j].span(src)
 	}
 	for i, d := range dspans {
-		if d.start == 0 || !sharesSpan(dspans, i, sspans) {
+		if d.start == 0 || !sharesSpan(dspans, i, sspans) &&
+			!(p.holdsArray && (d.partOf(ctx.guard.root) || d.partOf(srcRoot))) {
 			continue
 		}
 		ctx.guard.n++

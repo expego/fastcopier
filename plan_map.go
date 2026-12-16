@@ -7,6 +7,7 @@ type mapPlan struct {
 	keyEntry *mapEntryPlan
 	valEntry *mapEntryPlan
 	track    bool // values can lead back to this map without a pointer
+	checkKey bool // a key copied from behind a pointer can hold an unhashable value in an interface
 	// keyBuf/valBuf are set when MapIter.Key/Value would allocate per entry, so one reused buffer is cheaper.
 	keyBuf, valBuf reflect.Type
 	typed          typedMapFn // native copier for common flat map types
@@ -65,6 +66,12 @@ func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) 
 			if k, err = p.keyEntry.copy(k, ctx); err != nil {
 				return err
 			}
+			if p.checkKey && !k.Comparable() {
+				if _, err = nonCopyable(ctx, k.Type(), src.Type().Key()); err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		if p.valEntry != nil {
 			if v, err = p.valEntry.copy(v, ctx); err != nil {
@@ -102,60 +109,39 @@ func pointerShaped(t reflect.Type) bool {
 	return false
 }
 
-func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
+func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
 	srcKey, srcVal := srcType.Key(), srcType.Elem()
-	dstKey, dstVal := dstType.Key(), dstType.Elem()
 
-	if dstType == srcType {
+	if dstType == srcType && ctx.plainFlat(srcKey) && ctx.plainFlat(srcVal) {
 		p.typed = typedMapFor(srcType)
 	}
-	needKey, needVal := true, true
 	p.track = needsAggTrack(srcVal)
+	p.checkKey = dstType.Key() != srcKey && needsAggTrack(dstType.Key())
 	if !pointerShaped(srcKey) {
 		p.keyBuf = srcKey
 	}
 	if !pointerShaped(srcVal) {
 		p.valBuf = srcVal
 	}
-
-	if scalarKinds&(1<<srcKey.Kind()) > 0 {
-		if srcKey == dstKey {
-			needKey = false
-		} else if srcKey.ConvertibleTo(dstKey) {
-			p.keyEntry = &mapEntryPlan{dstType: dstKey, elem: defaultConvertPlan}
-			needKey = false
-		}
+	if p.keyEntry, err = newMapEntryPlan(ctx, dstType.Key(), srcKey); err == nil {
+		p.valEntry, err = newMapEntryPlan(ctx, dstType.Elem(), srcVal)
 	}
-	if scalarKinds&(1<<srcVal.Kind()) > 0 {
-		if srcVal == dstVal {
-			needVal = false
-		} else if srcVal.ConvertibleTo(dstVal) {
-			p.valEntry = &mapEntryPlan{dstType: dstVal, elem: defaultConvertPlan}
-			needVal = false
-		}
-	}
-
-	if needKey {
-		cp, err := resolvePlan(ctx, dstKey, srcKey)
-		if err != nil {
-			return err
-		}
-		p.keyEntry = &mapEntryPlan{dstType: dstKey, elem: cp}
-	}
-	if needVal {
-		cp, err := resolvePlan(ctx, dstVal, srcVal)
-		if err != nil {
-			return err
-		}
-		p.valEntry = &mapEntryPlan{dstType: dstVal, elem: cp}
-	}
-	return nil
+	return err
 }
 
 // mapEntryPlan copies a map key or value into a freshly allocated reflect.Value.
 type mapEntryPlan struct {
 	dstType reflect.Type
 	elem    plan
+}
+
+// newMapEntryPlan returns nil when src can go into the map as it is.
+func newMapEntryPlan(ctx *Context, dstType, srcType reflect.Type) (*mapEntryPlan, error) {
+	cp, err := resolvePlan(ctx, dstType, srcType)
+	if err != nil || cp == plan(defaultAssignPlan) {
+		return nil, err
+	}
+	return &mapEntryPlan{dstType: dstType, elem: cp}, nil
 }
 
 func (e *mapEntryPlan) copy(src reflect.Value, ctx *Context) (reflect.Value, error) {

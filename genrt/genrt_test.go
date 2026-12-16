@@ -133,6 +133,15 @@ func TestEnterPtr_SameAddressDifferentTypeIsNotACycle(t *testing.T) {
 	}
 	genrt.LeavePtr(c, &a.B)
 	genrt.LeavePtr(c, a)
+
+	s := []struct {
+		Raw [1]rvB
+		N   int
+	}{{}}
+	_, err := genrt.EnterSlice(c, s)
+	if _, inner := genrt.EnterSlice(c, s[0].Raw[:]); err != nil || inner != nil {
+		t.Fatalf("false slice cycle: %v, %v", err, inner)
+	}
 }
 
 type regSrc struct{ V int }

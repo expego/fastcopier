@@ -32,6 +32,14 @@ func selfRing(n int) *SelfNode {
 	return first
 }
 
+// deepNext puts end below more pointers than a Context tracks without its map.
+func deepNext(end *SelfNode) *SelfNode {
+	for range maxPathDepth + 4 {
+		end = &SelfNode{Next: end}
+	}
+	return end
+}
+
 // Run one case with -run when debugging: a stack overflow is fatal for the whole test binary.
 func TestCopy_CyclicOverlap(t *testing.T) {
 	link := func(set func(a, b *SelfNode)) func() (any, any) {
@@ -49,6 +57,12 @@ func TestCopy_CyclicOverlap(t *testing.T) {
 	}{
 		{"self loop", func() (any, any) { r := selfRing(1); return r, r }, circ, circ},
 		{"ring of 3", func() (any, any) { r := selfRing(3); return r, r }, circ, circ},
+		{"ring below the tracked depth", func() (any, any) { r := deepNext(selfRing(2)); return r, r }, circ, circ},
+		{"shared below the tracked depth", func() (any, any) {
+			s := &SelfNode{V: []int{1}}
+			r := deepNext(&SelfNode{Refs: []*SelfNode{s, s}})
+			return r, r
+		}, nil, nil},
 		{"no slice fields", func() (any, any) { n := buildShNodeLoop(); return n, n }, nil, circ},
 		{"through a slice", link(func(a, b *SelfNode) { a.Next, b.Refs = b, []*SelfNode{a} }), circ, nil},
 		{"through slice values", link(func(a, b *SelfNode) { a.Next, b.Kids = b, []SelfNode{{Next: a}} }), circ, nil},

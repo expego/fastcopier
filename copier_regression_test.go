@@ -17,6 +17,14 @@ func copyOf[T any](src T, opts ...Option) (T, error) {
 
 var regSkip = WithCircularReferencePolicy(CircularRefSkip)
 
+// deepMap puts end below more maps than a Context tracks without its spill map.
+func deepMap(end map[string]any) map[string]any {
+	for range maxPathDepth + 4 {
+		end = map[string]any{"m": end}
+	}
+	return end
+}
+
 func TestRegressionCycles(t *testing.T) {
 	cases := []struct {
 		name string
@@ -69,6 +77,15 @@ func TestRegressionCycles(t *testing.T) {
 			}
 			return err
 		}},
+		{"map below the tracked depth", func(t *testing.T, opts ...Option) error {
+			m := map[string]any{}
+			m["self"] = m
+			d, err := copyOf(deepMap(m), opts...)
+			if err == nil && !reflect.DeepEqual(d, deepMap(map[string]any{"self": map[string]any(nil)})) {
+				t.Errorf("skip result = %#v", d)
+			}
+			return err
+		}},
 		{"map through struct value", func(t *testing.T, opts ...Option) error {
 			inner := map[string]any{}
 			m := map[string]regCycHolder{"x": {M: inner}}
@@ -116,6 +133,23 @@ func TestRegressionSharedAcyclicRefsAreNotCycles(t *testing.T) {
 	want := map[string]any{"a": shared, "b": shared, "c": sharedSlice, "d": sharedSlice}
 	if !reflect.DeepEqual(dst, want) {
 		t.Fatalf("dst = %v", dst)
+	}
+	if dst, err = copyOf(deepMap(src)); err != nil || !reflect.DeepEqual(dst, deepMap(want)) {
+		t.Fatalf("below the tracked depth: %v, %v", dst, err)
+	}
+	prefix := []any{1, nil}
+	prefix[1] = prefix[:1]
+	if d, err := Clone(prefix); err != nil || !reflect.DeepEqual(d, prefix) {
+		t.Fatalf("a slice holding its own prefix: %v, %v", d, err)
+	}
+	type raw struct {
+		Raw [1]any
+		S   []any
+	}
+	a := []raw{{Raw: [1]any{7}}}
+	a[0].S = a[0].Raw[:] // same address and length as a
+	if d, err := Clone(a); err != nil || !reflect.DeepEqual(d, a) {
+		t.Fatalf("a slice holding a slice of its first element's array: %v, %v", d, err)
 	}
 }
 

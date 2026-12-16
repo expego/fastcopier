@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -16,16 +17,44 @@ type fieldMeta struct {
 	nilOnZero bool
 	renamed   bool // true when key came from an explicit tag rename
 
-	done         bool
-	index        []int
-	nestedFields []*fieldMeta
+	parent    *fieldMeta // embedded field that promotes this one; nil for a direct field
+	index     []int
+	ambiguous bool
+	copied    bool                  // has a plan of its own
+	peerKeys  map[string]*fieldMeta // for a copied embedded struct: the keys of the struct on the other side; nil means all
 }
 
-// markDone marks this field and all promoted nested fields as processed.
-func (m *fieldMeta) markDone() {
-	m.done = true
-	for _, f := range m.nestedFields {
-		f.markDone()
+// isCopied reports whether m has a plan of its own or lies in an embedded struct that was copied whole.
+func (m *fieldMeta) isCopied() bool {
+	for e := m.parent; e != nil; e = e.parent {
+		if e.copied {
+			return true
+		}
+	}
+	return m.copied
+}
+
+// isMatched is isCopied, but a whole copy counts only if the struct on the other side has m's key.
+func (m *fieldMeta) isMatched() bool {
+	for e := m.parent; e != nil; e = e.parent {
+		if peer := e.peerKeys[m.key]; e.copied && (e.peerKeys == nil || peer != nil && peer.field.IsExported()) {
+			return true
+		}
+	}
+	return m.copied
+}
+
+// setCopied marks m as planned with a field of type peer on the other side.
+func (m *fieldMeta) setCopied(peer reflect.Type, tagName string) {
+	m.copied = true
+	if !m.field.Anonymous || peer == m.field.Type {
+		return
+	}
+	if peer.Kind() == reflect.Pointer {
+		peer = peer.Elem()
+	}
+	if peer.Kind() == reflect.Struct {
+		m.peerKeys = parseStructFields(peer, tagName, false).byKey
 	}
 }
 
@@ -61,110 +90,123 @@ func applyTag(m *fieldMeta, tagName string) {
 	}
 }
 
-// parseStructFields returns direct and promoted (embedded) fields of typ, keyed by their matching name.
-func parseStructFields(typ reflect.Type, tagName string) (
-	directKeys []string,
-	direct map[string]*fieldMeta,
-	inheritedKeys []string,
-	inherited map[string]*fieldMeta,
-) {
-	n := typ.NumField()
-	directKeys = make([]string, 0, n)
-	direct = make(map[string]*fieldMeta, n)
-	inheritedKeys = make([]string, 0, n)
-	inherited = make(map[string]*fieldMeta, n)
-
-	for i := range n {
-		sf := typ.Field(i)
-		m := &fieldMeta{field: &sf, index: []int{i}}
-		applyTag(m, tagName)
-		if m.ignored {
-			continue
-		}
-		if existing, dup := direct[m.key]; dup {
-			if !existing.renamed && m.renamed {
-				direct[m.key] = m
-			}
-		} else {
-			directKeys = append(directKeys, m.key)
-			direct[m.key] = m
-		}
-
-		if canPromoteThrough(&sf) {
-			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
-				inheritedKeys = append(inheritedKeys, key)
-				inherited[key] = detail
-				m.nestedFields = append(m.nestedFields, detail)
-			}
-		}
-	}
-	return
+// structFields holds the fields of a struct that a key reaches, shallowest first and in declaration order.
+type structFields struct {
+	list   []*fieldMeta
+	byKey  map[string]*fieldMeta
+	hidden bool         // some field is reached by no key
+	lost   []*fieldMeta // the promoted ones among them that are tagged required
 }
 
-// lookupField finds the field for key; a direct field outranks a promoted one.
-func lookupField(direct, inherited map[string]*fieldMeta, key string) *fieldMeta {
-	if m := direct[key]; m != nil {
-		return m
+// embeddedStruct is a struct type whose fields are promoted at one depth.
+type embeddedStruct struct {
+	typ      reflect.Type
+	field    *fieldMeta // nil for the outermost struct
+	repeated bool       // reached more than once at this depth, so all its keys are ambiguous
+}
+
+// parseStructFields resolves keys like Go resolves selectors: the shallowest field wins, a tie promotes nothing.
+// With flatten, as for maps, embedded fields are no keys themselves.
+func parseStructFields(typ reflect.Type, tagName string, flatten bool) structFields {
+	n := typ.NumField()
+	fs := structFields{list: make([]*fieldMeta, 0, n), byKey: make(map[string]*fieldMeta, n)}
+	seen := map[reflect.Type]bool{}
+	for level := []embeddedStruct{{typ: typ}}; len(level) > 0; {
+		var next []embeddedStruct
+		for _, e := range level {
+			if seen[e.typ] {
+				fs.hidden = true // its keys are already taken at a shallower depth
+				continue
+			}
+			seen[e.typ] = true
+			for i := range e.typ.NumField() {
+				m := newFieldMeta(e, i, tagName)
+				if m.ignored {
+					continue
+				}
+				next = appendEmbedded(next, m, e.repeated)
+				if !(flatten && m.field.Anonymous) {
+					fs.add(m)
+				}
+			}
+		}
+		level = next
 	}
-	return inherited[key]
+	if fs.hidden {
+		fs.dropHidden()
+	}
+	return fs
+}
+
+func newFieldMeta(e embeddedStruct, i int, tagName string) *fieldMeta {
+	sf := e.typ.Field(i)
+	m := &fieldMeta{field: &sf, parent: e.field, index: sf.Index, ambiguous: e.repeated}
+	if e.field != nil {
+		m.index = append(slices.Clone(e.field.index), i)
+	}
+	applyTag(m, tagName)
+	return m
+}
+
+// add records m under its key unless a shallower or, at the same depth, a tag-renamed field has that key.
+func (fs *structFields) add(m *fieldMeta) {
+	fs.list = append(fs.list, m)
+	old := fs.byKey[m.key]
+	fs.hidden = fs.hidden || old != nil || m.ambiguous
+	switch {
+	case old == nil:
+		fs.byKey[m.key] = m
+	case len(old.index) < len(m.index):
+	case old.renamed != m.renamed:
+		if m.renamed {
+			fs.byKey[m.key] = m
+		}
+	case m.parent != nil: // of two direct fields the first one wins
+		old.ambiguous = true
+	}
+}
+
+// dropHidden leaves only the fields their key reaches.
+func (fs *structFields) dropHidden() {
+	all := fs.list
+	fs.list = make([]*fieldMeta, 0, len(fs.byKey))
+	for _, m := range all {
+		wins := fs.byKey[m.key] == m
+		if wins && !m.ambiguous {
+			fs.list = append(fs.list, m)
+			continue
+		}
+		if wins {
+			delete(fs.byKey, m.key)
+		}
+		if m.required && m.parent != nil {
+			fs.lost = append(fs.lost, m)
+		}
+	}
+}
+
+// appendEmbedded adds the struct embedded by m, if any, to the structs of the next depth, each type once.
+func appendEmbedded(next []embeddedStruct, m *fieldMeta, repeated bool) []embeddedStruct {
+	if !canPromoteThrough(m.field) {
+		return next
+	}
+	typ := m.field.Type
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if typ.Kind() != reflect.Struct {
+		return next
+	}
+	if i := slices.IndexFunc(next, func(e embeddedStruct) bool { return e.typ == typ }); i >= 0 {
+		next[i].repeated = true
+		return next
+	}
+	return append(next, embeddedStruct{typ, m, repeated})
 }
 
 // canPromoteThrough reports whether fields promoted via sf can be set; reflect cannot allocate through an unexported embedded pointer.
 func canPromoteThrough(sf *reflect.StructField) bool {
 	return sf.Anonymous && (sf.IsExported() || sf.Type.Kind() != reflect.Pointer)
-}
-
-// parseNestedFields recursively collects promoted fields from an embedded struct.
-// If two embedded structs promote a field with the same name, the field is ambiguous
-// (per Go spec) and is excluded from the result — matching Go's own field resolution.
-func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string]*fieldMeta {
-	if typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
-	if typ.Kind() != reflect.Struct {
-		return nil
-	}
-	n := typ.NumField()
-	result := make(map[string]*fieldMeta, n)
-	// ambiguous tracks keys that appeared more than once (collision → skip).
-	ambiguous := make(map[string]bool)
-
-	for i := range n {
-		sf := typ.Field(i)
-		idx := make([]int, len(index)+1)
-		copy(idx, index)
-		idx[len(index)] = i
-		m := &fieldMeta{field: &sf, index: idx}
-		applyTag(m, tagName)
-		if m.ignored {
-			continue
-		}
-		if ambiguous[m.key] {
-			continue
-		}
-		if _, exists := result[m.key]; exists {
-			// Collision: mark ambiguous and remove the previously stored entry.
-			ambiguous[m.key] = true
-			delete(result, m.key)
-			continue
-		}
-		result[m.key] = m
-		if canPromoteThrough(&sf) {
-			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
-				if ambiguous[key] {
-					continue
-				}
-				if _, exists := result[key]; exists {
-					ambiguous[key] = true
-					delete(result, key)
-					continue
-				}
-				result[key] = detail
-				m.nestedFields = append(m.nestedFields, detail)
-			}
-		}
-	}
-	return result
 }
 
 // fieldByIndexInit traverses a nested field path, initialising nil pointers along the way.

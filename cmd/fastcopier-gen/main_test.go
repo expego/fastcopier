@@ -134,12 +134,19 @@ func TestClassifyType(t *testing.T) {
 
 // ── loadPackage + lookupStruct + matchFields integration ─────────────────────
 
-// makeTmpPkg writes src as "types.go" in a temp dir and returns the dir path.
+// makeTmpPkg writes src as "types.go" of a temp module "m" that also holds stubHid, and returns the module dir.
 func makeTmpPkg(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "types.go"), []byte(src), 0o644); err != nil {
-		t.Fatalf("writing temp file: %v", err)
+	if err := os.MkdirAll(filepath.Join(dir, "hid", "internal", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"go.mod": "module m\n\ngo 1.27\n", "types.go": src, "hid/hid.go": stubHid, "hid/internal/deep/deep.go": stubDeep,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatalf("writing temp file: %v", err)
+		}
 	}
 	return dir
 }
@@ -405,27 +412,6 @@ type Plain struct {
 	}
 }
 
-func TestGenerate_SameTypeShadowedKeyLeftToEngine(t *testing.T) {
-	var warn bytes.Buffer
-	old := warnOut
-	warnOut = &warn
-	defer func() { warnOut = old }()
-
-	dir := makeTmpPkg(t, "package mypkg\n\ntype S struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}\n")
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := lookupStruct(pkg.scope, "S")
-	out, err := generate(pkg, []typePair{{Dst: st, Src: st, SameType: true}})
-	if err != nil || out != nil {
-		t.Fatalf("generate = %q, %v; want nil output", out, err)
-	}
-	if !strings.Contains(warn.String(), "share one key") {
-		t.Errorf("warning = %q", warn.String())
-	}
-}
-
 // ── fastcopier tag semantics ──────────────────────────────────────────────────
 
 func TestGenerate_Tags(t *testing.T) {
@@ -511,13 +497,9 @@ func genWithWarnings(t *testing.T, src string, names ...string) (code, warnings 
 	warnOut = &buf
 	defer func() { warnOut = prev }()
 
-	var pairs []typePair
-	for _, n := range names {
-		tp := lookupStruct(pkg.scope, n)
-		if tp == nil {
-			t.Fatalf("type %q not found", n)
-		}
-		pairs = append(pairs, typePair{Dst: tp, Src: tp, SameType: true})
+	pairs, err := collectPairs(pkg, strings.Join(names, ","), "", "")
+	if err != nil {
+		t.Fatal(err)
 	}
 	out, err := generate(pkg, pairs)
 	if err != nil {
@@ -540,6 +522,10 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 		{"required in embedded value", "type B struct {\n\tA int `fastcopier:\",required\"`\n}\ntype T struct {\n\tB\n\tX int\n}", "required"},
 		{"exported embedded pointer", "type B struct{ A int }\ntype T struct {\n\t*B\n\tX int\n}", "embedded pointer"},
 		{"embedded pointer in embedded value", "type B struct{ A int }\ntype C struct{ *B }\ntype T struct {\n\tC\n\tX int\n}", "embedded pointer"},
+		{"generic", "type T[E any] struct{ A []E }", "generic type"},
+		{"own genrt", "type T struct{ A []int }\nfunc genrt() {}", "declares genrt"},
+		{"own copy", "type T struct{ A []int }\nfunc copy() {}", "cannot name copy"},
+		{"two fields with one key", "type T struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}", "share one key"},
 		{"unsafe pointer", "type T struct {\n\tA int\n\tP unsafe.Pointer\n}", "non-copyable"},
 		{"unsafe pointer in slice", "type T struct {\n\tP []unsafe.Pointer\n}", "non-copyable"},
 	}
@@ -553,6 +539,27 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 				t.Errorf("warning %q must name T and mention %q", warn, tc.reason)
 			}
 		})
+	}
+}
+
+// Only a type that does not resolve stops the generator: an outdated generated file must not.
+func TestGenerate_UnresolvedTypes(t *testing.T) {
+	for field, wantErr := range map[string]bool{
+		"later.T": true, "*later.T": true, "map[string][]later.T": true, "[2]In": true, "*Node": false,
+	} {
+		pkg, err := loadPackage(makeTmpPkg(t, "package mypkg\nimport \"m/later\"\n"+
+			"type In struct{ b later.T }\ntype Node struct{ Next *Node }\ntype T struct{ N []int; X "+field+" }\nvar old = CopyGoneToGone\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pairs, err := collectPairs(pkg, "T", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := generate(pkg, pairs)
+		if (err != nil) != wantErr || (out == nil) != wantErr || wantErr && !strings.Contains(err.Error(), "T: field X") {
+			t.Errorf("%s: want error %v, got %v and:\n%s", field, wantErr, err, out)
+		}
 	}
 }
 
@@ -587,25 +594,10 @@ type Outer struct {
 }
 
 func TestGenerate_CrossTypeDstOnlyRequiredSkipped(t *testing.T) {
-	pkg, err := loadPackage(makeTmpPkg(t, `package mypkg
-type Src struct{ ID int }
-type Dst struct {
-	ID   int
-	Code string `+"`fastcopier:\",required\"`"+`
-}
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	warnOut = &buf
-	defer func() { warnOut = os.Stderr }()
-	out, err := generate(pkg, []typePair{{Dst: lookupStruct(pkg.scope, "Dst"), Src: lookupStruct(pkg.scope, "Src")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), "CopySrcToDst") || !strings.Contains(buf.String(), "Dst") {
-		t.Errorf("Src->Dst must be skipped with a warning; out=%q warn=%q", out, buf.String())
+	code, warn := genCross(t, "package mypkg\ntype Src struct{ ID int }\n"+
+		"type Dst struct {\n\tID int\n\tCode string `fastcopier:\",required\"`\n}\n", "Src", "Dst")
+	if code != nil || !strings.Contains(warn, "Dst") {
+		t.Errorf("Src->Dst must be skipped with a warning; out=%q warn=%q", code, warn)
 	}
 }
 
@@ -613,9 +605,10 @@ func TestMatchFields_UnexportedEmbeddedPointerNotPromoted(t *testing.T) {
 	pkg, err := loadPackage(makeTmpPkg(t, `package mypkg
 type base struct{ ID int }
 type valBase struct{ Name string }
+type valAlias = valBase
 type T struct {
 	*base
-	valBase
+	valAlias
 	X int
 }
 `))
@@ -629,6 +622,24 @@ type T struct {
 	}
 	if strings.Join(got, ",") != "X,Name" {
 		t.Errorf("matched %v, want [X Name]: engine promotes through unexported value embeds only", got)
+	}
+}
+
+func TestMatchFields_WholeEmbeddedStructFirst(t *testing.T) {
+	pkg, err := loadPackage(makeTmpPkg(t, "package mypkg\n"+
+		"type Base struct{ ID, N int }\n"+
+		"type Other struct{ ID int }\n"+
+		"type Src struct {\n\tN int\n\tOther `fastcopier:\"Base\"`\n}\n"+
+		"type Dst struct {\n\tBase\n\tID int\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, fp := range matchFields(lookupStruct(pkg.scope, "Dst"), lookupStruct(pkg.scope, "Src")) {
+		got = append(got, fp.DstPath+"="+fp.SrcPath)
+	}
+	if want := "Base=Other,Base.N=N,ID=Other.ID"; strings.Join(got, ",") != want {
+		t.Errorf("matched %v, want %s", got, want)
 	}
 }
 
@@ -646,6 +657,9 @@ func TestGenerate_TagFlag(t *testing.T) {
 		if strings.Contains(code, "dst."+bad) {
 			t.Errorf("copier tag not honoured, found dst.%s:\n%s", bad, code)
 		}
+	}
+	if nested, _ := genWithWarnings(t, "package mypkg\ntype In struct{ A []int }\ntype T struct{ In In }", "T"); !strings.Contains(nested, `AcquireTaggedContext("copier")`) {
+		t.Errorf("a direct call must keep the tag:\n%s", nested)
 	}
 	if !strings.Contains(code, "dst.Keep = src.Keep") || !strings.Contains(code, "dst.Full = src.Full") {
 		t.Errorf("only the copier tag may drive matching:\n%s", code)
@@ -668,7 +682,7 @@ func TestGenerate_ChanAndFuncFieldsStayGenerated(t *testing.T) {
 
 func TestWriteOutput_NothingToGenerateRemovesStaleFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stale_gen.go")
-	if err := os.WriteFile(path, []byte("package x\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(generatedHeader+" DO NOT EDIT.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeOutput(path, nil); err != nil {
@@ -679,6 +693,59 @@ func TestWriteOutput_NothingToGenerateRemovesStaleFile(t *testing.T) {
 	}
 	if err := writeOutput(path, nil); err != nil {
 		t.Errorf("removing an absent file must not fail: %v", err)
+	}
+}
+
+func TestWriteOutput_KeepsHandWrittenFile(t *testing.T) {
+	for _, out := range [][]byte{nil, []byte("package x\n")} {
+		path := filepath.Join(t.TempDir(), "mine.go")
+		if err := os.WriteFile(path, []byte("package x\n// mine\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := writeOutput(path, out)
+		if err == nil || !strings.Contains(err.Error(), "not generated by fastcopier-gen") {
+			t.Errorf("out=%q: err = %v", out, err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != "package x\n// mine\n" {
+			t.Errorf("out=%q: file changed to %q", out, b)
+		}
+	}
+}
+
+func TestCheckFlags(t *testing.T) {
+	tests := []struct {
+		name, types, src, dst, tag, want string
+		rest                             []string
+	}{
+		{name: "ok types", types: "A,B", tag: "t"},
+		{name: "ok pair", src: "A", dst: "B", tag: "t"},
+		{name: "space splits args", types: "A,", tag: "t", rest: []string{"B"}, want: "quote"},
+		{name: "no names", types: ",", tag: "t", want: "no type names"},
+		{name: "empty tag", types: "A", want: "-tag"},
+		{name: "types and src", types: "A", src: "B", tag: "t", want: "cannot be combined"},
+		{name: "types and dst", types: "A", dst: "B", tag: "t", want: "cannot be combined"},
+		{name: "half pair", src: "A", tag: "t", want: "provide -types"},
+	}
+	for _, c := range tests {
+		t.Run(c.name, func(t *testing.T) {
+			err := checkFlags(c.types, c.src, c.dst, c.tag, c.rest)
+			if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("err = %v, want containing %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestCollectPairs_Errors(t *testing.T) {
+	pkg, err := loadPackage(makeTmpPkg(t, "package mypkg\ntype S struct{ X int }\ntype N int\ntype A = S\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"N": "not a struct", "Nope": "not found", "A": ""} {
+		_, err := collectPairs(pkg, name, "", "")
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: err = %v, want containing %q", name, err, want)
+		}
 	}
 }
 

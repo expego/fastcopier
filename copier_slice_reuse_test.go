@@ -100,9 +100,9 @@ func TestCopy_ReusesDstSliceArrayWhenItDoesNotOverlapSrc(t *testing.T) {
 	}
 }
 
-func mustCopy(t *testing.T, dst, src any) {
+func mustCopy(t *testing.T, dst, src any, opts ...Option) {
 	t.Helper()
-	if err := Copy(dst, src); err != nil {
+	if err := Copy(dst, src, opts...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -271,6 +271,23 @@ func TestCopy_DstSharingAnotherSliceIsNotWrittenThrough(t *testing.T) {
 			mustCopy(t, dst.Interface(), src.Interface())
 			for i := range fields {
 				assertInts(t, fields[i].Name, dst.Elem().Field(i).Interface().([]int), i)
+			}
+		}},
+		{"dst slice of an array field", func(t *testing.T) {
+			type node struct {
+				F    []int
+				Arr  [2]int
+				Kids []node
+				Note int `fastcopier:"-"`
+			}
+			src := node{F: []int{1, 2}, Arr: [2]int{8, 9}}
+			dst := node{F: src.Arr[:0]}
+			mustCopy(t, &dst, &src)
+			assertInts(t, "src.Arr and dst.F", append(src.Arr[:], dst.F...), 8, 9, 1, 2)
+			// src is an element of dst.Kids here, not a part of an array field, so Note is kept.
+			dst.Kids = []node{{Note: 5, Kids: []node{src}}}
+			if mustCopy(t, &dst, &dst.Kids[0]); dst.Kids[0].Note != 5 || dst.Kids[0].Arr != src.Arr {
+				t.Errorf("dst.Kids[0] = %+v, want Note 5 and Arr %v", dst.Kids[0], src.Arr)
 			}
 		}},
 		{"src passed by value", func(t *testing.T) {

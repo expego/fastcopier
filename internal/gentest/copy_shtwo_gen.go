@@ -18,7 +18,6 @@ func init() {
 // You may also call it directly for the lowest possible overhead.
 func CopyShTwoToShTwoFlat(dst *ShTwoFlat, src *ShTwo) error {
 	dst.ID = src.ShBase.ID
-	dst.Name = src.ShOther.Name
 	dst.Extra = src.ShOther.Extra
 	return nil
 }

@@ -76,10 +76,10 @@ func ctxCopyKeepBoxToKeepBox(dst *KeepBox, src *KeepBox, c *fastcopier.Context) 
 	if dst == src {
 		return nil
 	}
-	ov0 := cap(dst.S) > 0 && (genrt.SlicesOverlap(dst.S, src.S))
-	ovn0 := cap(dst.N) > 0 && (genrt.SlicesOverlap(dst.N, src.M[0].Kids) || genrt.SlicesOverlap(dst.N, src.M[1].Kids) || genrt.SlicesOverlap(dst.N, dst.M[0].Kids) || genrt.SlicesOverlap(dst.N, dst.M[1].Kids))
-	ovn1 := cap(dst.M[0].Kids) > 0 && (genrt.SlicesOverlap(dst.M[0].Kids, src.N) || genrt.SlicesOverlap(dst.M[0].Kids, src.M[1].Kids) || genrt.SlicesOverlap(dst.M[0].Kids, dst.N) || genrt.SlicesOverlap(dst.M[0].Kids, dst.M[1].Kids))
-	ovn2 := cap(dst.M[1].Kids) > 0 && (genrt.SlicesOverlap(dst.M[1].Kids, src.N) || genrt.SlicesOverlap(dst.M[1].Kids, src.M[0].Kids) || genrt.SlicesOverlap(dst.M[1].Kids, dst.N) || genrt.SlicesOverlap(dst.M[1].Kids, dst.M[0].Kids))
+	ov0 := cap(dst.S) > 0 && (genrt.SlicesOverlap(dst.S, src.S) || genrt.PointsInto(dst.S, dst, src))
+	ovn0 := cap(dst.N) > 0 && (genrt.SlicesOverlap(dst.N, src.M[0].Kids) || genrt.SlicesOverlap(dst.N, src.M[1].Kids) || genrt.SlicesOverlap(dst.N, dst.M[0].Kids) || genrt.SlicesOverlap(dst.N, dst.M[1].Kids) || genrt.PointsInto(dst.N, dst, src))
+	ovn1 := cap(dst.M[0].Kids) > 0 && (genrt.SlicesOverlap(dst.M[0].Kids, src.N) || genrt.SlicesOverlap(dst.M[0].Kids, src.M[1].Kids) || genrt.SlicesOverlap(dst.M[0].Kids, dst.N) || genrt.SlicesOverlap(dst.M[0].Kids, dst.M[1].Kids) || genrt.PointsInto(dst.M[0].Kids, dst, src))
+	ovn2 := cap(dst.M[1].Kids) > 0 && (genrt.SlicesOverlap(dst.M[1].Kids, src.N) || genrt.SlicesOverlap(dst.M[1].Kids, src.M[0].Kids) || genrt.SlicesOverlap(dst.M[1].Kids, dst.N) || genrt.SlicesOverlap(dst.M[1].Kids, dst.M[0].Kids) || genrt.PointsInto(dst.M[1].Kids, dst, src))
 	if from := src.S; from != nil {
 		skip, err := genrt.EnterSlice(c, src.S)
 		if err != nil {

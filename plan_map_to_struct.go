@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 )
@@ -11,6 +12,7 @@ import (
 type mapToStructPlan struct {
 	dstFields     map[string]mapField
 	requiredCount int
+	track         bool // values can lead back to this map without a pointer
 }
 
 // mapField is a dst field with its plan for the map's static value type; plan is nil when that failed to build.
@@ -22,6 +24,18 @@ type mapField struct {
 func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) error {
 	if !srcMap.IsValid() || srcMap.IsNil() {
 		return nil
+	}
+	if p.track && srcMap.Len() > 0 {
+		key := aggKeyOf(srcMap)
+		skip, err := ctx.enterAgg(key)
+		if err != nil {
+			return err
+		}
+		if skip {
+			dstStruct.SetZero()
+			return nil
+		}
+		defer ctx.leaveAgg(key)
 	}
 
 	dstStructType := dstStruct.Type()
@@ -76,15 +90,12 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			ErrTypeNonCopyable, srcType.Key(), srcType.Elem(), dstType)
 	}
 
-	dkKeys, mapDkDirect, dkInhKeys, mapDkInherited := parseStructFields(dstType, ctx.effectiveTagName())
-	p.dstFields = make(map[string]mapField, len(dkKeys)+len(dkInhKeys))
+	p.track = needsAggTrack(srcType.Elem())
+	dst := parseStructFields(dstType, ctx.effectiveTagName(), true)
+	p.dstFields = make(map[string]mapField, len(dst.list))
 
-	for _, key := range append(dkKeys, dkInhKeys...) {
-		dm := mapDkDirect[key]
-		if dm == nil || dm.field.Anonymous {
-			dm = mapDkInherited[key]
-		}
-		if dm == nil || dm.ignored || dm.done || dm.field.Anonymous || !dm.field.IsExported() {
+	for _, dm := range dst.list {
+		if !dm.field.IsExported() {
 			continue
 		}
 		// A build error is dropped here and returned by Copy if the map has the key.
@@ -94,19 +105,15 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			p.requiredCount++
 		}
 	}
+	for _, dm := range dst.lost {
+		if dst.byKey[dm.key] == nil {
+			return newRequiredFieldError(dstType, dm.key)
+		}
+	}
 	return nil
 }
 
 func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *fieldMeta) (plan, error) {
-	if scalarKinds&(1<<srcValType.Kind()) > 0 {
-		if srcValType == dm.field.Type {
-			return makeVal2FieldPlan(dm, nil), nil
-		}
-		if srcValType.ConvertibleTo(dm.field.Type) {
-			return makeVal2FieldPlan(dm, defaultConvertPlan), nil
-		}
-	}
-
 	cp, err := resolvePlan(ctx, dm.field.Type, srcValType)
 	if err != nil {
 		if !dm.required {
@@ -118,6 +125,9 @@ func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType
 		if _, isSkip := cp.(skipPlan); isSkip {
 			return nil, newRequiredFieldError(dstStructType, dm.key)
 		}
+	}
+	if cp == plan(defaultAssignPlan) {
+		cp = nil // a plain Set needs no call through the interface
 	}
 	return makeVal2FieldPlan(dm, cp), nil
 }
@@ -153,7 +163,7 @@ func (p *val2FieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 
 	if p.elem != nil {
 		if err = p.elem.Copy(dst, src, ctx); err != nil {
-			if p.required {
+			if p.required || errors.Is(err, ErrCircularReference) {
 				return err
 			}
 			return nil

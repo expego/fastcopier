@@ -33,7 +33,7 @@ func ptCopy(t *testing.T, opts ...Option) ptDst {
 
 func resolveDefault(t *testing.T, dst, src reflect.Type) plan {
 	t.Helper()
-	ctx := acquireContext()
+	ctx := acquireContext("")
 	defer releaseContext(ctx)
 	p, err := resolvePlan(ctx, dst, src)
 	if err != nil {
@@ -258,9 +258,10 @@ func TestPlanTable_ConcurrentFirstUseMatchesSequential(t *testing.T) {
 }
 
 func TestPlanTable_RegisterWhileCopying(t *testing.T) {
-	type src struct{ V int }
-	type dst struct{ V int }
-	key := customKey{dstType: reflectTypeOf[dst](), srcType: reflectTypeOf[src]()}
+	type flat struct{ V int }
+	type src struct{ F flat }
+	type dst struct{ F flat }
+	key := customKey{dstType: reflectTypeOf[flat](), srcType: reflectTypeOf[flat]()}
 	defer customRegistry.Delete(key)
 
 	var registered atomic.Bool
@@ -276,12 +277,12 @@ func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 				}
 				seen := registered.Load() // read before the copy: the registration already returned
 				var d dst
-				if err := Copy(&d, &src{V: 1}); err != nil {
+				if err := Copy(&d, &src{flat{1}}); err != nil {
 					t.Error(err)
 					return
 				}
-				if seen && d.V != 42 {
-					t.Errorf("copy started after RegisterCopier returned used the old plan (V=%d)", d.V)
+				if seen && d.F.V != 42 {
+					t.Errorf("copy started after RegisterCopier returned used the old plan (V=%d)", d.F.V)
 					return
 				}
 			}
@@ -289,14 +290,14 @@ func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 	}
 	for range 50 { // let the table fill with the reflection plan first
 		var d dst
-		_ = Copy(&d, &src{V: 1})
+		_ = Copy(&d, &src{flat{1}})
 	}
-	RegisterCopier(func(d *dst, s *src) error { d.V = 42; return nil })
+	RegisterCopier(func(d, _ *flat) error { d.V = 42; return nil })
 	registered.Store(true)
 	for range 2000 {
 		var d dst
-		if err := Copy(&d, &src{V: 1}); err != nil || d.V != 42 {
-			t.Fatalf("main goroutine: err=%v V=%d", err, d.V)
+		if err := Copy(&d, &src{flat{1}}); err != nil || d.F.V != 42 {
+			t.Fatalf("main goroutine: err=%v V=%d", err, d.F.V)
 		}
 	}
 	close(stop)

@@ -14,7 +14,9 @@ var errAny = errors.New("any error")
 func TestCopy_ErrorContract(t *testing.T) {
 	type PtrSrc struct{ V *int }
 	type ValDst struct{ V int }
-	type PtrDst struct{ V *int }
+	type PtrDst struct{ V *ValDst }
+	type PtrList struct{ L []*PtrList }
+	type ValList struct{ L []ValList }
 	type ReqDst struct {
 		Name  string
 		Email string `fastcopier:",required"`
@@ -34,6 +36,8 @@ func TestCopy_ErrorContract(t *testing.T) {
 	}
 	cycle := &Node{V: 5}
 	cycle.Next = cycle
+	listCycle := &PtrList{L: make([]*PtrList, 1)}
+	listCycle.L[0] = listCycle
 	one := 1
 
 	tests := []struct {
@@ -56,8 +60,14 @@ func TestCopy_ErrorContract(t *testing.T) {
 			return Copy(&ValDst{}, &PtrSrc{&one}, WithCopyBetweenPtrAndValue(false))
 		}, errAny},
 		{"value to ptr, ptr/value copy off", func() error {
-			return Copy(&PtrDst{}, &ValDst{7}, WithCopyBetweenPtrAndValue(false))
-		}, errAny},
+			return Copy(&PtrDst{}, &struct{ V ValDst }{}, WithCopyBetweenPtrAndValue(false))
+		}, ErrTypeNonCopyable},
+		{"scalar to ptr, ptr/value copy off", func() error { return Copy(new(*int), 1, WithCopyBetweenPtrAndValue(false)) }, ErrTypeNonCopyable},
+		{"scalar to ptr to itself", func() error { type P *P; return Copy(new(P), 1) }, ErrTypeNonCopyable},
+		{"chan to other chan", func() error { return Copy(new(chan int), make(chan string)) }, ErrTypeNonCopyable},
+		{"struct to ptr to itself", func() error { type P *P; return Copy(&struct{ V P }{}, &struct{ V ValDst }{}) }, ErrTypeNonCopyable},
+		{"map to ptr cycle", func() error { type P **P; return Copy(new(P), map[string]int{}) }, ErrTypeNonCopyable},
+		{"unhashable key behind ptr", func() error { return Copy(&map[IfaceSrc]int{}, map[*IfaceSrc]int{{V: []int{1}}: 1}) }, ErrTypeNonCopyable},
 		{"required dst missing", func() error { return Copy(&ReqDst{}, &struct{ Name string }{"x"}) }, ErrFieldRequireCopying},
 		{"required dst skipped as non-copyable", func() error {
 			return Copy(&ReqChanDst{}, &FnSrc{}, WithIgnoreNonCopyableTypes(true))
@@ -68,6 +78,7 @@ func TestCopy_ErrorContract(t *testing.T) {
 		{"cycle through interface", func() error {
 			return Copy(&struct{ V any }{}, &struct{ V any }{cycle})
 		}, ErrCircularReference},
+		{"cycle from pointers to values", func() error { return Copy(&ValList{}, listCycle) }, ErrCircularReference},
 		{"cycle via Clone", func() error { _, err := Clone(cycle); return err }, ErrCircularReference},
 		{"map to struct required missing", func() error {
 			return Copy(&ReqDst{}, map[string]any{"Name": "x"})
@@ -87,6 +98,41 @@ func TestCopy_ErrorContract(t *testing.T) {
 				t.Fatal("expected an error")
 			case tt.want != nil && tt.want != errAny && !errors.Is(err, tt.want):
 				t.Fatalf("got %v, want errors.Is %v", err, tt.want)
+			}
+		})
+	}
+}
+
+type ptrErr struct{ X int }
+
+func (*ptrErr) Error() string { return "ptrErr" }
+
+func TestCopy_InterfaceDstFit(t *testing.T) {
+	type one[T any] struct{ V T }
+	keep := errors.New("keep")
+	for name, tt := range map[string]struct {
+		dst, src any
+		fits     bool
+	}{
+		"struct":             {&one[error]{keep}, &one[ptrErr]{}, false},
+		"root":               {new(keep), &ptrErr{1}, false},
+		"pointer":            {&one[error]{keep}, &one[*ptrErr]{&ptrErr{1}}, true},
+		"pointer, no method": {&one[error]{keep}, &one[*int]{}, false},
+		"map":                {&one[error]{keep}, &one[map[string]int]{}, false},
+		"func":               {&one[error]{keep}, &one[func()]{}, false},
+		"dynamic":            {&one[error]{keep}, &one[any]{[]int{1}}, false},
+		"dynamic pointer":    {&one[error]{keep}, &one[any]{&ptrErr{1}}, true},
+		"slice elements":     {&[]error{}, &[]ptrErr{{1}}, false},
+		"map values":         {&map[string]error{}, &map[string]any{"V": 1}, false},
+		"struct to map":      {&map[string]error{}, &one[ptrErr]{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := Copy(tt.dst, tt.src); tt.fits != (err == nil) || !tt.fits && !errors.Is(err, ErrTypeNonCopyable) {
+				t.Fatalf("fits %v, got %v", tt.fits, err)
+			}
+			err := Copy(tt.dst, tt.src, WithIgnoreNonCopyableTypes(true))
+			if d, ok := tt.dst.(*one[error]); err != nil || ok && !tt.fits && d.V != keep {
+				t.Fatalf("ignored: got %v, %v", tt.dst, err)
 			}
 		})
 	}
@@ -323,6 +369,30 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 	dst := Dst{Ch: "keep"}
 	if err := Copy(&dst, &Src{make(chan int), 4}, WithIgnoreNonCopyableTypes(true)); err != nil || dst.Ch != "keep" || dst.N != 4 {
 		t.Fatalf("got %+v, %v", dst, err)
+	}
+	if err := Copy(&dst, &Src{}); !errors.Is(err, ErrTypeNonCopyable) {
+		t.Fatalf("option leaked into the next default call: %v", err)
+	}
+}
+
+func TestCopy_ScalarToPointer(t *testing.T) {
+	type MyStr string
+	one, zero, i64, yes, str, old, kept := 1, 0, int64(1), true, MyStr("s"), 5, 5
+	pOne := &one
+	for _, tt := range []struct{ dst, src, want any }{
+		{new(*int), 1, &one}, {new(*int), 0, &zero}, {new(**int), 1, &pOne}, {new(*int64), 1, &i64}, {new(*MyStr), "s", &str}, {new(*bool), true, &yes},
+		{&struct{ V *int }{&old}, struct{ V int }{1}, struct{ V *int }{&one}}, {new([]*int), []int{1, 0}, []*int{&one, &zero}},
+		{&struct{ V *int64 }{}, map[string]int{"V": 1}, struct{ V *int64 }{&i64}}, {&struct{ V *MyStr }{}, map[string]any{"V": "s"}, struct{ V *MyStr }{&str}},
+		{&struct{ V *s2mInner }{&s2mInner{1}}, struct{ V int }{2}, struct{ V *s2mInner }{&s2mInner{1}}}, // ignored, not replaced
+	} {
+		mustCopy(t, tt.dst, tt.src, WithIgnoreNonCopyableTypes(true))
+		if got := reflect.ValueOf(tt.dst).Elem().Interface(); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%T to %T: got %+v, want %+v", tt.src, tt.want, got, tt.want)
+		}
+	}
+	d := struct{ A, B *int }{&kept, &kept}
+	if err := Merge(&d, struct{ A, B int }{7, 0}); err != nil || d.A != &kept || d.B != &kept || kept != 7 || old != 5 {
+		t.Errorf("Merge must write 7 through A and skip the zero B: %v, kept = %d, old = %d", err, kept, old)
 	}
 }
 

@@ -10,23 +10,21 @@ import (
 // ── Struct → Struct ───────────────────────────────────────────────────────────
 
 // structPlan copies one struct to another field by field, or whole with its reference fields fixed up.
-// The parsed field maps stay for Inspect; they are read-only after init.
+// The parsed fields stay for Inspect; they are read-only after init.
 type structPlan struct {
-	tagName      string
-	fields       []*fieldPlan
-	deepFields   []*fieldPlan
-	dstSlices    []sliceField
-	srcSlices    []sliceField
-	hasArrays    bool // dst has slices in array fields
-	detachAll    bool // array fields hold too many slices to look for shared ones
-	assignWhole  bool
-	freshOK      bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
-	pure         bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
-	dynFresh     bool // freshOK, and dst may be judged fresh at run time from its slice capacities
-	srcDirect    map[string]*fieldMeta
-	srcInherited map[string]*fieldMeta
-	dstDirect    map[string]*fieldMeta
-	dstInherited map[string]*fieldMeta
+	tagName     string
+	fields      []*fieldPlan
+	deepFields  []*fieldPlan
+	dstSlices   []sliceField
+	srcSlices   []sliceField
+	hasArrays   bool // dst has slices in array fields
+	holdsArray  bool // dst or src has array fields, whose memory a dst slice can point into
+	detachAll   bool // array fields hold too many slices to look for shared ones
+	assignWhole bool
+	freshOK     bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
+	pure        bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
+	dynFresh    bool // freshOK, and dst may be judged fresh at run time from its slice capacities
+	src, dst    structFields
 }
 
 func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -122,13 +120,12 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
-	var dstDirectKeys, dstInhKeys, srcDirectKeys, srcInhKeys []string
-	dstDirectKeys, p.dstDirect, dstInhKeys, p.dstInherited = parseStructFields(dstType, p.tagName)
-	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
+	p.dst = parseStructFields(dstType, p.tagName, false)
+	p.src = parseStructFields(srcType, p.tagName, false)
 
-	p.fields = make([]*fieldPlan, 0, len(dstDirectKeys)+len(dstInhKeys))
-	p.dstSlices = collectSlices(dstType, nil, false, nil)
-	p.srcSlices = collectSlices(srcType, nil, false, nil)
+	p.fields = make([]*fieldPlan, 0, len(p.dst.list))
+	p.dstSlices = collectSlices(dstType, nil, false, nil, &p.holdsArray)
+	p.srcSlices = collectSlices(srcType, nil, false, nil, &p.holdsArray)
 	inArray, outside := func(f sliceField) bool { return f.inArray }, func(f sliceField) bool { return !f.inArray }
 	p.hasArrays = slices.ContainsFunc(p.dstSlices, inArray)
 	p.detachAll = p.hasArrays && len(p.dstSlices) > arraySlicesMax ||
@@ -144,8 +141,14 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 		!typeHasTag(dstType, p.tagName, make(map[reflect.Type]bool)) && !p.hasArrays)
 	p.pure = true
 
-	for _, key := range append(srcDirectKeys, srcInhKeys...) {
-		if err := p.initField(ctx, dstType, srcType, key); err != nil {
+	for _, sm := range p.src.list {
+		if err := p.initField(ctx, dstType, srcType, sm.key); err != nil {
+			return err
+		}
+	}
+
+	if whole && p.dst.hidden {
+		if err := p.addHiddenFields(ctx, dstType, nil); err != nil {
 			return err
 		}
 	}
@@ -153,17 +156,20 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dynFresh = p.freshOK && (p.assignWhole || p.pure)
 	p.pure = p.assignWhole || p.pure
 
-	for _, dstFields := range []map[string]*fieldMeta{p.dstDirect, p.dstInherited} {
-		for _, dm := range dstFields {
-			if !dm.done && dm.required {
-				return newRequiredFieldError(dstType, dm.field.Name)
-			}
+	for _, dm := range p.dst.list {
+		if dm.required && !dm.isCopied() {
+			return newRequiredFieldError(dstType, dm.field.Name)
+		}
+	}
+	for _, dm := range p.dst.lost {
+		if !whole && !dm.isCopied() {
+			return newRequiredFieldError(dstType, dm.field.Name)
 		}
 	}
 	return nil
 }
 
-// initField plans the copy of one src field key, skipping masked, ignored or unexported pairs.
+// initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
 func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key string) error {
 	if ctx.fieldMask != nil {
 		if _, ok := ctx.fieldMask[key]; !ok {
@@ -171,14 +177,18 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		}
 	}
 
-	sm := lookupField(p.srcDirect, p.srcInherited, key)
-	if sm == nil || sm.ignored || sm.done || !sm.field.IsExported() {
+	sm, dm := p.src.byKey[key], p.dst.byKey[key]
+	if sm == nil || !sm.field.IsExported() {
 		return nil
 	}
-
-	dm := lookupField(p.dstDirect, p.dstInherited, key)
-	if dm == nil || dm.ignored || dm.done || !dm.field.IsExported() {
-		if sm.required {
+	if dm != nil && dm.parent != nil {
+		// Copied whole, the embedded struct would overwrite its promoted fields, so it goes first.
+		if err := p.initField(ctx, dstType, srcType, dm.parent.key); err != nil {
+			return err
+		}
+	}
+	if dm == nil || dm.isMatched() || !dm.field.IsExported() {
+		if sm.required && !sm.isCopied() {
 			return newRequiredFieldError(srcType, sm.field.Name)
 		}
 		return nil
@@ -192,8 +202,36 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	if p.freshOK && fp.elem != nil {
 		p.addDeepField(fp, dm.field.Type)
 	}
-	dm.markDone()
-	sm.markDone()
+	dm.setCopied(sm.field.Type, p.tagName)
+	sm.setCopied(dm.field.Type, p.tagName)
+	return nil
+}
+
+// addHiddenFields plans the exported fields no key reaches (shadowed, ambiguous); a whole Set already copied the flat ones.
+func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int) error {
+	for i := range t.NumField() {
+		sf, index := t.Field(i), append(slices.Clone(parent), i)
+		planned := func(fp *fieldPlan) bool { return slices.Equal(fp.dstIndex, index) }
+		switch {
+		case p.assignWhole && ctx.plainFlat(sf.Type) || slices.ContainsFunc(p.fields, planned):
+		case sf.IsExported():
+			m := &fieldMeta{field: &sf, index: index}
+			applyTag(m, p.tagName)
+			fp, err := p.buildFieldPlan(ctx, t, t, m, m)
+			if err != nil {
+				return err
+			}
+			if p.assignWhole {
+				p.addDeepField(fp, sf.Type)
+			} else {
+				p.fields = append(p.fields, fp)
+			}
+		case sf.Anonymous && sf.Type.Kind() == reflect.Struct:
+			if err := p.addHiddenFields(ctx, sf.Type, index); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -242,44 +280,44 @@ func hasUnexported(t reflect.Type) bool {
 	return false
 }
 
-// isOpaqueStruct reports whether t is a struct with fields, all of them unexported.
-func isOpaqueStruct(t reflect.Type) bool {
-	if t.NumField() == 0 {
-		return false
-	}
+// isOpaqueStruct reports whether t is a struct with fields, none of them exported or promoted from an embedded struct.
+func isOpaqueStruct(t reflect.Type) bool { return t.NumField() > 0 && !hasSettableField(t) }
+
+func hasSettableField(t reflect.Type) bool {
 	for field := range t.Fields() {
-		if field.IsExported() {
-			return false
+		if field.IsExported() || field.Anonymous && field.Type.Kind() == reflect.Struct && hasSettableField(field.Type) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // typeHasTag reports whether t, looking through pointers and arrays, has a struct field carrying tagName.
-func typeHasTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) bool {
-	return findTag(t, tagName, false, visiting)
+func typeHasTag(t reflect.Type, tagName string, seen map[reflect.Type]bool) bool {
+	return findTag(t, tagName, false, seen)
 }
 
 // typeHasSkipTag reports whether t, looking through pointers and arrays, has a field tagged to be skipped.
-func typeHasSkipTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) bool {
-	return findTag(t, tagName, true, visiting)
+func typeHasSkipTag(t reflect.Type, tagName string, seen map[reflect.Type]bool) bool {
+	return findTag(t, tagName, true, seen)
 }
 
-func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect.Type]bool) bool {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Array {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct || visiting[t] {
+// findTag searches each type once: seen keeps finished types too, as paths between types can be exponentially many.
+func findTag(t reflect.Type, tagName string, skipOnly bool, seen map[reflect.Type]bool) bool {
+	isStruct := t.Kind() == reflect.Struct
+	if !isStruct && t.Kind() != reflect.Pointer && t.Kind() != reflect.Array || seen[t] {
 		return false
 	}
-	visiting[t] = true
-	defer delete(visiting, t)
+	seen[t] = true
+	if !isStruct {
+		return findTag(t.Elem(), tagName, skipOnly, seen)
+	}
 
 	for field := range t.Fields() {
 		if v, ok := field.Tag.Lookup(tagName); ok && (!skipOnly || strings.Split(v, ",")[0] == "-") {
 			return true
 		}
-		if findTag(field.Type, tagName, skipOnly, visiting) {
+		if findTag(field.Type, tagName, skipOnly, seen) {
 			return true
 		}
 	}
@@ -289,16 +327,11 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect
 func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (*fieldPlan, error) {
 	df, sf := dm.field, sm.field
 
-	// Same type and flat: a direct Set is a correct deep copy, no inner plan needed.
+	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
 	if sf.Type == df.Type &&
-		isFlatType(sf.Type) &&
+		ctx.plainFlat(sf.Type) &&
 		!typeHasTag(sf.Type, p.tagName, make(map[reflect.Type]bool)) {
 		return makeFieldPlan(dm, sm, nil), nil
-	}
-	if scalarKinds&(1<<sf.Type.Kind()) > 0 {
-		if sf.Type.ConvertibleTo(df.Type) {
-			return makeFieldPlan(dm, sm, defaultConvertPlan), nil
-		}
 	}
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)

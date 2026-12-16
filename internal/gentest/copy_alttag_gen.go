@@ -6,18 +6,31 @@ package gentest
 
 import (
 	fastcopier "github.com/expego/fastcopier"
+	"github.com/expego/fastcopier/genrt"
 )
 
+const _ = genrt.V1
+
 func init() {
-	fastcopier.RegisterTaggedCopier(CopyAltTagSrcToAltTagDst, "copier")
+	genrt.RegisterTaggedContextCopier(ctxCopyAltTagSrcToAltTagDst, "copier")
 }
 
 // CopyAltTagSrcToAltTagDst copies src into dst with zero reflection overhead.
-// It is auto-registered with fastcopier.RegisterTaggedCopier so that
+// It is auto-registered with genrt.RegisterTaggedContextCopier so that
 // fastcopier.Copy(&dst, &src) routes here automatically.
 // You may also call it directly for the lowest possible overhead.
 func CopyAltTagSrcToAltTagDst(dst *AltTagDst, src *AltTagSrc) error {
+	c := genrt.AcquireTaggedContext("copier")
+	err := ctxCopyAltTagSrcToAltTagDst(dst, src, c)
+	genrt.ReleaseContext(c)
+	return err
+}
+
+func ctxCopyAltTagSrcToAltTagDst(dst *AltTagDst, src *AltTagSrc, c *fastcopier.Context) error {
 	dst.Name = src.Full
 	dst.Plain = src.Plain
+	if err := genrt.CopyInto(c, &dst.In, &src.In); err != nil {
+		return err
+	}
 	return nil
 }

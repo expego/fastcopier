@@ -41,12 +41,11 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			ErrTypeNonCopyable, srcType, mapKeyType, mapValType)
 	}
 
-	srcDirectKeys, mapSrcDirect, srcInhKeys, mapSrcInherited := parseStructFields(srcType, ctx.effectiveTagName())
-	p.fields = make([]*field2MapPlan, 0, len(srcDirectKeys)+len(srcInhKeys))
+	src := parseStructFields(srcType, ctx.effectiveTagName(), true)
+	p.fields = make([]*field2MapPlan, 0, len(src.list))
 
-	for _, key := range append(srcDirectKeys, srcInhKeys...) {
-		sm := lookupField(mapSrcDirect, mapSrcInherited, key)
-		if sm == nil || sm.ignored || sm.done || sm.field.Anonymous || !sm.field.IsExported() {
+	for _, sm := range src.list {
+		if !sm.field.IsExported() {
 			continue
 		}
 
@@ -55,7 +54,6 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			return err
 		}
 		p.fields = append(p.fields, fp)
-		sm.markDone()
 	}
 	return nil
 }
@@ -73,25 +71,16 @@ func (p *structToMapPlan) buildFieldPlan(
 		mapKey = mapKey.Convert(mapKeyType)
 	}
 
-	if scalarKinds&(1<<sf.Type.Kind()) > 0 {
-		if sf.Type == mapValType {
-			return makeField2MapPlan(sm, mapKey, nil), nil
-		}
-		if sf.Type.ConvertibleTo(mapValType) {
-			return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: defaultConvertPlan}), nil
-		}
-	}
-
-	cp, err := resolvePlan(ctx, mapValType, sf.Type)
+	entry, err := newMapEntryPlan(ctx, mapValType, sf.Type)
 	if err != nil {
 		return nil, err
 	}
-	if ctx.IgnoreNonCopyableTypes && sm.required {
-		if _, isSkip := cp.(skipPlan); isSkip {
+	if ctx.IgnoreNonCopyableTypes && sm.required && entry != nil {
+		if _, isSkip := entry.elem.(skipPlan); isSkip {
 			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
-	return makeField2MapPlan(sm, mapKey, &mapEntryPlan{dstType: mapValType, elem: cp}), nil
+	return makeField2MapPlan(sm, mapKey, entry), nil
 }
 
 func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) *field2MapPlan {

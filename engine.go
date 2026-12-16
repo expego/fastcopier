@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"reflect"
+	"slices"
 	"sync"
 	"unsafe"
 )
@@ -247,6 +248,28 @@ func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool)
 	return p.(plan), true
 }
 
+// plainFlat reports whether one Set copies a t-to-t pair: t is flat and no registered copier applies to it or inside it.
+// It is checked at every plan build and not remembered by type, as a copier can be registered at any time.
+func (ctx *Context) plainFlat(t reflect.Type) bool {
+	if !isFlatType(t) || !customRegistry.flat.Load() {
+		return isFlatType(t)
+	}
+	if _, ok := registeredPlanFor(ctx, t, t); ok {
+		return false
+	}
+	switch t.Kind() { //nolint:exhaustive
+	case reflect.Array:
+		return ctx.plainFlat(t.Elem())
+	case reflect.Struct:
+		for field := range t.Fields() {
+			if (field.IsExported() || field.Anonymous) && !ctx.plainFlat(field.Type) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
 		return p, nil
@@ -259,19 +282,24 @@ func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) 
 
 	dstKind, srcKind := dstType.Kind(), srcType.Kind()
 
-	// Scalars and funcs — no caching needed (stateless singletons).
-	if scalarKinds&(1<<srcKind) > 0 {
+	// Scalars and funcs — no caching needed (stateless singletons), except for the pointer a value is put behind.
+	scalar := scalarKinds&(1<<srcKind) > 0
+	if scalar && (dstKind != reflect.Pointer || !ctx.CopyBetweenPtrAndValue) {
 		return resolveScalarPlan(ctx, dstType, srcType)
 	}
 
 	// Channel: share reference.
-	if srcKind == reflect.Chan && dstKind == reflect.Chan {
+	if srcKind == reflect.Chan && dstKind == reflect.Chan && srcType.AssignableTo(dstType) {
 		return defaultChanPlan, nil
 	}
 
-	// Interface dst / src: stateless plans that dispatch at run time.
+	// Interface dst / src: plans that dispatch at run time.
 	if dstKind == reflect.Interface {
-		return &ifaceDstPlan{}, nil
+		fits := srcType.AssignableTo(dstType)
+		if !fits && srcKind != reflect.Interface {
+			return nonCopyable(ctx, dstType, srcType)
+		}
+		return &ifaceDstPlan{check: !fits}, nil
 	}
 	if srcKind == reflect.Interface {
 		return &ifaceSrcPlan{}, nil
@@ -282,6 +310,10 @@ func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) 
 		ctx.low = min(ctx.low, b.low)
 		if b.plan != nil {
 			return b.plan, nil
+		}
+		toValue := func(q pendingPlan) bool { return q.key.dstType.Kind() != reflect.Pointer }
+		if srcKind != reflect.Pointer && !slices.ContainsFunc(ctx.pending[i:], toValue) {
+			return nonCopyable(ctx, dstType, srcType) // type P *P never ends in a value
 		}
 		return &deferredPlan{dstType: dstType, srcType: srcType}, nil
 	}
@@ -357,6 +389,9 @@ func resolveScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error
 		return defaultAssignPlan, nil
 	}
 	if srcType.ConvertibleTo(dstType) {
+		if dstType.Kind() == reflect.Interface && !ctx.plainFlat(srcType) {
+			return &ifaceDstPlan{}, nil
+		}
 		return defaultConvertPlan, nil
 	}
 	return nonCopyable(ctx, dstType, srcType)
@@ -372,7 +407,11 @@ func newPointerPlan(ctx *Context, key planKey, dstKind, srcKind reflect.Kind) (p
 	case srcKind == reflect.Pointer:
 		return initPlan(ctx, key, &derefPlan{})
 	default:
-		return initPlan(ctx, key, &addrPlan{})
+		p := &addrPlan{}
+		if err := p.init(ctx, key.dstType, key.srcType); err != nil || p.elem == plan(defaultSkipPlan) {
+			return p.elem, err // a skipped value must not leave a pointer to nothing
+		}
+		return p, nil
 	}
 }
 
@@ -385,7 +424,7 @@ func newStructPlan(ctx *Context, key planKey) (plan, error) {
 	}
 	// A flat type has no heap-allocated fields, so one Set is a correct deep copy.
 	// Merge, WithFields and tags decide per field, so they cannot use it.
-	if dstType == srcType && isFlatType(srcType) &&
+	if dstType == srcType && ctx.plainFlat(srcType) &&
 		ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
 		ctx.fieldMask == nil &&
 		!typeHasTag(srcType, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {

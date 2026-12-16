@@ -155,7 +155,7 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 type aggKey struct {
 	ptr  uintptr
 	n    int
-	kind reflect.Kind
+	elem uintptr // element size: an array inside the first element shares its address and can match its length
 }
 
 // enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
@@ -327,6 +327,11 @@ type addrPlan struct {
 }
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	// A map that closes a cycle is cut here, so that dst gets nil and not a pointer to an empty value.
+	if src.Kind() == reflect.Map && ctx.CircularRef == CircularRefSkip && ctx.aggOnPath(aggKeyOf(src)) {
+		dst.SetZero()
+		return nil
+	}
 	if !dst.IsNil() && ctx.SkipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
@@ -425,7 +430,9 @@ func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 // ifaceDstPlan copies a concrete src into an interface dst (clones the value first).
-type ifaceDstPlan struct{}
+type ifaceDstPlan struct {
+	check bool // src is an interface type whose values may not implement dst's
+}
 
 func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
@@ -439,6 +446,10 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		}
 	}
 	srcType := src.Type()
+	if p.check && !srcType.AssignableTo(dst.Type()) {
+		_, err := nonCopyable(ctx, dst.Type(), srcType)
+		return err
+	}
 	cloned := reflect.New(srcType).Elem()
 	plan, err := resolvePlan(ctx, srcType, srcType)
 	if err != nil {
@@ -452,5 +463,5 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func aggKeyOf(v reflect.Value) aggKey {
-	return aggKey{ptr: v.Pointer(), n: v.Len(), kind: v.Kind()}
+	return aggKey{ptr: v.Pointer(), n: v.Len(), elem: v.Type().Elem().Size()}
 }

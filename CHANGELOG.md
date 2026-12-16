@@ -8,6 +8,58 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-16
+
+**Generated files must be regenerated with v0.1.2:** upgrade the library and `fastcopier-gen` together, then run `go generate`. Files from v0.1.0 and v0.1.1 still compile, but their copiers keep the old behaviour, except where noted below.
+
+### Changed
+- **Fields of embedded structs are now found by Go's own rules, so some copies give a different result.** The shallowest field with a key wins; when two embedded structs at the same depth promote the same key, neither is copied (before, the last one won). At the same depth a tag-renamed field still beats a plain one.
+
+  ```go
+  type Base struct{ ID int }
+  type Mid struct { Base; ID int }
+  type Other struct{ ID int }
+
+  Copy(&struct{ ID int }{}, struct{ Mid }{Mid{Base{1}, 2}})             // before: 0, now: 2 (Mid.ID)
+  Copy(&struct{ ID int }{}, struct{ Base; Other }{Base{1}, Other{2}})   // before: 2, now: 0 (ambiguous)
+  Copy(&struct{ Base Base; ID int }{}, struct{ Base }{Base{1}})         // before: {{1} 0}, now: {{1} 1}
+  ```
+
+  An ambiguous field tagged `required` in `dst` is an error. To copy one of two ambiguous fields, tag the other with `fastcopier:"-"` or declare the field in the outer struct.
+- An embedded struct that matches as a whole is always copied before its promoted fields, so the result no longer depends on map iteration order or declaration order. Promoted fields it does not fill are copied by their own key.
+- Copying between a struct and a map ignores the name of an embedded struct, so it no longer hides a promoted field of the same name.
+- **Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle.** Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`, and a map that contains itself (`m["Next"] = m`) overflowed the stack and killed the process. With `CircularRefSkip` such a map becomes a nil pointer (a zero struct where `dst` holds the struct by value). Values of a type that does not fit their field are still skipped without an error.
+- **Some type pairs now return `ErrTypeNonCopyable`**, or are skipped with `WithIgnoreNonCopyableTypes(true)`, where a copy used to panic or overflow the stack: a value to an interface it does not implement (`S` to `io.Reader`), to a channel of another type, to a pointer type that leads only to itself (`type P *P`), or to a map key it makes unhashable. Where the static types decide it, this also applies when the value is nil or empty; such copies used to succeed.
+- **`fastcopier-gen` now fails in cases it used to accept**, and leaves the output file as it is:
+  - `-out` names an existing file that it did not generate. Before, it overwrote the file, or deleted it when nothing could be generated.
+  - Left-over arguments (`-types=Foo, Bar`: quote the value), `-types` with no names, an empty `-tag`, and `-types` together with `-src` or `-dst`.
+  - A field has a type that does not resolve (for example from a package that does not build yet). Before, it assigned such a field directly, so the copy shared its slices with `src`.
+- `Inspect` lists `Skipped` in declaration order, shallowest first (before, the order was random), and no longer lists promoted fields that are copied with their embedded struct.
+- Docs: install the generator with `go get -tool` and run it with `go tool fastcopier-gen`; `go run ...@version` fails when the library is already in the module cache.
+
+### Fixed
+
+Library:
+- A registered copier is now called wherever the reflection engine copies its type pair. Before, it was ignored below the root for a type without slices, maps or pointers (`type Money struct{ Amt int }`) in a field, slice or array, and for scalars (`type Cents int`, to itself or to `int`) in fields, slices, maps and between structs and maps. Generated copiers still assign such values directly.
+- A scalar, string or func now copies to a pointer (`int` to `*int`, `string` to `*MyString`), as `WithCopyBetweenPtrAndValue`, on by default, promises; before, this was `ErrTypeNonCopyable`. The pointer is always new, also for a zero value (`0` gives a pointer to 0, not nil); `Merge` writes through an existing pointer and skips zero fields. Conversions are those of the plain types, so `int` to `*string` gives a one-character string, as `int` to `string` does.
+- `Copy` and `Clone` no longer share slices, maps and pointers with `src` in two kinds of struct: one whose only exported fields are promoted from an unexported embedded struct (`type T struct{ base }`), and one copied as a whole in which an exported field is hidden by another with the same key or name. `Merge` and `WithFields` now treat the first kind field by field; before, they replaced the whole value.
+- `Copy` and `Clone` between values of one type now copy every field when two fields have the same tag key and the struct holds slices. Before, the second field was left as it was in `dst`.
+- A copy no longer writes into `src` or mixes up `dst` when a `dst` slice points into an array field of either struct (`dst.F = src.Arr[:0]`), nested structs included. Regenerated copiers make the same check.
+- With `WithIgnoreNonCopyableTypes(true)`, a value that does not fit behind a pointer (a struct to `*int`) now leaves `dst` as it was. Before, `dst` got a pointer to a zero value.
+- The first copy of a type no longer hangs when a struct field holds a pointer type that leads back to itself (`type A [2]*A`, `type P *P`) or a struct embeds a pointer to itself, directly or through another struct (`type T struct{ *T; X int }`). It is also no longer exponentially slow when many struct types point at each other.
+- A slice that holds a slice of its own first element's array (`a[0].S = a[0].Raw[:]`) is no longer reported as a cycle, or cut with `CircularRefSkip`, when both have the same length. This also reaches existing generated files.
+
+`fastcopier-gen`:
+- The fields of a struct embedded through an alias (`type A = Base; type T struct{ A }`) are promoted. Before, they were silently left out.
+- Numeric conversions give the engine's result, also for large `int64` to `float32` and for a float that is negative or too large for the integer type.
+- A nested struct left to the engine no longer writes into `src` through a `dst` slice in a field hidden by another with the same key.
+- A copier generated with `-tag` and called directly now passes that tag key on to the engine for the fields it leaves to it. When the key is not the default one (`SetDefaultTagName`), such a call builds its copy plan each time, like `Copy` with `WithTagName`.
+- Generated files compile when they import two packages with the same name or one named like an identifier of your package (the import gets a number), and when `-types` lists a type twice.
+- Type pairs whose copier would have to name something it cannot (an unexported type or field, or an `internal` package, of another package, a generic type without type arguments, a type named like a variable of the generated code) are left to the engine with a warning. Before, the generated file did not compile.
+- A `string` field matched with an array field no longer crashes the generator; the pair is left to the engine with a warning.
+- `-out` with an absolute path now writes there; before, it was joined to the package directory. The output is written through a temporary file.
+- `-types` accepts an alias of a struct, and says "not a struct" instead of "not found" for other types.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed
@@ -107,6 +159,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-[Unreleased]: https://github.com/expego/fastcopier/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/expego/fastcopier/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/expego/fastcopier/releases/tag/v0.1.2
 [0.1.1]: https://github.com/expego/fastcopier/releases/tag/v0.1.1
 [0.1.0]: https://github.com/expego/fastcopier/releases/tag/v0.1.0

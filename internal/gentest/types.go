@@ -34,7 +34,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=CycKid,CycTree -out=copy_cycagg_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=ShSame -out=copy_shsame_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvLeaf,OvSlices -out=copy_ovslices_gen.go
-//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvNestInner,OvNestOuter,OvNestEngine,OvNestArr -out=copy_ovnest_gen.go
+//go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=OvNestInner,OvNestOuter,OvNestEngine,OvNestArr,OvArr -out=copy_ovnest_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=NvIn,NvOut,SkIn,SkOut,RuIn,RuOut,TwoBuf -out=copy_ovnest2_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=PtrKinds -out=copy_ptrkinds_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=MapKeys -out=copy_mapkeys_gen.go
@@ -175,6 +175,13 @@ type AltTagSrc struct {
 	Full   string `copier:"Name"`
 	Hidden int    `copier:"-"`
 	Plain  int
+	In     AltTagIn
+}
+
+// AltTagIn has no copier of its own, so the generated one hands it to the engine.
+type AltTagIn struct {
+	A int
+	B int `copier:"-"`
 }
 
 // AltTagDst receives Name from AltTagSrc.Full under the copier tag.
@@ -182,6 +189,7 @@ type AltTagDst struct {
 	Name   string
 	Hidden int
 	Plain  int
+	In     AltTagIn
 }
 
 // Level is a named integer; converting it to int is a plain Go conversion.
@@ -193,6 +201,9 @@ type ConvSrc struct {
 	Ratio int
 	Level Level
 	Label string `fastcopier:"Name"`
+	Big   int64
+	Neg   float64
+	Huge  float64
 }
 
 // ConvDst receives ConvSrc through numeric conversions and a tag rename.
@@ -201,6 +212,9 @@ type ConvDst struct {
 	Ratio float64
 	Level int
 	Name  string
+	Big   float32
+	Neg   uint8
+	Huge  int32
 }
 
 // StrSrc/StrDst: the engine turns an int into a rune string, so the pair is left to reflection.
@@ -221,7 +235,7 @@ type SliceSrc struct{ Vals []int }
 // SliceDst holds converted elements.
 type SliceDst struct{ Vals []int64 }
 
-// ValPtrSrc/ValPtrDst: the engine rejects int -> *int in a struct field, so the pair is left to reflection.
+// ValPtrSrc/ValPtrDst: the generator leaves int -> *int in a struct field to the engine.
 type ValPtrSrc struct{ N int }
 
 // ValPtrDst cannot receive a plain value.
@@ -348,6 +362,15 @@ type OvNestArr struct {
 	F    []int
 	In   [2]OvNestInner
 	R, S [][]int
+}
+
+// OvArr has array fields that its slices can point into.
+type OvArr struct {
+	F      []int
+	In     OvNestInner
+	Arr    [2]int
+	Plain  OvNestPlain
+	Matrix [2]struct{ Row [2]int }
 }
 
 // NvIn has a slice the copy skips by tag; NvOut has enough slices that its own overlap checks pass

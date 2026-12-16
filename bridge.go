@@ -13,10 +13,10 @@ func init() {
 	genbridge.CopyInto = copyInto
 	genbridge.EnterPtr = enterPtr
 	genbridge.LeavePtr = leavePtr
-	genbridge.EnterAgg = func(c *Context, ptr uintptr, n int, kind reflect.Kind) (bool, error) {
-		return c.enterAgg(aggKey{ptr, n, kind})
+	genbridge.EnterAgg = func(c *Context, ptr uintptr, n int, elem uintptr) (bool, error) {
+		return c.enterAgg(aggKey{ptr, n, elem})
 	}
-	genbridge.LeaveAgg = func(c *Context, ptr uintptr, n int, kind reflect.Kind) { c.leaveAgg(aggKey{ptr, n, kind}) }
+	genbridge.LeaveAgg = func(c *Context, ptr uintptr, n int, elem uintptr) { c.leaveAgg(aggKey{ptr, n, elem}) }
 	genbridge.StorePlan = storePlan
 }
 
@@ -51,8 +51,11 @@ func storePlan(dst, src reflect.Type, p interface {
 	customRegistry.Store(customKey{dstType: dst, srcType: src}, p)
 }
 
-func acquireContext() *Context {
+func acquireContext(tag string) *Context {
 	c := ctxPool.Get().(*Context)
+	if tag != defaultTagState.Load().name { // an explicit TagName bypasses the plan cache
+		c.TagName = tag
+	}
 	c.prepare()
 	c.acquired.Store(true)
 	return c

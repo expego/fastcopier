@@ -4,11 +4,17 @@ import (
 	"fmt"
 	"go/types"
 	"reflect"
+	"slices"
 	"strings"
 )
 
 // unsupportedReason explains why dst<-src must stay on the reflection engine, or returns "".
 func unsupportedReason(dst, src *types.Named) string {
+	for _, n := range []string{"fastcopier", "genrt"} {
+		if dst.Obj().Pkg().Scope().Lookup(n) != nil {
+			return "the package declares " + n + ", the name of a package the generated code imports"
+		}
+	}
 	if types.Identical(dst, src) && hasUnexportedField(dst.Underlying().(*types.Struct)) {
 		return "unexported fields: only the engine's whole-struct copy carries them over"
 	}
@@ -16,6 +22,9 @@ func unsupportedReason(dst, src *types.Named) string {
 		return "two fields share one key: the engine's result depends on whether it assigns the struct whole"
 	}
 	for _, n := range []*types.Named{dst, src} {
+		if n.TypeParams().Len() > 0 {
+			return "generic type; only its instances can be copied"
+		}
 		st := n.Underlying().(*types.Struct)
 		if r := structReason(st, map[*types.Struct]bool{}); r != "" {
 			return fmt.Sprintf("%s: %s", n.Obj().Name(), r)
@@ -38,7 +47,7 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 		if r := optionReason(f, st.Tag(i)); r != "" {
 			return r
 		}
-		if f.Exported() && hasNonCopyable(f.Type(), map[types.Type]bool{}) {
+		if f.Exported() && hasBasic(f.Type(), types.UnsafePointer, map[types.Type]bool{}) { // the engine rejects it
 			return fmt.Sprintf("field %s has a non-copyable type", f.Name())
 		}
 		if r := embeddedReason(f, seen); r != "" {
@@ -111,26 +120,22 @@ func embeddedReason(f *types.Var, seen map[*types.Struct]bool) string {
 	return structReason(st, seen)
 }
 
-// hasNonCopyable reports whether t holds a kind the reflection engine rejects (unsafe.Pointer).
-func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
+// hasBasic reports whether copying a t copies a value of the basic kind.
+func hasBasic(t types.Type, kind types.BasicKind, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
 	}
 	seen[t] = true
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		return u.Kind() == types.UnsafePointer
-	case *types.Pointer:
-		return hasNonCopyable(u.Elem(), seen)
-	case *types.Slice:
-		return hasNonCopyable(u.Elem(), seen)
-	case *types.Array:
-		return hasNonCopyable(u.Elem(), seen)
+		return u.Kind() == kind
+	case *types.Pointer, *types.Slice, *types.Array:
+		return hasBasic(elemOf(u), kind, seen)
 	case *types.Map:
-		return hasNonCopyable(u.Key(), seen) || hasNonCopyable(u.Elem(), seen)
+		return hasBasic(u.Key(), kind, seen) || hasBasic(u.Elem(), kind, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if field.Exported() && hasNonCopyable(field.Type(), seen) {
+			if (field.Exported() || kind == types.Invalid) && hasBasic(field.Type(), kind, seen) {
 				return true
 			}
 		}
@@ -138,10 +143,23 @@ func hasNonCopyable(t types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
+// checkResolved rejects a type that the package's errors left incomplete, as its missing parts would pass for flat.
+func checkResolved(n *types.Named) error {
+	for f := range n.Underlying().(*types.Struct).Fields() {
+		if hasBasic(f.Type(), types.Invalid, map[types.Type]bool{}) {
+			return fmt.Errorf("%s: field %s has a type that does not resolve; fix the errors that go build reports for it", n.Obj().Name(), f.Name())
+		}
+	}
+	return nil
+}
+
 // mismatchReason reports why a field whose dst and src types differ cannot be generated exactly like the engine, or "".
 func mismatchReason(dst, src *types.Named, copiers copierSet) string {
 	for _, fp := range matchFields(dst, src) {
 		st, dt := fp.SrcField.Type(), fp.DstField.Type()
+		if pkg := dst.Obj().Pkg(); !fp.dst.nameable(pkg) || !fp.src.nameable(pkg) {
+			return fmt.Sprintf("field %s is promoted through an unexported field of another package", fp.DstField.Name())
+		}
 		if types.Identical(st, dt) || convertibleScalar(st, dt) || knownStructPair(st, dt, copiers) || knownSlicePair(st, dt, copiers) {
 			continue
 		}
@@ -166,6 +184,21 @@ func convertibleScalar(st, dt types.Type) bool {
 		return true
 	}
 	return si&textOrBool != 0 && si&textOrBool == di&textOrBool
+}
+
+// viaKind returns the 64-bit kind reflect.Convert goes through from st to dt where skipping it can change the result, or Invalid.
+func viaKind(st, dt types.Type) types.BasicKind {
+	sb, db := st.Underlying().(*types.Basic), dt.Underlying().(*types.Basic)
+	switch k := db.Kind(); {
+	case sb.Info()&types.IsFloat != 0 && db.Info()&types.IsInteger != 0 && k != types.Int64 && k != types.Uint64:
+		if db.Info()&types.IsUnsigned != 0 {
+			return types.Uint64
+		}
+		return types.Int64
+	case k == types.Float32 && slices.Contains([]types.BasicKind{types.Int, types.Int64, types.Uint, types.Uint64, types.Uintptr}, sb.Kind()):
+		return types.Float64
+	}
+	return types.Invalid
 }
 
 // knownStructPair reports whether st -> dt is a struct pair with a generated copier.

@@ -19,6 +19,18 @@ type Holder struct {
 		t.Errorf("want mixed helper for Rec/int pair:\n%s", code)
 	}
 	assertCompiles(t, decls, code)
+
+	// Only a struct with an array the slice can be cut from pays for the check.
+	for field, want := range map[string]bool{
+		"[2]int": true, "[2]Rec": true, "Rec": true, "[2]string": false, "[2]struct{ N int }": false, "*Rec": false,
+	} {
+		src := "package mypkg\ntype Rec struct{ A [4]int }\ntype T struct{ F []int; A " + field + " }\n"
+		code, _ := genCross(t, src, "T", "T")
+		if strings.Contains(string(code), "genrt.PointsInto(dst.F, dst, src)") != want {
+			t.Errorf("%s: want a check against array fields: %v, got:\n%s", field, want, code)
+		}
+		assertCompiles(t, src, code)
+	}
 }
 
 func TestCanAlias(t *testing.T) {

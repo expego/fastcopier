@@ -91,6 +91,26 @@ func TestGeneratedNestedSliceAliasingSrcSibling(t *testing.T) {
 			}
 		}
 	})
+	t.Run("slices of array fields", func(t *testing.T) {
+		mk := func() *gentest.OvArr {
+			v := &gentest.OvArr{F: []int{1, 2}, Arr: [2]int{3, 4}}
+			v.In.G, v.Plain.G, v.Matrix[1].Row = []int{5}, []int{6}, [2]int{7, 8}
+			return v
+		}
+		for name, cp := range map[string]func(d, s *gentest.OvArr) error{
+			"Copy":   func(d, s *gentest.OvArr) error { return fastcopier.Copy(d, s) },
+			"direct": gentest.CopyOvArrToOvArr,
+		} {
+			for i := range 12 {
+				src, dst := mk(), mk()
+				from := []*gentest.OvArr{src, dst}[i%2]
+				*[]*[]int{&dst.F, &dst.In.G, &dst.Plain.G}[i/2%3] = [][]int{from.Arr[:0], from.Matrix[1].Row[:0]}[i/6]
+				if err := cp(dst, src); err != nil || !reflect.DeepEqual(src, mk()) || !reflect.DeepEqual(dst, src) {
+					t.Errorf("%s, case %d: err = %v, src %+v, dst %+v", name, i, err, src, dst)
+				}
+			}
+		}
+	})
 	t.Run("no overlap keeps reuse", func(t *testing.T) {
 		buf := make([]int, 0, 8)
 		dst := gentest.OvNestOuter{In: gentest.OvNestInner{G: buf}}

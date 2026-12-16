@@ -19,8 +19,10 @@ Requires Go 1.27 or later. The root module has no external dependencies.
 Optional code generator (a separate module):
 
 ```bash
-go install github.com/expego/fastcopier/cmd/fastcopier-gen@latest
+go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest
 ```
+
+This pins the generator in your `go.mod` (run it with `go tool fastcopier-gen`); keep the generator and the library at the same version.
 
 ## Why teams pick FastCopier
 
@@ -142,10 +144,11 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 
 - **Unexported fields** never panic. Reflection cannot set them one by one, so:
   - a struct whose fields are all unexported (`time.Time`, `netip.Addr`, …) is copied as one value;
-    `Merge` keeps `dst` when `src` is zero;
+    `Merge` keeps `dst` when `src` is zero. Exported fields promoted from an unexported embedded struct
+    count as exported;
   - `Copy` between two values of the same struct type carries unexported fields over with the whole
     struct, and unexported pointers, slices and maps stay **shared** with `src`; exported fields are
-    still deep-copied;
+    still deep-copied, also those hidden by another field with the same key;
   - `Merge`, `WithFields`, copies between different types, and same-type structs that use a
     `fastcopier:"-"` tag leave `dst`'s unexported fields untouched.
   `fastcopier-gen` leaves same-type pairs with unexported fields, shadowed field keys and flat tag-free
@@ -162,28 +165,33 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   cycles under the caller's `CircularRefPolicy`, are used only when the call's tag key matches the one they
   were generated with, and are bypassed by `Merge`, `WithFields` and `WithPreserveSharing`. Hand-written
   `RegisterCopier` functions manage their own cycles.
+- **Registered copiers apply at every level**: the reflection engine calls the copier of a (dst, src) type pair for
+  the root, exported fields, slice and array elements, map keys and values, pointees and interface contents, and also
+  for named scalars such as `type Cents int`. Generated code assigns flat fields, slices and maps of one type
+  directly and does not look for a copier there.
+- **Map to struct** skips a value whose copy fails, including an error returned by a registered copier, unless the
+  field is `required`; cycle errors are always returned.
 - **Pre-populated dst is replaced, not merged**: existing maps and pointers in `dst` are replaced with
   fresh copies and never written through. Use `Merge` to keep existing `dst` data.
 - **Slices in dst are reused**: a `dst` slice with enough capacity has its array overwritten in place, so other
-  references to that array see the new contents. Recursive types always get new arrays:
-  a `dst` slice whose elements can hold the `src` slice (`type Node struct{ Kids []Node }`), and every slice
-  inside it. `Merge` copies the old elements into the new array first. A `dst` slice whose array is shared with
-  a `src` slice or another `dst` slice of the same struct (or of the same struct element of a slice or root
-  array), array fields included, gets a new array instead; so does every `dst` array once more than 8 distinct
-  shared arrays are found in one call. A struct with slices in array fields and more than 64 slices in total is
-  not searched: each of its `dst` slices first gets its own copy of the elements, so repeated copies allocate.
-  Not detected: sharing reached through pointers, maps or interfaces, with an array field itself (`dst.F =
-  src.Arr[:0]`), across different elements, between a slice and one nested inside an element of another slice,
-  or between rows of a `[][]T`. Generated copiers follow the same rules, but past 64 comparisons they stop reusing
-  `dst` arrays. If such a type pair has slices in array fields, or slice elements with fields the copy leaves
-  alone, `fastcopier-gen` leaves it to the engine with a warning. When the reflection path hands a nested struct
-  value to a registered or generated copier, it first gives each shared `dst` slice in it its own copy of the
-  elements, so the copier finds the same contents and does not write into the shared array. Unexported slice
-  fields are the exception: reflection cannot replace them, so a copier that reuses the array of one can still
-  write into memory it shares.
+  references to that array see the new contents. Recursive types always get new arrays: a `dst` slice whose elements
+  can hold the `src` slice (`type Node struct{ Kids []Node }`), and every slice inside it. `Merge` copies the old
+  elements into the new array first. A `dst` slice whose array is shared with a `src` slice or another `dst` slice of
+  the same struct (or of the same struct element of a slice or root array), array fields included, or with an array
+  field (`dst.F = src.Arr[:0]`), gets a new array instead; so does every `dst` array once more than 8 distinct shared
+  arrays are found in one call. A struct with slices in array fields and more than 64 slices in total is not searched:
+  each of its `dst` slices first gets its own copy of the elements, so repeated copies allocate. Not detected: sharing
+  reached through pointers, maps or interfaces, across different elements, between a slice or array field and a slice
+  nested inside an element of another slice, or between rows of a `[][]T`. Generated copiers follow the same rules,
+  but past 64 comparisons they stop reusing `dst` arrays. If such a type pair has slices in array fields, or slice
+  elements with fields the copy leaves alone, `fastcopier-gen` leaves it to the engine with a warning. When the
+  reflection path hands a nested struct value to a registered or generated copier, it first gives each shared `dst`
+  slice in it its own copy of the elements, so the copier finds the same contents and does not write into the shared
+  array. Unexported slice fields are the exception: reflection cannot replace them, so a copier that reuses the array
+  of one can still write into memory it shares.
 - **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
   cache. `register.go` and `genrt/register.go` call `reflect.Value.UnsafePointer` and cast the result to typed pointers to call registered copiers without boxing.
-- **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
+- **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted and hide nothing.
 - **Channels and funcs are copied by reference.**
 - **Overlapping copies are not atomic**: when `dst` and `src` are different parts of one graph (not a
   self-copy, e.g. `Copy(a.Next, a)`), `dst` may be read after it was written, so the result can mix old and
@@ -297,7 +305,7 @@ internal/user/
 ```go
 package user
 
-//go:generate go run github.com/expego/fastcopier/cmd/fastcopier-gen@v0.1.1 -src=UserEntity -dst=UserDTO -out=mapper_gen.go
+//go:generate go tool fastcopier-gen -src=UserEntity -dst=UserDTO -out=mapper_gen.go
 
 type UserEntity struct {
     ID    int64
@@ -312,7 +320,7 @@ type UserDTO struct {
 }
 ```
 
-Generate copier from real types:
+Add the generator once with `go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest`, then generate the copier from real types:
 
 ```bash
 go generate ./internal/user
@@ -371,6 +379,14 @@ type Destination struct {
     Email string
 }
 ```
+
+Keys follow Go's selector rules: the shallowest field with a key wins, and when two embedded structs at the
+same depth promote the same key, none of them is copied. As in `encoding/json`, the key is the tag name if there is
+one, and at the same depth a renamed field beats a plain one. A field tagged `fastcopier:"-"` hides nothing.
+
+An embedded struct is also a key itself. If both sides have that key, it is copied whole first. Promoted fields are
+then copied only where that did not already fill them, so `struct{ Base }` fills both fields of
+`struct{ Base Base; ID int }`. Maps have no key for an embedded struct, only for its fields.
 
 ### Options
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 )
 
 type (
@@ -13,6 +14,18 @@ type (
 	recPtrM  map[string]*recPtrM
 	recArr   [2]*recArr
 	recMixed map[string][]*recMixed
+	recPtr   *recPtr
+	RecSelf  struct {
+		*RecSelf
+		X int
+	}
+	RecPing struct{ *RecPong }
+	RecPong struct{ *RecPing }
+	// Each level doubles the paths to the types below it.
+	recTwice[T any]    struct{ A, B *T }
+	recTwice4[T any]   = recTwice[recTwice[recTwice[recTwice[T]]]]
+	recTwice16[T any]  = recTwice4[recTwice4[recTwice4[recTwice4[T]]]]
+	recInStruct[T any] struct{ F T }
 )
 
 func recCases() []struct {
@@ -30,6 +43,11 @@ func recCases() []struct {
 		{"map-of-ptr-to-self", recPtrM{"p": &p}},
 		{"array-of-ptr-self", recArr{{}, nil}},
 		{"mixed", recMixed{"m": {&recMixed{"n": nil}}}},
+		{"array-of-ptr-self in a struct", recInStruct[recArr]{recArr{{}, nil}}},
+		{"ptr-to-self in a struct", recInStruct[recPtr]{new(recPtr)}},
+		{"embeds a pointer to itself", RecSelf{&RecSelf{X: 2}, 1}},
+		{"embed each other", RecPing{&RecPong{&RecPing{}}}},
+		{"2^32 paths", recTwice16[recTwice16[int]]{}},
 	}
 }
 
@@ -37,6 +55,9 @@ func recCases() []struct {
 func TestRecursiveTypes_CopyAndClone(t *testing.T) {
 	for _, tc := range recCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			// An endless plan build must fail the test, not hang the suite.
+			hung := time.AfterFunc(20*time.Second, func() { panic(tc.name + ": plan build does not end") })
+			defer hung.Stop()
 			typ := reflect.TypeOf(tc.val)
 			dst := reflect.New(typ)
 			if err := Copy(dst.Interface(), tc.val); err != nil {

@@ -43,6 +43,10 @@ func TestRegisterCopier_CalledInsteadOfReflection(t *testing.T) {
 	if dst.X != 30 || dst.Y != 70 {
 		t.Errorf("expected {30,70}, got {%d,%d}", dst.X, dst.Y)
 	}
+	dst = regDst{}
+	if err := Copy(&dst, &src, WithFields("X")); err != nil || dst != (regDst{X: 3}) {
+		t.Errorf("WithFields must bypass the copier: got %+v, %v", dst, err)
+	}
 }
 
 // TestRegisterCopier_FallbackWhenNotRegistered confirms that types WITHOUT a
