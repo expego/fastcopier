@@ -47,13 +47,13 @@ func EnterSlice[S ~[]E, E any](c *fastcopier.Context, s S) (skip bool, err error
 	if len(s) == 0 {
 		return false, nil
 	}
-	return enterAgg(c, reflect.ValueOf(s).Pointer(), len(s), reflect.TypeFor[E]().Size())
+	return enterAgg(c, reflect.ValueOf(&s[0]).Pointer(), len(s), reflect.TypeFor[E]().Size())
 }
 
 // LeaveSlice undoes EnterSlice once s has been copied.
 func LeaveSlice[S ~[]E, E any](c *fastcopier.Context, s S) {
 	if len(s) > 0 {
-		leaveAgg(c, reflect.ValueOf(s).Pointer(), len(s), reflect.TypeFor[E]().Size())
+		leaveAgg(c, reflect.ValueOf(&s[0]).Pointer(), len(s), reflect.TypeFor[E]().Size())
 	}
 }
 

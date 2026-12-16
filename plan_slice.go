@@ -198,7 +198,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		!typeHasTag(srcElem, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
 		p.bulkCopy = true
 		if dstType == srcType {
-			p.typed = typedSliceFor(srcType)
+			p.typed = typedSlices[srcType]
 		}
 		p.elem = defaultAssignPlan
 		return nil

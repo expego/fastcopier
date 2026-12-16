@@ -113,7 +113,7 @@ func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 	srcKey, srcVal := srcType.Key(), srcType.Elem()
 
 	if dstType == srcType && ctx.plainFlat(srcKey) && ctx.plainFlat(srcVal) {
-		p.typed = typedMapFor(srcType)
+		p.typed = typedMaps[srcType]
 	}
 	p.track = needsAggTrack(srcVal)
 	p.checkKey = dstType.Key() != srcKey && needsAggTrack(dstType.Key())

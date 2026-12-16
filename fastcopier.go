@@ -238,26 +238,22 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 		err = fmt.Errorf("%w: source and destination must be non-nil", ErrValueInvalid)
 		return
 	}
-	dstVal = reflect.ValueOf(dst)
-	srcVal = reflect.ValueOf(src)
-	dstType = dstVal.Type()
-	if dstType.Kind() != reflect.Pointer {
+	dstVal, srcVal = reflect.ValueOf(dst), reflect.ValueOf(src)
+	if dstVal.Kind() != reflect.Pointer {
 		err = fmt.Errorf("%w: destination must be a pointer", ErrTypeInvalid)
 		return
 	}
-	dstVal = dstVal.Elem()
-	dstType = dstType.Elem()
-	if !dstVal.IsValid() {
+	if dstVal = dstVal.Elem(); !dstVal.IsValid() {
 		err = fmt.Errorf("%w: destination must be non-nil", ErrValueInvalid)
 		return
 	}
-	if srcVal.Kind() == reflect.Pointer && srcVal.IsNil() {
-		err = fmt.Errorf("%w: source must be non-nil", ErrValueInvalid)
-		return
-	}
 	if srcVal.Kind() == reflect.Pointer {
-		srcVal = srcVal.Elem()
+		if srcVal = srcVal.Elem(); !srcVal.IsValid() {
+			err = fmt.Errorf("%w: source must be non-nil", ErrValueInvalid)
+			return
+		}
 	}
+	dstType = dstVal.Type()
 	return
 }
 

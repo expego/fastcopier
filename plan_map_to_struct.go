@@ -10,75 +10,56 @@ import (
 
 // mapToStructPlan copies map[string]V → struct.
 type mapToStructPlan struct {
-	dstFields     map[string]mapField
-	requiredCount int
-	track         bool // values can lead back to this map without a pointer
+	fields []mapField
+	track  bool // values can lead back to this map without a pointer
 }
 
-// mapField is a dst field with its plan for the map's static value type; plan is nil when that failed to build.
+// mapField fills one dst field from the map entry that has its key.
 type mapField struct {
-	*fieldMeta
-	plan plan
+	fieldPlan
+	key      reflect.Value
+	required bool
+	err      error // why the field cannot be copied; returned once the map has the key
 }
 
-func (p *mapToStructPlan) Copy(dstStruct, srcMap reflect.Value, ctx *Context) error {
-	if !srcMap.IsValid() || srcMap.IsNil() {
+func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+	if src.IsNil() {
 		return nil
 	}
-	if p.track && srcMap.Len() > 0 {
-		key := aggKeyOf(srcMap)
+	if p.track && src.Len() > 0 {
+		key := aggKeyOf(src)
 		skip, err := ctx.enterAgg(key)
 		if err != nil {
 			return err
 		}
 		if skip {
-			dstStruct.SetZero()
+			dst.SetZero()
 			return nil
 		}
 		defer ctx.leaveAgg(key)
 	}
+	return p.copyFields(dst, src, ctx)
+}
 
-	dstStructType := dstStruct.Type()
-	var copied map[string]struct{}
-	if p.requiredCount > 0 {
-		copied = make(map[string]struct{}, p.requiredCount)
-	}
-
-	iter := srcMap.MapRange()
-	var err error
-	for iter.Next() {
-		keyStr := iter.Key().String()
-		srcVal := iter.Value()
-
-		dm, ok := p.dstFields[keyStr]
-		if !ok {
+func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (missing error) {
+	for i := range p.fields {
+		f := &p.fields[i]
+		val := src.MapIndex(f.key)
+		if !val.IsValid() {
+			if f.required && missing == nil {
+				missing = newRequiredFieldError(dst.Type(), f.dstKey)
+			}
 			continue
 		}
-
-		ep := dm.plan
-		if ep == nil {
-			if ep, err = p.buildEntryPlan(ctx, dstStructType, srcVal.Type(), dm.fieldMeta); err != nil {
-				return err
-			}
+		err := f.err
+		if err == nil {
+			err = f.store(dst, val, ctx)
 		}
-		if err = ep.Copy(dstStruct, srcVal, ctx); err != nil {
+		if err != nil && (f.required || errors.Is(err, ErrCircularReference)) {
 			return err
 		}
-		if dm.required {
-			copied[dm.key] = struct{}{}
-		}
 	}
-
-	if p.requiredCount > 0 {
-		for _, dm := range p.dstFields {
-			if dm.required {
-				if _, ok := copied[dm.key]; !ok {
-					return newRequiredFieldError(dstStructType, dm.key)
-				}
-			}
-		}
-	}
-	return nil
+	return missing
 }
 
 func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
@@ -92,88 +73,25 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 
 	p.track = needsAggTrack(srcType.Elem())
 	dst := parseStructFields(dstType, ctx.effectiveTagName(), true)
-	p.dstFields = make(map[string]mapField, len(dst.list))
-
 	for _, dm := range dst.list {
 		if !dm.field.IsExported() {
 			continue
 		}
-		// A build error is dropped here and returned by Copy if the map has the key.
-		cp, _ := p.buildEntryPlan(ctx, dstType, srcType.Elem(), dm)
-		p.dstFields[dm.key] = mapField{fieldMeta: dm, plan: cp}
-		if dm.required {
-			p.requiredCount++
+		f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
+		f.fieldPlan = fieldPlan{dstIndex: dm.index, dstNilOnZero: dm.nilOnZero, dstKey: dm.key}
+		f.elem, f.err = resolvePlan(ctx, dm.field.Type, srcType.Elem())
+		switch {
+		case f.err == nil && dm.required && f.elem == plan(defaultSkipPlan):
+			f.err = newRequiredFieldError(dstType, dm.key)
+		case f.elem == plan(defaultAssignPlan):
+			f.elem = nil // a plain Set needs no call through the interface
 		}
+		p.fields = append(p.fields, f)
 	}
 	for _, dm := range dst.lost {
 		if dst.byKey[dm.key] == nil {
 			return newRequiredFieldError(dstType, dm.key)
 		}
-	}
-	return nil
-}
-
-func (p *mapToStructPlan) buildEntryPlan(ctx *Context, dstStructType, srcValType reflect.Type, dm *fieldMeta) (plan, error) {
-	cp, err := resolvePlan(ctx, dm.field.Type, srcValType)
-	if err != nil {
-		if !dm.required {
-			return defaultSkipPlan, nil
-		}
-		return nil, err
-	}
-	if ctx.IgnoreNonCopyableTypes && dm.required {
-		if _, isSkip := cp.(skipPlan); isSkip {
-			return nil, newRequiredFieldError(dstStructType, dm.key)
-		}
-	}
-	if cp == plan(defaultAssignPlan) {
-		cp = nil // a plain Set needs no call through the interface
-	}
-	return makeVal2FieldPlan(dm, cp), nil
-}
-
-func makeVal2FieldPlan(dm *fieldMeta, cp plan) plan {
-	return &val2FieldPlan{
-		elem:         cp,
-		dstIndex:     dm.index,
-		dstNilOnZero: dm.nilOnZero,
-		required:     dm.required,
-	}
-}
-
-// val2FieldPlan copies a map value (src) into a struct field (dst).
-type val2FieldPlan struct {
-	elem         plan
-	dstIndex     []int
-	dstNilOnZero bool
-	required     bool
-}
-
-func (p *val2FieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
-	// SkipZeroFields: skip this field if the source value is the zero value.
-	if ctx.SkipZeroFields && src.IsZero() {
-		return nil
-	}
-
-	if len(p.dstIndex) == 1 {
-		dst = dst.Field(p.dstIndex[0])
-	} else {
-		dst = fieldByIndexInit(dst, p.dstIndex)
-	}
-
-	if p.elem != nil {
-		if err = p.elem.Copy(dst, src, ctx); err != nil {
-			if p.required || errors.Is(err, ErrCircularReference) {
-				return err
-			}
-			return nil
-		}
-	} else {
-		dst.Set(src)
-	}
-
-	if p.dstNilOnZero {
-		nilOnZeroValue(dst)
 	}
 	return nil
 }
