@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 - The first copy of a type no longer hangs when a struct field holds a pointer type that leads back to itself (`type A [2]*A`, `type P *P`) or a struct embeds a pointer to itself, directly or through another struct (`type T struct{ *T; X int }`). It is also no longer exponentially slow when many struct types point at each other.
 - Copying a map that contains itself into a struct (`m["Next"] = m`) no longer overflows the stack and kills the process. It is a cycle like any other: `ErrCircularReference`, or with `CircularRefSkip` a nil pointer (a zero struct where `dst` holds the struct by value).
+- `Copy` and `Clone` no longer share slices, maps and pointers with `src` in two kinds of struct: one whose only exported fields are promoted from an unexported embedded struct (`type T struct{ base }`), and one copied as a whole in which an exported field is hidden by another with the same key or name. `Merge` and `WithFields` now treat the first kind field by field; before, they replaced the whole value.
+- The reflection engine no longer writes into `src` or mixes up `dst` when a `dst` slice points into an array field of either struct (`dst.F = src.Arr[:0]`), nested structs included. Generated copiers do not make this check yet.
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.

@@ -1,6 +1,8 @@
 package fastcopier
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -121,6 +123,35 @@ func TestCopy_UnexportedFieldsSameTypeCarriedOver(t *testing.T) {
 			t.Errorf("dst = %+v", dst)
 		}
 	})
+}
+
+type unexpTags struct{ Tags []string }
+type unexpTags2 struct{ Tags []string }
+
+// An exported field is copied deeply even when no key or selector reaches it.
+func TestCopy_HiddenExportedFieldsAreNotShared(t *testing.T) {
+	type embed struct{ unexpTags }
+	type ambiguous struct {
+		unexpTags
+		unexpTags2
+	}
+	type sameKey struct {
+		A, B   []string `fastcopier:"x"`
+		secret int
+	}
+	a, b := []string{"a"}, []string{"b"}
+	for _, src := range []any{&embed{unexpTags{a}}, &ambiguous{unexpTags{a}, unexpTags2{b}}, &sameKey{a, b, 1}} {
+		a[0], b[0] = "a", "b"
+		dst, want := reflect.New(reflect.TypeOf(src).Elem()).Interface(), fmt.Sprint(src)
+		mustCopy(t, dst, src)
+		if a[0], b[0] = "X", "X"; fmt.Sprint(dst) != want {
+			t.Errorf("%T: dst = %v, want %v", src, dst, want)
+		}
+	}
+	dst := embed{unexpTags{b}}
+	if err := Merge(&dst, &embed{}); err != nil || len(dst.Tags) != 1 {
+		t.Errorf("Merge of a zero src: %+v, %v", dst, err)
+	}
 }
 
 func TestCopy_UnexportedFieldsLeftUntouched(t *testing.T) {

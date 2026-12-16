@@ -18,6 +18,7 @@ type structPlan struct {
 	dstSlices    []sliceField
 	srcSlices    []sliceField
 	hasArrays    bool // dst has slices in array fields
+	holdsArray   bool // dst or src has array fields, whose memory a dst slice can point into
 	detachAll    bool // array fields hold too many slices to look for shared ones
 	assignWhole  bool
 	freshOK      bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
@@ -127,8 +128,8 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
 
 	p.fields = make([]*fieldPlan, 0, len(dstDirectKeys)+len(dstInhKeys))
-	p.dstSlices = collectSlices(dstType, nil, false, nil)
-	p.srcSlices = collectSlices(srcType, nil, false, nil)
+	p.dstSlices = collectSlices(dstType, nil, false, nil, &p.holdsArray)
+	p.srcSlices = collectSlices(srcType, nil, false, nil, &p.holdsArray)
 	inArray, outside := func(f sliceField) bool { return f.inArray }, func(f sliceField) bool { return !f.inArray }
 	p.hasArrays = slices.ContainsFunc(p.dstSlices, inArray)
 	p.detachAll = p.hasArrays && len(p.dstSlices) > arraySlicesMax ||
@@ -146,6 +147,12 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 
 	for _, key := range append(srcDirectKeys, srcInhKeys...) {
 		if err := p.initField(ctx, dstType, srcType, key); err != nil {
+			return err
+		}
+	}
+
+	if p.assignWhole {
+		if err := p.addHiddenFields(ctx, dstType, nil); err != nil {
 			return err
 		}
 	}
@@ -197,6 +204,30 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	return nil
 }
 
+// addHiddenFields plans the exported reference fields no key reaches (shadowed, ambiguous), as the whole Set shares them.
+func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int) error {
+	for i := range t.NumField() {
+		sf, index := t.Field(i), append(slices.Clone(parent), i)
+		planned := func(fp *fieldPlan) bool { return slices.Equal(fp.dstIndex, index) }
+		switch {
+		case isFlatType(sf.Type) || slices.ContainsFunc(p.fields, planned):
+		case sf.IsExported():
+			m := &fieldMeta{field: &sf, index: index}
+			applyTag(m, p.tagName)
+			fp, err := p.buildFieldPlan(ctx, t, t, m, m)
+			if err != nil {
+				return err
+			}
+			p.addDeepField(fp, sf.Type)
+		case sf.Anonymous && sf.Type.Kind() == reflect.Struct:
+			if err := p.addHiddenFields(ctx, sf.Type, index); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // addDeepField records a reference field and notes whether it may be fixed up in place or sees stale dst.
 func (p *structPlan) addDeepField(field *fieldPlan, ft reflect.Type) {
 	p.deepFields = append(p.deepFields, field)
@@ -242,17 +273,16 @@ func hasUnexported(t reflect.Type) bool {
 	return false
 }
 
-// isOpaqueStruct reports whether t is a struct with fields, all of them unexported.
-func isOpaqueStruct(t reflect.Type) bool {
-	if t.NumField() == 0 {
-		return false
-	}
+// isOpaqueStruct reports whether t is a struct with fields, none of them exported or promoted from an embedded struct.
+func isOpaqueStruct(t reflect.Type) bool { return t.NumField() > 0 && !hasSettableField(t) }
+
+func hasSettableField(t reflect.Type) bool {
 	for field := range t.Fields() {
-		if field.IsExported() {
-			return false
+		if field.IsExported() || field.Anonymous && field.Type.Kind() == reflect.Struct && hasSettableField(field.Type) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // typeHasTag reports whether t, looking through pointers and arrays, has a struct field carrying tagName.

@@ -142,10 +142,11 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 
 - **Unexported fields** never panic. Reflection cannot set them one by one, so:
   - a struct whose fields are all unexported (`time.Time`, `netip.Addr`, …) is copied as one value;
-    `Merge` keeps `dst` when `src` is zero;
+    `Merge` keeps `dst` when `src` is zero. Exported fields promoted from an unexported embedded struct
+    count as exported;
   - `Copy` between two values of the same struct type carries unexported fields over with the whole
     struct, and unexported pointers, slices and maps stay **shared** with `src`; exported fields are
-    still deep-copied;
+    still deep-copied, also those hidden by another field with the same key;
   - `Merge`, `WithFields`, copies between different types, and same-type structs that use a
     `fastcopier:"-"` tag leave `dst`'s unexported fields untouched.
   `fastcopier-gen` leaves same-type pairs with unexported fields, shadowed field keys and flat tag-free
@@ -172,11 +173,11 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   array), array fields included, gets a new array instead; so does every `dst` array once more than 8 distinct
   shared arrays are found in one call. A struct with slices in array fields and more than 64 slices in total is
   not searched: each of its `dst` slices first gets its own copy of the elements, so repeated copies allocate.
-  Not detected: sharing reached through pointers, maps or interfaces, with an array field itself (`dst.F =
-  src.Arr[:0]`), across different elements, between a slice and one nested inside an element of another slice,
-  or between rows of a `[][]T`. Generated copiers follow the same rules, but past 64 comparisons they stop reusing
-  `dst` arrays. If such a type pair has slices in array fields, or slice elements with fields the copy leaves
-  alone, `fastcopier-gen` leaves it to the engine with a warning. When the reflection path hands a nested struct
+  Not detected: sharing reached through pointers, maps or interfaces, across different elements, between a slice or
+  array field and a slice nested inside an element of another slice, or between rows of a `[][]T`. Generated
+  copiers follow the same rules, but they do not detect a `dst` slice of an array field (`dst.F = src.Arr[:0]`),
+  and past 64 comparisons they stop reusing `dst` arrays. If such a type pair has slices in array fields, or
+  slice elements with fields the copy leaves alone, `fastcopier-gen` leaves it to the engine with a warning. When the reflection path hands a nested struct
   value to a registered or generated copier, it first gives each shared `dst` slice in it its own copy of the
   elements, so the copier finds the same contents and does not write into the shared array. Unexported slice
   fields are the exception: reflection cannot replace them, so a copier that reuses the array of one can still

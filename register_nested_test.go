@@ -125,9 +125,11 @@ type rnArr struct {
 	Raw [2][]int
 	Arr [2]rnIn
 	Mid struct {
-		V   []int
-		Arr [1]rnIn
+		V    []int
+		Arr  [1]rnIn
+		Ints [3]int
 	}
+	Ints [3]int
 }
 type rnBig struct {
 	F   []int
@@ -138,7 +140,7 @@ func TestCopy_SharedSlicesInArrayFields(t *testing.T) {
 	newSrc := func() rnArr {
 		s := rnArr{F: []int{1, 2, 3}, Raw: [2][]int{{4}, {5, 6}}}
 		s.Arr = [2]rnIn{{G: []int{7, 8}, Rows: []rnRow{{S: []int{9}}}}, {G: []int{10, 11}}}
-		s.Mid.Arr[0].G = []int{12}
+		s.Mid.Arr[0].G, s.Mid.Ints, s.Ints = []int{12}, [3]int{13, 14}, [3]int{15, 16}
 		return s
 	}
 	check := func(t *testing.T) {
@@ -150,6 +152,9 @@ func TestCopy_SharedSlicesInArrayFields(t *testing.T) {
 			"plain":           func(d, s *rnArr) { d.Raw[1] = s.F[:0] },
 			"plain elements":  func(d, _ *rnArr) { d.Raw[0] = make([]int, 0, 4); d.Raw[1] = d.Raw[0] },
 			"nested struct":   func(d, s *rnArr) { d.Mid.Arr[0].G = s.Raw[1][:0] },
+			"src array":       func(d, s *rnArr) { d.F = s.Ints[:0] },
+			"dst array":       func(d, _ *rnArr) { d.Arr[0].G = d.Ints[:0] },
+			"nested array":    func(d, s *rnArr) { d.F, d.Mid.V = d.Mid.Ints[:0], s.Mid.Ints[:0] },
 		} {
 			d, s := rnArr{}, newSrc()
 			share(&d, &s)
