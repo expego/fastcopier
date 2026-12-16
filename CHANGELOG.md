@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Copying a map to a struct goes through the fields in order instead of the map's random order. When several `required` keys are missing, the error always names the first one.
 - `fastcopier-gen` reports an error when it runs outside a Go module. Before, it wrote a file that could not find the library. In GOPATH mode (`GO111MODULE=off`) it still works.
 - Every generated file that registers a copier now imports `genrt` and pins `genrt.V1`, also when it calls nothing else in `genrt`. If you vendor dependencies, run `go mod vendor` after regenerating.
+- `fastcopier-gen` writes shorter files: they call new helpers in `genrt` (`CopyFlat`, `MakeSlice`, `CloneMap`, `ClonePtr`, `CopyMap`) and leave pointers to and slices of types without a copier to the engine. **Files from the new generator need this version of the library**, so upgrade both together. Files from v0.1.0 to v0.1.2 still work.
+- Generated copiers are faster for maps without references and for slices of structs that have no copier of their own. They also reuse `dst` arrays of such slices in more cases.
+- `fastcopier-gen` no longer skips a struct because a map, slice or pointer field holds a type of another package that your code cannot name.
 
 ### Fixed
 - `Merge` no longer panics with "slice index out of range" when it writes through a pointer in `dst` and so shortens the `src` or `dst` slice it is copying; the copy stops at the new, shorter length. The same goes for `Copy` between two recursive types when the `dst` slice is part of its own elements.
