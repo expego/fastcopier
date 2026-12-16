@@ -256,30 +256,31 @@ func isOpaqueStruct(t reflect.Type) bool {
 }
 
 // typeHasTag reports whether t, looking through pointers and arrays, has a struct field carrying tagName.
-func typeHasTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) bool {
-	return findTag(t, tagName, false, visiting)
+func typeHasTag(t reflect.Type, tagName string, seen map[reflect.Type]bool) bool {
+	return findTag(t, tagName, false, seen)
 }
 
 // typeHasSkipTag reports whether t, looking through pointers and arrays, has a field tagged to be skipped.
-func typeHasSkipTag(t reflect.Type, tagName string, visiting map[reflect.Type]bool) bool {
-	return findTag(t, tagName, true, visiting)
+func typeHasSkipTag(t reflect.Type, tagName string, seen map[reflect.Type]bool) bool {
+	return findTag(t, tagName, true, seen)
 }
 
-func findTag(t reflect.Type, tagName string, skipOnly bool, visiting map[reflect.Type]bool) bool {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Array {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct || visiting[t] {
+// findTag searches each type once: seen keeps finished types too, as paths between types can be exponentially many.
+func findTag(t reflect.Type, tagName string, skipOnly bool, seen map[reflect.Type]bool) bool {
+	isStruct := t.Kind() == reflect.Struct
+	if !isStruct && t.Kind() != reflect.Pointer && t.Kind() != reflect.Array || seen[t] {
 		return false
 	}
-	visiting[t] = true
-	defer delete(visiting, t)
+	seen[t] = true
+	if !isStruct {
+		return findTag(t.Elem(), tagName, skipOnly, seen)
+	}
 
 	for field := range t.Fields() {
 		if v, ok := field.Tag.Lookup(tagName); ok && (!skipOnly || strings.Split(v, ",")[0] == "-") {
 			return true
 		}
-		if findTag(field.Type, tagName, skipOnly, visiting) {
+		if findTag(field.Type, tagName, skipOnly, seen) {
 			return true
 		}
 	}

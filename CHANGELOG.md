@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- The first copy of a type no longer hangs when a struct field holds a pointer type that leads back to itself (`type A [2]*A`, `type P *P`) or a struct embeds a pointer to itself, directly or through another struct (`type T struct{ *T; X int }`). It is also no longer exponentially slow when many struct types point at each other.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed

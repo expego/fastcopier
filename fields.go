@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -73,6 +74,7 @@ func parseStructFields(typ reflect.Type, tagName string) (
 	direct = make(map[string]*fieldMeta, n)
 	inheritedKeys = make([]string, 0, n)
 	inherited = make(map[string]*fieldMeta, n)
+	outer := []reflect.Type{typ}
 
 	for i := range n {
 		sf := typ.Field(i)
@@ -91,7 +93,7 @@ func parseStructFields(typ reflect.Type, tagName string) (
 		}
 
 		if canPromoteThrough(&sf) {
-			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
+			for key, detail := range parseNestedFields(sf.Type, m.index, tagName, outer) {
 				inheritedKeys = append(inheritedKeys, key)
 				inherited[key] = detail
 				m.nestedFields = append(m.nestedFields, detail)
@@ -117,13 +119,15 @@ func canPromoteThrough(sf *reflect.StructField) bool {
 // parseNestedFields recursively collects promoted fields from an embedded struct.
 // If two embedded structs promote a field with the same name, the field is ambiguous
 // (per Go spec) and is excluded from the result — matching Go's own field resolution.
-func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string]*fieldMeta {
+// outer lists the structs typ is embedded in: one that comes back adds only deeper, shadowed fields.
+func parseNestedFields(typ reflect.Type, index []int, tagName string, outer []reflect.Type) map[string]*fieldMeta {
 	if typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
 	}
-	if typ.Kind() != reflect.Struct {
+	if typ.Kind() != reflect.Struct || slices.Contains(outer, typ) {
 		return nil
 	}
+	outer = append(outer, typ)
 	n := typ.NumField()
 	result := make(map[string]*fieldMeta, n)
 	// ambiguous tracks keys that appeared more than once (collision → skip).
@@ -150,7 +154,7 @@ func parseNestedFields(typ reflect.Type, index []int, tagName string) map[string
 		}
 		result[m.key] = m
 		if canPromoteThrough(&sf) {
-			for key, detail := range parseNestedFields(sf.Type, m.index, tagName) {
+			for key, detail := range parseNestedFields(sf.Type, m.index, tagName, outer) {
 				if ambiguous[key] {
 					continue
 				}
