@@ -10,24 +10,21 @@ import (
 // ── Struct → Struct ───────────────────────────────────────────────────────────
 
 // structPlan copies one struct to another field by field, or whole with its reference fields fixed up.
-// The parsed field maps stay for Inspect; they are read-only after init.
+// The parsed fields stay for Inspect; they are read-only after init.
 type structPlan struct {
-	tagName      string
-	fields       []*fieldPlan
-	deepFields   []*fieldPlan
-	dstSlices    []sliceField
-	srcSlices    []sliceField
-	hasArrays    bool // dst has slices in array fields
-	holdsArray   bool // dst or src has array fields, whose memory a dst slice can point into
-	detachAll    bool // array fields hold too many slices to look for shared ones
-	assignWhole  bool
-	freshOK      bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
-	pure         bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
-	dynFresh     bool // freshOK, and dst may be judged fresh at run time from its slice capacities
-	srcDirect    map[string]*fieldMeta
-	srcInherited map[string]*fieldMeta
-	dstDirect    map[string]*fieldMeta
-	dstInherited map[string]*fieldMeta
+	tagName     string
+	fields      []*fieldPlan
+	deepFields  []*fieldPlan
+	dstSlices   []sliceField
+	srcSlices   []sliceField
+	hasArrays   bool // dst has slices in array fields
+	holdsArray  bool // dst or src has array fields, whose memory a dst slice can point into
+	detachAll   bool // array fields hold too many slices to look for shared ones
+	assignWhole bool
+	freshOK     bool // a whole Set plus deep fix-up is exact when dst owns no reusable arrays
+	pure        bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
+	dynFresh    bool // freshOK, and dst may be judged fresh at run time from its slice capacities
+	src, dst    structFields
 }
 
 func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -123,11 +120,10 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
-	var dstDirectKeys, dstInhKeys, srcDirectKeys, srcInhKeys []string
-	dstDirectKeys, p.dstDirect, dstInhKeys, p.dstInherited = parseStructFields(dstType, p.tagName)
-	srcDirectKeys, p.srcDirect, srcInhKeys, p.srcInherited = parseStructFields(srcType, p.tagName)
+	p.dst = parseStructFields(dstType, p.tagName, false)
+	p.src = parseStructFields(srcType, p.tagName, false)
 
-	p.fields = make([]*fieldPlan, 0, len(dstDirectKeys)+len(dstInhKeys))
+	p.fields = make([]*fieldPlan, 0, len(p.dst.list))
 	p.dstSlices = collectSlices(dstType, nil, false, nil, &p.holdsArray)
 	p.srcSlices = collectSlices(srcType, nil, false, nil, &p.holdsArray)
 	inArray, outside := func(f sliceField) bool { return f.inArray }, func(f sliceField) bool { return !f.inArray }
@@ -145,8 +141,8 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 		!typeHasTag(dstType, p.tagName, make(map[reflect.Type]bool)) && !p.hasArrays)
 	p.pure = true
 
-	for _, key := range append(srcDirectKeys, srcInhKeys...) {
-		if err := p.initField(ctx, dstType, srcType, key); err != nil {
+	for _, sm := range p.src.list {
+		if err := p.initField(ctx, dstType, srcType, sm.key); err != nil {
 			return err
 		}
 	}
@@ -160,17 +156,20 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.dynFresh = p.freshOK && (p.assignWhole || p.pure)
 	p.pure = p.assignWhole || p.pure
 
-	for _, dstFields := range []map[string]*fieldMeta{p.dstDirect, p.dstInherited} {
-		for _, dm := range dstFields {
-			if !dm.done && dm.required {
-				return newRequiredFieldError(dstType, dm.field.Name)
-			}
+	for _, dm := range p.dst.list {
+		if dm.required && !dm.isCopied() {
+			return newRequiredFieldError(dstType, dm.field.Name)
+		}
+	}
+	for _, dm := range p.dst.lost {
+		if !whole && !dm.isCopied() {
+			return newRequiredFieldError(dstType, dm.field.Name)
 		}
 	}
 	return nil
 }
 
-// initField plans the copy of one src field key, skipping masked, ignored or unexported pairs.
+// initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
 func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key string) error {
 	if ctx.fieldMask != nil {
 		if _, ok := ctx.fieldMask[key]; !ok {
@@ -178,14 +177,18 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		}
 	}
 
-	sm := lookupField(p.srcDirect, p.srcInherited, key)
-	if sm == nil || sm.ignored || sm.done || !sm.field.IsExported() {
+	sm, dm := p.src.byKey[key], p.dst.byKey[key]
+	if sm == nil || !sm.field.IsExported() {
 		return nil
 	}
-
-	dm := lookupField(p.dstDirect, p.dstInherited, key)
-	if dm == nil || dm.ignored || dm.done || !dm.field.IsExported() {
-		if sm.required {
+	if dm != nil && dm.parent != nil {
+		// Copied whole, the embedded struct would overwrite its promoted fields, so it goes first.
+		if err := p.initField(ctx, dstType, srcType, dm.parent.key); err != nil {
+			return err
+		}
+	}
+	if dm == nil || dm.isMatched() || !dm.field.IsExported() {
+		if sm.required && !sm.isCopied() {
 			return newRequiredFieldError(srcType, sm.field.Name)
 		}
 		return nil
@@ -199,8 +202,8 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	if p.freshOK && fp.elem != nil {
 		p.addDeepField(fp, dm.field.Type)
 	}
-	dm.markDone()
-	sm.markDone()
+	dm.setCopied(sm.field.Type, p.tagName)
+	sm.setCopied(dm.field.Type, p.tagName)
 	return nil
 }
 

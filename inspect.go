@@ -130,15 +130,10 @@ func (p *InspectPlan) addWhole(srcType, dstType reflect.Type, action string) {
 
 // inspectStructPlan walks a structPlan's field list and classifies each fieldPlan.
 func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect.Type) {
-	// Build a set of src field names covered by the plan.
-	coveredSrcNames := make(map[string]struct{}, len(sp.fields))
-
 	for _, fp := range sp.fields {
 		// Resolve types via index (needed for Action classification).
 		srcField := srcType.FieldByIndex(fp.srcIndex)
 		dstField := dstType.FieldByIndex(fp.dstIndex)
-
-		coveredSrcNames[srcField.Name] = struct{}{}
 
 		ip.Fields = append(ip.Fields, FieldMapping{
 			SrcField: fp.srcKey,
@@ -149,14 +144,9 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 		})
 	}
 
-	// Direct fields are listed before promoted ones; a direct field hides a promoted one with the same key.
-	for _, srcFields := range []map[string]*fieldMeta{sp.srcDirect, sp.srcInherited} {
-		for key, sm := range srcFields {
-			_, covered := coveredSrcNames[sm.field.Name]
-			hidden := lookupField(sp.srcDirect, sp.srcInherited, key) != sm
-			if !covered && !hidden && lookupField(sp.dstDirect, sp.dstInherited, key) == nil {
-				ip.Skipped = append(ip.Skipped, key)
-			}
+	for _, sm := range sp.src.list {
+		if sp.dst.byKey[sm.key] == nil && !sm.isMatched() {
+			ip.Skipped = append(ip.Skipped, sm.key)
 		}
 	}
 }

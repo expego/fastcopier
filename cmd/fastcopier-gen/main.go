@@ -233,7 +233,11 @@ func embeddedStruct(f *types.Var) *types.Struct {
 	if !f.Anonymous() {
 		return nil
 	}
-	t := f.Type()
+	return structBehind(f.Type())
+}
+
+// structBehind returns the struct t is or points to, or nil.
+func structBehind(t types.Type) *types.Struct {
 	if p, ok := t.(*types.Pointer); ok {
 		t = p.Elem()
 	}

@@ -184,7 +184,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   write into memory it shares.
 - **`unsafe`** is imported only by `engine.go`, which reads a `reflect.Type`'s data pointer to hash it for the plan
   cache. `register.go` and `genrt/register.go` call `reflect.Value.UnsafePointer` and cast the result to typed pointers to call registered copiers without boxing.
-- **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted.
+- **Fields behind an unexported embedded pointer** (`struct{ *inner }`) are not promoted and hide nothing.
 - **Channels and funcs are copied by reference.**
 - **Overlapping copies are not atomic**: when `dst` and `src` are different parts of one graph (not a
   self-copy, e.g. `Copy(a.Next, a)`), `dst` may be read after it was written, so the result can mix old and
@@ -372,6 +372,14 @@ type Destination struct {
     Email string
 }
 ```
+
+Keys follow Go's selector rules: the shallowest field with a key wins, and when two embedded structs at the
+same depth promote the same key, none of them is copied. As in `encoding/json`, the key is the tag name if there is
+one, and at the same depth a renamed field beats a plain one. A field tagged `fastcopier:"-"` hides nothing.
+
+An embedded struct is also a key itself. If both sides have that key, it is copied whole first. Promoted fields are
+then copied only where that did not already fill them, so `struct{ Base }` fills both fields of
+`struct{ Base Base; ID int }`. Maps have no key for an embedded struct, only for its fields.
 
 ### Options
 

@@ -41,12 +41,11 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			ErrTypeNonCopyable, srcType, mapKeyType, mapValType)
 	}
 
-	srcDirectKeys, mapSrcDirect, srcInhKeys, mapSrcInherited := parseStructFields(srcType, ctx.effectiveTagName())
-	p.fields = make([]*field2MapPlan, 0, len(srcDirectKeys)+len(srcInhKeys))
+	src := parseStructFields(srcType, ctx.effectiveTagName(), true)
+	p.fields = make([]*field2MapPlan, 0, len(src.list))
 
-	for _, key := range append(srcDirectKeys, srcInhKeys...) {
-		sm := lookupField(mapSrcDirect, mapSrcInherited, key)
-		if sm == nil || sm.ignored || sm.done || sm.field.Anonymous || !sm.field.IsExported() {
+	for _, sm := range src.list {
+		if !sm.field.IsExported() {
 			continue
 		}
 
@@ -55,7 +54,6 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			return err
 		}
 		p.fields = append(p.fields, fp)
-		sm.markDone()
 	}
 	return nil
 }

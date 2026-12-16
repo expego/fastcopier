@@ -18,6 +18,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.
+- **Fields of embedded structs are now found by Go's own rules, so some copies give a different result.** Run `go generate` again to update generated copiers. The shallowest field with a key wins; when two embedded structs at the same depth promote the same key, neither is copied (before, the last one won). At the same depth a tag-renamed field still beats a plain one.
+
+  ```go
+  type Base struct{ ID int }
+  type Mid struct { Base; ID int }
+  type Other struct{ ID int }
+
+  Copy(&struct{ ID int }{}, struct{ Mid }{Mid{Base{1}, 2}})             // before: 0, now: 2 (Mid.ID)
+  Copy(&struct{ ID int }{}, struct{ Base; Other }{Base{1}, Other{2}})   // before: 2, now: 0 (ambiguous)
+  Copy(&struct{ Base Base; ID int }{}, struct{ Base }{Base{1}})         // before: {{1} 0}, now: {{1} 1}
+  ```
+
+  An ambiguous field tagged `required` in `dst` is an error. To copy one of two ambiguous fields, tag the other with `fastcopier:"-"` or declare the field in the outer struct.
+- An embedded struct that matches as a whole is always copied before its promoted fields, so the result no longer depends on map iteration order or declaration order. Promoted fields it does not fill are copied by their own key.
+- Copying between a struct and a map ignores the name of an embedded struct, so it no longer hides a promoted field of the same name.
+- `Inspect` lists `Skipped` in declaration order, shallowest first (before, the order was random), and no longer lists promoted fields that are copied with their embedded struct.
 
 ## [0.1.1] - 2026-12-16
 

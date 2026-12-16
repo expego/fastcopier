@@ -91,15 +91,11 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	p.track = needsAggTrack(srcType.Elem())
-	dkKeys, mapDkDirect, dkInhKeys, mapDkInherited := parseStructFields(dstType, ctx.effectiveTagName())
-	p.dstFields = make(map[string]mapField, len(dkKeys)+len(dkInhKeys))
+	dst := parseStructFields(dstType, ctx.effectiveTagName(), true)
+	p.dstFields = make(map[string]mapField, len(dst.list))
 
-	for _, key := range append(dkKeys, dkInhKeys...) {
-		dm := mapDkDirect[key]
-		if dm == nil || dm.field.Anonymous {
-			dm = mapDkInherited[key]
-		}
-		if dm == nil || dm.ignored || dm.done || dm.field.Anonymous || !dm.field.IsExported() {
+	for _, dm := range dst.list {
+		if !dm.field.IsExported() {
 			continue
 		}
 		// A build error is dropped here and returned by Copy if the map has the key.
@@ -107,6 +103,11 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		p.dstFields[dm.key] = mapField{fieldMeta: dm, plan: cp}
 		if dm.required {
 			p.requiredCount++
+		}
+	}
+	for _, dm := range dst.lost {
+		if dst.byKey[dm.key] == nil {
+			return newRequiredFieldError(dstType, dm.key)
 		}
 	}
 	return nil

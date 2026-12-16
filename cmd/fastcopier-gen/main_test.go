@@ -632,6 +632,24 @@ type T struct {
 	}
 }
 
+func TestMatchFields_WholeEmbeddedStructFirst(t *testing.T) {
+	pkg, err := loadPackage(makeTmpPkg(t, "package mypkg\n"+
+		"type Base struct{ ID, N int }\n"+
+		"type Other struct{ ID int }\n"+
+		"type Src struct {\n\tN int\n\tOther `fastcopier:\"Base\"`\n}\n"+
+		"type Dst struct {\n\tBase\n\tID int\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, fp := range matchFields(lookupStruct(pkg.scope, "Dst"), lookupStruct(pkg.scope, "Src")) {
+		got = append(got, fp.DstPath+"="+fp.SrcPath)
+	}
+	if want := "Base=Other,Base.N=N,ID=Other.ID"; strings.Join(got, ",") != want {
+		t.Errorf("matched %v, want %s", got, want)
+	}
+}
+
 func TestGenerate_TagFlag(t *testing.T) {
 	prev := tagName
 	tagName = "copier"
