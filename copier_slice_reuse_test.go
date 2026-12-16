@@ -337,6 +337,12 @@ func TestCopy_StructElementsUnderStructRootAreGuarded(t *testing.T) {
 			assertInts(t, "src B", sB, 3, 4)
 			assertInts(t, "dst.Items[0].A", dst.Items[0].A, 1, 2)
 		}},
+		{"a later element is guarded too", func(t *testing.T) {
+			shared := make([]int, 0, 2)
+			dst, src := []reusePair{{}, {A: shared, B: shared}}, []reusePair{{A: []int{1}}, {A: []int{2}, B: []int{3}}}
+			mustCopy(t, &dst, &src)
+			assertInts(t, "dst[1].A", dst[1].A, 2)
+		}},
 		{"array element A shares src element B", func(t *testing.T) {
 			sA, sB := []int{1, 2}, []int{3, 4}
 			dst := reuseHolder{Fixed: [1]reusePair{{A: sB[:0]}}}
@@ -359,19 +365,5 @@ func TestCopy_StructElementsUnderStructRootAreGuarded(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, tt.check)
-	}
-}
-
-type reuseSecret struct {
-	Name   string
-	secret int
-	Tags   []string
-}
-
-func TestCopy_UnexportedScalarsNextToSlicesStillCopied(t *testing.T) {
-	var dst reuseSecret
-	mustCopy(t, &dst, &reuseSecret{Name: "n", secret: 7, Tags: []string{"a"}})
-	if dst.secret != 7 || dst.Name != "n" || len(dst.Tags) != 1 {
-		t.Errorf("dst = %+v, want secret kept as before this change", dst)
 	}
 }

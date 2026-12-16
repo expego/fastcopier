@@ -64,20 +64,3 @@ func TestGuard_SrcOverlapVariants(t *testing.T) {
 		})
 	}
 }
-
-type guardTwo struct{ A, B []int }
-
-// Each struct element of a slice is guarded on its own: sharing between elements is not detected, within one is.
-func TestGuard_StructElementsGuardedIndividually(t *testing.T) {
-	src := []guardTwo{{A: []int{1, 2}, B: []int{3}}, {A: []int{4}, B: []int{5, 6}}}
-	shared := make([]int, 0, 2)
-	dst := []guardTwo{{A: shared, B: shared}, {A: make([]int, 0, 2), B: make([]int, 0, 2)}}
-	own := dst[1].A
-	mustCopy(t, &dst, &src)
-	assertInts(t, "0.A", dst[0].A, 1, 2)
-	assertInts(t, "0.B", dst[0].B, 3)
-	assertInts(t, "1.A", dst[1].A, 4)
-	if !sameArray(dst[1].A, own) {
-		t.Error("element 1 array was not reused")
-	}
-}

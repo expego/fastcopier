@@ -41,6 +41,9 @@ func TestCloneFlat(t *testing.T) {
 	if tm := time.Unix(5, 0); func() time.Time { c, _ := Clone(tm); return c }() != tm {
 		t.Error("opaque struct clone differs")
 	}
+	if p, err := Clone((*fpFlat)(nil)); err != nil || p != nil {
+		t.Errorf("Clone(nil pointer) = %v, %v", p, err)
+	}
 }
 
 func TestCloneFlatSkipTagStaysZero(t *testing.T) {
@@ -111,8 +114,10 @@ func TestCloneUsesRegisteredCopier(t *testing.T) {
 	}
 	sentinel := errors.New("boom")
 	RegisterCopier(func(dst *cloneRegT, s *cloneRegT) error { return sentinel })
-	if _, err := Clone(src); !errors.Is(err, sentinel) {
-		t.Errorf("copier error lost: %v", err)
+	for range 2 { // the second call finds a cached plan
+		if _, err := Clone(src); !errors.Is(err, sentinel) {
+			t.Errorf("copier error lost: %v", err)
+		}
 	}
 	RegisterTaggedCopier(func(dst *cloneRegT, s *cloneRegT) error { dst.V = 5; return nil }, "other")
 	if got, _ := Clone(src); got.V != 1 {

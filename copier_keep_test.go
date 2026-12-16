@@ -30,6 +30,10 @@ func TestCopyKeepsUnwrittenFields(t *testing.T) {
 		Note int
 		Kids []SelfNode
 	}
+	type flatIn struct {
+		E fpFlatSkip
+		L []int
+	}
 	trees := []SelfNode{{V: []int{1}}}
 	cases := []struct {
 		name           string
@@ -46,6 +50,8 @@ func TestCopyKeepsUnwrittenFields(t *testing.T) {
 		{"slice of elements that can hold src", &[]forest{{Note: 61}}, &[]SelfNode{{Kids: trees}}, &[]forest{{61, trees}}},
 		{"nested struct values", &keepHolder{e(1, "x", 71), keepNode{A: 2, Skip: 62}},
 			&keepHolder{e(10, "y", 999), keepNode{A: 20, Skip: 998, Kids: kids}}, &keepHolder{e(10, "y", 71), keepNode{A: 20, Skip: 62, Kids: kids}}},
+		{"flat struct", &fpFlatSkip{Skip: 71}, &fpFlatSkip{1, 999, "b"}, &fpFlatSkip{1, 71, "b"}},
+		{"flat struct next to a slice", &flatIn{E: fpFlatSkip{Skip: 71}}, &flatIn{fpFlatSkip{1, 999, "b"}, []int{1}}, &flatIn{fpFlatSkip{1, 71, "b"}, []int{1}}},
 		{"top-level struct with any", &keepElem{A: 1, Data: "x", Skip: 71}, &keepElem{A: 10, Data: "y", Skip: 999}, &keepElem{A: 10, Data: "y", Skip: 71}},
 		{"top-level self-referential struct", &keepNode{A: 1, Skip: 61}, &keepNode{A: 10, Skip: 901, Kids: kids}, &keepNode{A: 10, Skip: 61, Kids: kids}},
 	}

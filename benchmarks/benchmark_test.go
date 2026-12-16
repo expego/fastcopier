@@ -166,12 +166,7 @@ func BenchmarkJSONRoundTrip_Simple(b *testing.B) {
 // ── Nested Struct (struct + slices) ──────────────────────────────────────────
 
 func BenchmarkManual_Nested(b *testing.B) {
-	src := BenchNested{
-		ID:      1,
-		Profile: BenchSimple{Name: "Jane Doe", Age: 25, Email: "jane@example.com", Score: 88.0, Active: true},
-		Tags:    []string{"golang", "performance", "testing"},
-		Scores:  []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -190,18 +185,7 @@ func BenchmarkManual_Nested(b *testing.B) {
 }
 
 func BenchmarkFastCopier_Nested(b *testing.B) {
-	src := BenchNested{
-		ID: 1,
-		Profile: BenchSimple{
-			Name:   "Jane Doe",
-			Age:    25,
-			Email:  "jane@example.com",
-			Score:  88.0,
-			Active: true,
-		},
-		Tags:   []string{"golang", "performance", "testing"},
-		Scores: []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 
 	b.ResetTimer()
@@ -213,12 +197,7 @@ func BenchmarkFastCopier_Nested(b *testing.B) {
 }
 
 func BenchmarkClone_Nested(b *testing.B) {
-	src := BenchNested{
-		ID:      1,
-		Profile: BenchSimple{Name: "Jane Doe", Age: 25, Email: "jane@example.com", Score: 88.0, Active: true},
-		Tags:    []string{"golang", "performance", "testing"},
-		Scores:  []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := fastcopier.Clone(src); err != nil {
@@ -228,18 +207,7 @@ func BenchmarkClone_Nested(b *testing.B) {
 }
 
 func BenchmarkGoDeepCopy_Nested(b *testing.B) {
-	src := BenchNested{
-		ID: 1,
-		Profile: BenchSimple{
-			Name:   "Jane Doe",
-			Age:    25,
-			Email:  "jane@example.com",
-			Score:  88.0,
-			Active: true,
-		},
-		Tags:   []string{"golang", "performance", "testing"},
-		Scores: []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 
 	b.ResetTimer()
@@ -251,18 +219,7 @@ func BenchmarkGoDeepCopy_Nested(b *testing.B) {
 }
 
 func BenchmarkJinzhuCopier_Nested(b *testing.B) {
-	src := BenchNested{
-		ID: 1,
-		Profile: BenchSimple{
-			Name:   "Jane Doe",
-			Age:    25,
-			Email:  "jane@example.com",
-			Score:  88.0,
-			Active: true,
-		},
-		Tags:   []string{"golang", "performance", "testing"},
-		Scores: []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 
 	b.ResetTimer()
@@ -274,18 +231,7 @@ func BenchmarkJinzhuCopier_Nested(b *testing.B) {
 }
 
 func BenchmarkDeepcopier_Nested(b *testing.B) {
-	src := BenchNested{
-		ID: 1,
-		Profile: BenchSimple{
-			Name:   "Jane Doe",
-			Age:    25,
-			Email:  "jane@example.com",
-			Score:  88.0,
-			Active: true,
-		},
-		Tags:   []string{"golang", "performance", "testing"},
-		Scores: []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 
 	b.ResetTimer()
@@ -297,12 +243,7 @@ func BenchmarkDeepcopier_Nested(b *testing.B) {
 }
 
 func BenchmarkMapstructure_Nested(b *testing.B) {
-	src := BenchNested{
-		ID:      1,
-		Profile: BenchSimple{Name: "Jane Doe", Age: 25, Email: "jane@example.com", Score: 88.0, Active: true},
-		Tags:    []string{"golang", "performance", "testing"},
-		Scores:  []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -313,12 +254,7 @@ func BenchmarkMapstructure_Nested(b *testing.B) {
 }
 
 func BenchmarkHuanduGoClone_Nested(b *testing.B) {
-	src := BenchNested{
-		ID:      1,
-		Profile: BenchSimple{Name: "Jane Doe", Age: 25, Email: "jane@example.com", Score: 88.0, Active: true},
-		Tags:    []string{"golang", "performance", "testing"},
-		Scores:  []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = goclone.Clone(src).(BenchNested)
@@ -326,12 +262,7 @@ func BenchmarkHuanduGoClone_Nested(b *testing.B) {
 }
 
 func BenchmarkJSONRoundTrip_Nested(b *testing.B) {
-	src := BenchNested{
-		ID:      1,
-		Profile: BenchSimple{Name: "Jane Doe", Age: 25, Email: "jane@example.com", Score: 88.0, Active: true},
-		Tags:    []string{"golang", "performance", "testing"},
-		Scores:  []int{1, 2, 3, 4, 5},
-	}
+	src := sharedNestedSrc()
 	var dst BenchNested
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -348,22 +279,7 @@ func BenchmarkJSONRoundTrip_Nested(b *testing.B) {
 // ── Complex Struct (nested + slice of structs + map) ─────────────────────────
 
 func BenchmarkManual_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID:      1,
-			Profile: BenchSimple{Name: "Nested Profile", Age: 35, Email: "nested@example.com"},
-			Tags:    []string{"tag1", "tag2"},
-			Scores:  []int{10, 20, 30},
-		},
-		Items: []BenchSimple{
-			{Name: "Item1", Age: 10},
-			{Name: "Item2", Age: 20},
-			{Name: "Item3", Age: 30},
-		},
-		Metadata: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -384,30 +300,7 @@ func BenchmarkManual_Complex(b *testing.B) {
 }
 
 func BenchmarkFastCopier_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID: 1,
-			Profile: BenchSimple{
-				Name:  "Nested Profile",
-				Age:   35,
-				Email: "nested@example.com",
-			},
-			Tags:   []string{"tag1", "tag2"},
-			Scores: []int{10, 20, 30},
-		},
-		Items: []BenchSimple{
-			{Name: "Item1", Age: 10},
-			{Name: "Item2", Age: 20},
-			{Name: "Item3", Age: 30},
-		},
-		Metadata: map[string]string{
-			"key1": "value1",
-			"key2": "value2",
-			"key3": "value3",
-		},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 
 	b.ResetTimer()
@@ -419,18 +312,7 @@ func BenchmarkFastCopier_Complex(b *testing.B) {
 }
 
 func BenchmarkClone_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID:      1,
-			Profile: BenchSimple{Name: "Nested Profile", Age: 35, Email: "nested@example.com"},
-			Tags:    []string{"tag1", "tag2"},
-			Scores:  []int{10, 20, 30},
-		},
-		Items:    []BenchSimple{{Name: "Item1", Age: 10}, {Name: "Item2", Age: 20}, {Name: "Item3", Age: 30}},
-		Metadata: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"},
-	}
+	src := sharedComplexSrc()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := fastcopier.Clone(src); err != nil {
@@ -440,30 +322,7 @@ func BenchmarkClone_Complex(b *testing.B) {
 }
 
 func BenchmarkGoDeepCopy_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID: 1,
-			Profile: BenchSimple{
-				Name:  "Nested Profile",
-				Age:   35,
-				Email: "nested@example.com",
-			},
-			Tags:   []string{"tag1", "tag2"},
-			Scores: []int{10, 20, 30},
-		},
-		Items: []BenchSimple{
-			{Name: "Item1", Age: 10},
-			{Name: "Item2", Age: 20},
-			{Name: "Item3", Age: 30},
-		},
-		Metadata: map[string]string{
-			"key1": "value1",
-			"key2": "value2",
-			"key3": "value3",
-		},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 
 	b.ResetTimer()
@@ -475,30 +334,7 @@ func BenchmarkGoDeepCopy_Complex(b *testing.B) {
 }
 
 func BenchmarkJinzhuCopier_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID: 1,
-			Profile: BenchSimple{
-				Name:  "Nested Profile",
-				Age:   35,
-				Email: "nested@example.com",
-			},
-			Tags:   []string{"tag1", "tag2"},
-			Scores: []int{10, 20, 30},
-		},
-		Items: []BenchSimple{
-			{Name: "Item1", Age: 10},
-			{Name: "Item2", Age: 20},
-			{Name: "Item3", Age: 30},
-		},
-		Metadata: map[string]string{
-			"key1": "value1",
-			"key2": "value2",
-			"key3": "value3",
-		},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 
 	b.ResetTimer()
@@ -510,30 +346,7 @@ func BenchmarkJinzhuCopier_Complex(b *testing.B) {
 }
 
 func BenchmarkDeepcopier_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID: 1,
-			Profile: BenchSimple{
-				Name:  "Nested Profile",
-				Age:   35,
-				Email: "nested@example.com",
-			},
-			Tags:   []string{"tag1", "tag2"},
-			Scores: []int{10, 20, 30},
-		},
-		Items: []BenchSimple{
-			{Name: "Item1", Age: 10},
-			{Name: "Item2", Age: 20},
-			{Name: "Item3", Age: 30},
-		},
-		Metadata: map[string]string{
-			"key1": "value1",
-			"key2": "value2",
-			"key3": "value3",
-		},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 
 	b.ResetTimer()
@@ -545,18 +358,7 @@ func BenchmarkDeepcopier_Complex(b *testing.B) {
 }
 
 func BenchmarkMapstructure_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID:      1,
-			Profile: BenchSimple{Name: "Nested Profile", Age: 35, Email: "nested@example.com"},
-			Tags:    []string{"tag1", "tag2"},
-			Scores:  []int{10, 20, 30},
-		},
-		Items:    []BenchSimple{{Name: "Item1", Age: 10}, {Name: "Item2", Age: 20}, {Name: "Item3", Age: 30}},
-		Metadata: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -567,18 +369,7 @@ func BenchmarkMapstructure_Complex(b *testing.B) {
 }
 
 func BenchmarkHuanduGoClone_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID:      1,
-			Profile: BenchSimple{Name: "Nested Profile", Age: 35, Email: "nested@example.com"},
-			Tags:    []string{"tag1", "tag2"},
-			Scores:  []int{10, 20, 30},
-		},
-		Items:    []BenchSimple{{Name: "Item1", Age: 10}, {Name: "Item2", Age: 20}, {Name: "Item3", Age: 30}},
-		Metadata: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"},
-	}
+	src := sharedComplexSrc()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = goclone.Clone(src).(BenchComplex)
@@ -586,18 +377,7 @@ func BenchmarkHuanduGoClone_Complex(b *testing.B) {
 }
 
 func BenchmarkJSONRoundTrip_Complex(b *testing.B) {
-	src := BenchComplex{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: BenchNested{
-			ID:      1,
-			Profile: BenchSimple{Name: "Nested Profile", Age: 35, Email: "nested@example.com"},
-			Tags:    []string{"tag1", "tag2"},
-			Scores:  []int{10, 20, 30},
-		},
-		Items:    []BenchSimple{{Name: "Item1", Age: 10}, {Name: "Item2", Age: 20}, {Name: "Item3", Age: 30}},
-		Metadata: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"},
-	}
+	src := sharedComplexSrc()
 	var dst BenchComplex
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

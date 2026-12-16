@@ -5,135 +5,101 @@ import (
 	"testing"
 )
 
-type SimpleStruct struct {
-	Name   string
-	Age    int
-	Email  string
-	Score  float64
-	Active bool
-}
-
-type NestedStruct struct {
-	ID      int
-	Profile SimpleStruct
-	Tags    []string
-}
-
-type ComplexStruct struct {
-	ID       int
-	Name     string
-	Nested   NestedStruct
-	Items    []SimpleStruct
-	Metadata map[string]string
-}
-
-func TestCopyComplexStruct(t *testing.T) {
-	src := ComplexStruct{
-		ID:   100,
-		Name: "Complex Test",
-		Nested: NestedStruct{
-			ID: 1,
-			Profile: SimpleStruct{
-				Name:   "Nested Profile",
-				Age:    35,
-				Email:  "nested@example.com",
-				Score:  88.0,
-				Active: true,
-			},
-			Tags: []string{"tag1", "tag2"},
-		},
-		Items: []SimpleStruct{
-			{Name: "Item1", Age: 10},
-			{Name: "Item2", Age: 20},
-		},
-		Metadata: map[string]string{
-			"key1": "value1",
-			"key2": "value2",
-		},
-	}
-
-	var dst ComplexStruct
-	err := Copy(&dst, &src)
-	if err != nil {
-		t.Fatalf("Copy failed: %v", err)
-	}
-
-	if !reflect.DeepEqual(dst, src) {
-		t.Errorf("got %+v, want %+v", dst, src)
-	}
-}
-
-func TestCopyNilPointer(t *testing.T) {
-	var src *SimpleStruct
-	var dst SimpleStruct
-
-	err := Copy(&dst, src)
-	if err == nil {
-		t.Error("Expected error for nil src, got nil")
-	}
-}
-
-func TestCopyNonPointer(t *testing.T) {
-	src := SimpleStruct{Name: "Test"}
-	dst := SimpleStruct{}
-
-	err := Copy(dst, src)
-	if err == nil {
-		t.Error("Expected error for non-pointer arguments, got nil")
-	}
-}
-
-func TestCopyTypeConversion(t *testing.T) {
-	type Source struct {
-		Age   int32
-		Score float32
-	}
-
-	type Destination struct {
-		Age   int64
-		Score float64
-	}
-
-	src := Source{Age: 30, Score: 95.5}
-	var dst Destination
-
-	err := Copy(&dst, &src)
-	if err != nil {
-		t.Fatalf("Copy failed: %v", err)
-	}
-
-	if dst.Age != int64(src.Age) {
-		t.Errorf("Age conversion failed: got %d, want %d", dst.Age, int64(src.Age))
-	}
-	if dst.Score != float64(src.Score) {
-		t.Errorf("Score conversion failed: got %f, want %f", dst.Score, float64(src.Score))
-	}
-}
-
-func TestCopyPartialFields(t *testing.T) {
-	type Source struct {
-		Name  string
-		Age   int
-		Email string
-	}
-
-	type Destination struct {
+// The documented result of plain copies; the sweeps check the same paths for shared memory.
+func TestCopy_Basics(t *testing.T) {
+	type Base struct {
+		ID   int
 		Name string
-		Age  int
+	}
+	type Emb struct {
+		Base
+		Tags []string
+	}
+	type Flat struct {
+		ID   int
+		Name string
+		Tags []string
+	}
+	type Deep struct {
+		In   Flat
+		List []Base
+		M    map[string]*int
+		PP   **int
+		PS   *[]int
+		Any  any
+		Ch   chan int
+		Fn   func()
+	}
+	type Loc struct {
+		Name  string `fastcopier:"Title"` // wins over the field named Title
+		Title string
+		Email string `fastcopier:""`
+		Num   int32  `fastcopier:"ID"`
+		Lost  string `fastcopier:"Nope"`
+		Skip  string `fastcopier:"-"`
+	}
+	type Plain struct {
+		Name, Title, Email, Lost, Skip string
+		ID                             int64
+	}
+	type Person struct {
+		Loc Loc `fastcopier:"Home"`
+	}
+	type User struct{ Home Plain }
+	type PtrEmb struct{ *Base }
+	type Ptrs struct{ A, B *Base }
+	type First struct {
+		B Base
+		P *Base
 	}
 
-	src := Source{Name: "John", Age: 30, Email: "john@example.com"}
-	var dst Destination
-
-	err := Copy(&dst, &src)
-	if err != nil {
-		t.Fatalf("Copy failed: %v", err)
+	one := 1
+	p, first := &one, &First{B: Base{ID: 7}}
+	first.P = &first.B
+	deep := Deep{
+		Flat{1, "n", []string{"a"}}, []Base{{1, "x"}, {2, "y"}}, map[string]*int{"a": p, "nil": nil},
+		&p, &[]int{1, 2}, Base{3, "any"}, make(chan int), nil,
+	}
+	for _, tt := range []struct {
+		name           string
+		dst, src, want any
+		opts           []Option
+	}{
+		{"every kind of field", &Deep{}, &deep, &deep, nil},
+		{"zero src clears dst", &Deep{In: deep.In, M: deep.M, Any: 1, Ch: deep.Ch, Fn: func() {}}, &Deep{}, &Deep{}, nil},
+		{"embedded to embedded", &Emb{}, &Emb{Base{1, "n"}, []string{"a"}}, &Emb{Base{1, "n"}, []string{"a"}}, nil},
+		{"embedded to direct", &Flat{}, &Emb{Base{1, "n"}, []string{"a"}}, &Flat{1, "n", []string{"a"}}, nil},
+		{"extra src field is ignored", &Base{}, &Flat{1, "n", []string{"a"}}, &Base{1, "n"}, nil},
+		{"numbers convert", &struct{ A, B int64 }{}, &struct {
+			A int32
+			B float32
+		}{30, 2.5}, &struct{ A, B int64 }{30, 2}, nil},
+		{"tags", &User{Plain{Name: "old", Skip: "old"}}, &Person{Loc{"n", "t", "e", 5, "l", "s"}},
+			&User{Plain{Name: "old", Title: "n", Email: "e", Skip: "old", ID: 5}}, nil},
+		{"pointer to a first field is no cycle", &struct{ A *First }{}, &struct{ A *First }{first}, &struct{ A *First }{first}, nil},
+		{"tag names a map key", &map[string]string{}, &struct {
+			N string `fastcopier:"name"`
+		}{"n"}, &map[string]string{"name": "n"}, nil},
+		{"map with a named key type", &Base{}, map[s2mKey]any{"ID": 1}, &Base{ID: 1}, nil},
+		{"promoted field keeps its siblings", &PtrEmb{&Base{1, "a"}}, &struct{ ID int }{5}, &PtrEmb{&Base{5, "a"}}, nil},
+		{"slice passed by value", &[]Flat{}, []Base{{1, "x"}, {2, "y"}}, &[]Flat{{ID: 1, Name: "x"}, {ID: 2, Name: "y"}}, nil},
+		{"nil slice", &[]Base{{1, "x"}}, new([]Base), new([]Base), nil},
+		{"nil map", &map[string]int{"a": 1}, (map[string]int)(nil), new(map[string]int), nil},
+		{"merge keeps dst where src is zero", &Flat{1, "n", []string{"a"}}, &Base{Name: "new"}, &Flat{1, "new", []string{"a"}},
+			[]Option{WithSkipZeroFields(true)}},
+		{"merge writes into pointees", &Ptrs{&Base{1, "a"}, &Base{2, "b"}}, &struct{ A Base }{Base{ID: 5}}, &Ptrs{&Base{5, "a"}, &Base{2, "b"}},
+			[]Option{WithSkipZeroFields(true)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mustCopy(t, tt.dst, tt.src, tt.opts...)
+			if !reflect.DeepEqual(tt.dst, tt.want) {
+				t.Errorf("got %+v, want %+v", tt.dst, tt.want)
+			}
+		})
 	}
 
-	if dst.Name != src.Name {
-		t.Errorf("Name mismatch")
-	}
-	if dst.Age != src.Age {
-		t.Errorf("Age mismatch")
+	fn := struct{ F func() int }{func() int { return 7 }}
+	if got, err := Clone(fn); err != nil || got.F() != 7 {
+		t.Errorf("a func is copied by reference: %v", err)
 	}
 }

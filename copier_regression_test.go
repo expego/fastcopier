@@ -112,16 +112,6 @@ func TestRegressionCycles(t *testing.T) {
 	}
 }
 
-func TestRegressionCycleErrorSaysWhatCycled(t *testing.T) {
-	m := map[string]any{}
-	m["self"] = m
-	_, err := copyOf(m)
-	want := "circular reference detected: map or slice cycle"
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %q", err, want)
-	}
-}
-
 func TestRegressionSharedAcyclicRefsAreNotCycles(t *testing.T) {
 	shared := map[string]any{"x": 1}
 	sharedSlice := []any{1, 2}

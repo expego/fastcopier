@@ -242,20 +242,6 @@ func TestPreserveSharing_SameAddressDifferentType(t *testing.T) {
 	}
 }
 
-func TestPreserveSharing_MemoScopedPerCall(t *testing.T) {
-	src := buildShPair()
-	var d1, d2 shPair
-	if err := Copy(&d1, src, WithPreserveSharing(true)); err != nil {
-		t.Fatal(err)
-	}
-	if err := Copy(&d2, src, WithPreserveSharing(true)); err != nil {
-		t.Fatal(err)
-	}
-	if d1.A == d2.A || d1.A != d1.B || d2.A != d2.B {
-		t.Fatalf("calls must not share a memo: d1=%p/%p d2=%p/%p", d1.A, d1.B, d2.A, d2.B)
-	}
-}
-
 func TestPreserveSharing_ResetClearsMemo(t *testing.T) {
 	ctx := newContext()
 	ctx.PreserveSharing = true

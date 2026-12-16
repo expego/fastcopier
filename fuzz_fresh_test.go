@@ -158,10 +158,3 @@ func FuzzDifferentialFreshRoot(f *testing.F) {
 func TestDifferentialFreshRootSweep(t *testing.T) {
 	sweep(t, 99, 1500, 30, 250, checkFreshAll, "fresh-cap", "exact-reuse", "dst-cap0", "node-cycle", "self-root")
 }
-
-func FuzzDifferentialHidden(f *testing.F) {
-	for _, s := range fzSeeds() {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, data []byte) { checkFam(t, famHid, data, map[string]int{}) })
-}

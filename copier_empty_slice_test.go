@@ -85,6 +85,7 @@ func TestEmptySliceStaysNonNil(t *testing.T) {
 		{"Map", func() (any, error) {
 			return Map[esItem, esItem]([]esItem{})
 		}, `[]`},
+		{"Map of nil", func() (any, error) { return Map[esItem, esItem](nil) }, `null`},
 		{"Merge into zero dst", func() (any, error) {
 			var dst esDTO
 			src := newEsDTO()

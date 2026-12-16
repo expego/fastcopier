@@ -1,7 +1,7 @@
 # Benchmark Results
 
-> Dated snapshot (2026-12-11). The tables in the [README](../README.md#performance) are regenerated
-> by CI and are the current numbers; use this file for method, caveats and the safety matrix.
+> Dated snapshot (2026-12-11). CI regenerates the tables in the [README](../README.md#performance), and those are the
+> current numbers. This file has the method, the results that the README does not show, and the safety matrix.
 
 ## Test Environment
 
@@ -13,7 +13,8 @@
 
 ## Libraries Under Test
 
-Versions are pinned in [`benchmarks/go.mod`](../benchmarks/go.mod); CI bumps them to latest weekly.
+[`benchmarks/go.mod`](../benchmarks/go.mod) pins the versions. The CI benchmark first updates jinzhu/copier,
+go-deepcopy, deepcopier, mapstructure and go-clone to their latest versions.
 
 | Library | Mode | Copy depth |
 |---------|------|------------|
@@ -30,42 +31,24 @@ with the deep ones.
 FastCopier `Copy` is measured in two modes: default (generated copiers registered, where the
 generator emits one) and `-tags fastcopier_no_gen` (pure reflection).
 
-## Results (ns/op, B/op, allocs/op)
+## Reading the README Tables
 
-### Copy into an existing dst (deep)
+- Struct shapes (`benchmarks/bench_types.go`): Simple is 5 scalar fields; Nested adds a `Simple`, a 3-element
+  `[]string` and a 5-element `[]int`; Complex adds a `[]Simple` (3), a `map[string]string` (3) and a Nested.
+- mapstructure is fast on Complex only because it reuses the `map[string]string` instead of copying it.
+- In the upstream go-deepcopy suite, each iteration copies into a fresh zero `dst`, so FastCopier allocates its slice
+  there. The "new value" libraries clone the source type without converting it, also on *Different types*.
 
-| Library | Simple | Nested | Complex |
-|---------|-------:|-------:|--------:|
-| Manual (baseline) | 0.253 / 0 / 0 | 18.4 / 96 / 2 | 159 / 568 / 5 |
-| **FastCopier.Copy (with gen)** | 20.4 / 0 / 0 | 34.2 / 0 / 0 | 169 / 336 / 2 |
-| FastCopier.Copy (pure reflect) | 19.4 / 0 / 0 | 156 / 0 / 0 | 384 / 336 / 2 |
-| tiendc/go-deepcopy | 98.7 / 32 / 1 | 291 / 176 / 5 | 669 / 432 / 13 |
-| encoding/json round trip | 553 / 160 / 2 | 1,231 / 400 / 3 | 3,441 / 1,034 / 19 |
+## Results That the README Does Not Show
 
-### Clone / new value (deep)
+### Clone with generated copiers and with pure reflection
 
-| Library | Simple | Nested | Complex |
-|---------|-------:|-------:|--------:|
-| **FastCopier.Clone** | 8.03 / 0 / 0 | 65.2 / 320 / 3 | 244 / 920 / 6 |
+Each cell is ns/op / B/op / allocs/op.
+
+| Mode | Simple | Nested | Complex |
+|------|-------:|-------:|--------:|
+| FastCopier.Clone | 8.03 / 0 / 0 | 65.2 / 320 / 3 | 244 / 920 / 6 |
 | FastCopier.Clone (pure reflect) | 7.96 / 0 / 0 | 154 / 320 / 3 | 391 / 920 / 6 |
-| huandu/go-clone | 68.7 / 128 / 2 | 182 / 480 / 7 | 768 / 1,568 / 21 |
-
-### Shallow libraries (not comparable)
-
-| Library | Simple | Nested | Complex |
-|---------|-------:|-------:|--------:|
-| go-viper/mapstructure | 66.9 / 176 / 3 | 91.9 / 288 / 4 | 104 / 352 / 4 |
-| jinzhu/copier | 1,174 / 496 / 18 | 994 / 600 / 16 | 1,237 / 720 / 18 |
-| ulule/deepcopier | 2,481 / 5,712 / 62 | 1,748 / 3,744 / 41 | 2,517 / 5,712 / 62 |
-
-mapstructure leads on Complex only because it reuses the `map[string]string` instead of copying it.
-FastCopier with generated code is within 10 ns of the hand-written copy on Complex (169 vs 159 ns) and
-allocates less (2 allocs, the new map). The README tables come from a different CPU (the CI runner), so
-they are not comparable with these.
-
-Struct shapes (`benchmarks/bench_types.go`): Simple is 5 scalar fields; Nested adds a `Simple`, a
-3-element `[]string` and a 5-element `[]int`; Complex adds a `[]Simple` (3), a `map[string]string`
-(3) and a Nested.
 
 ### Deep (Organisation: 10 employees, nested pointers, maps, pointer cycles)
 
@@ -78,32 +61,12 @@ Struct shapes (`benchmarks/bench_types.go`): Simple is 5 scalar fields; Nested a
 | FastCopier.Clone (`WithPreserveSharing`) | 5,669 | 9,268 | 72 | rebuilds cycles |
 | jinzhu/copier (shallow) | 1,714 | 704 | 22 | shallow pointers |
 | ulule/deepcopier (shallow) | 4,175 | 10,496 | 114 | shallow pointers |
-| tiendc/go-deepcopy, huandu/go-clone, go-viper/mapstructure | stack overflow | | | no guard |
-| encoding/json | infinite loop | | | no guard |
 
 The default copy expands every reference separately, so shared pointers become independent copies;
 `Manual` copies the shared manager once but each `Department` reference separately. The
-`WithPreserveSharing` rows reproduce the source graph exactly and are the ones to compare with
+`WithPreserveSharing` rows keep the pointer graph of the source and are the ones to compare with
 `Manual`. Shallow libraries "succeed" only because they never recurse into the pointed-to structs.
 go-deepcopy and go-clone were re-checked against their pinned versions and still overflow the stack.
-
-### Upstream go-deepcopy suite (small struct with a slice and a nested struct)
-
-| Library | Mode | Depth | Same type | Different types |
-|---------|------|:-----:|----------:|----------------:|
-| Manual (baseline) | into dst | deep | 19.5 / 80 / 1 | 23.3 / 80 / 1 |
-| **FastCopier.Copy** | into dst | deep | 119 / 192 / 2 | 457 / 288 / 2 |
-| tiendc/go-deepcopy | into dst | deep | 309 / 248 / 4 | 487 / 344 / 4 |
-| mohae/deepcopy | new value | deep | 721 / 640 / 26 | 1,299 / 1,216 / 43 |
-| barkimedes/go-deepcopy | new value | deep | 900 / 888 / 13 | 1,520 / 1,464 / 15 |
-| mitchellh/copystructure | new value | deep | 3,574 / 4,552 / 116 | 6,467 / 7,784 / 196 |
-| jinzhu/copier | into dst | shallow | 4,128 / 824 / 39 | 8,173 / 1,456 / 73 |
-| ulule/deepcopier | into dst | shallow | 15,785 / 44,720 / 484 | 17,441 / 50,704 / 548 |
-
-Each iteration copies into a fresh zero `dst`, so FastCopier allocates its slice here; the
-"new value" libraries clone the source type without converting it, even on *Different types*.
-
----
 
 ## Code-Generation Tier (FastCopier-specific)
 
@@ -117,30 +80,9 @@ Each iteration copies into a fresh zero `dst`, so FastCopier allocates its slice
 | Generated_Via_Copy_Complex | 157 | 336 | 2 |
 
 The gap between `Direct` and `Via_Copy` is plan lookup and dispatch inside `Copy`. Calling the
-generated `CopyXToY` function (or the helpers in package `genrt`) directly skips it.
+generated `CopyXToY` function directly skips it.
 `fastcopier-gen` registers no copier for same-type flat, tag-free structs, because the engine's
 whole-value assignment is already faster.
-
----
-
-## Key Optimizations
-
-- **Flat types**: structs and slices of scalars (and flat structs) are detected once at plan-build
-  time; a same-type, tag-free flat struct is assigned whole, and `Clone` of one returns the value.
-  Slices of flat elements are bulk-copied.
-- **Lock-free plan table**: the plan cache is a copy-on-write table, so lookups take no lock.
-- **Context-free fast paths**: option-free `Copy` / `Clone` skip the pooled `Context` when the plan
-  never reads it.
-- **Slice reuse**: a `dst` slice with enough capacity is overwritten in place, guarded by a single-pass
-  overlap check against `src` and sibling `dst` slices.
-- **Fresh-dst assignment**: a destination that owns no reusable arrays gets one whole-struct assignment
-  plus a deep copy of its reference fields.
-- **Cycle tracking**: in-progress pointers live in a small fixed path stack and spill to a map only
-  for deeper graphs.
-- **Generated copiers**: `fastcopier-gen` emits plain field assignments registered at `init()`;
-  `Copy` dispatches to them when the tag key matches.
-
----
 
 ## Safety Comparison
 
@@ -148,8 +90,11 @@ whole-value assignment is already faster.
 |---------|:----------:|:-----------:|:--------:|:------------:|:-------------:|:-----:|
 | Circular reference detection | detects (error / skip) | crash | crash | crash | shallow | shallow |
 | True deep copy of pointers | yes | yes | yes | no | no | no |
-| Zero allocations (no maps) | yes | no | no | no | no | no |
+| Zero allocations into a reused `dst` (no pointers, maps or interfaces) | yes | no | no | no | no | no |
 | Flat struct fast path | yes | no | no | no | no | no |
 | Embedded struct promotion | yes | yes | yes | yes | yes | yes |
-| Struct tag support | yes | yes | — | yes | yes | yes |
+| Struct tag support | yes | yes | skip and shallow copy only | yes | yes | yes |
 | Optional code generation | yes | no | no | no | no | no |
+
+The ratings are for default options and, for go-clone, for `Clone`. Not measured here: go-clone's `Slowly`, which
+handles cycles, and jinzhu/copier's `DeepCopy` option.

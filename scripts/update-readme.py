@@ -104,12 +104,7 @@ CYCLE_BEHAVIOR = {
     "JSONRoundTrip":          "❌",
 }
 
-SCENARIOS = [
-    ("Simple",  "Simple Struct (5 primitive fields)"),
-    ("Nested",  "Nested Struct (struct + slices)"),
-    ("Complex", "Complex Struct (nested + slice of structs + map)"),
-    ("Deep",    "Deep Struct (Organisation: 10 employees, circular references)"),
-]
+DEEP_TITLE = "Deep Struct (Organisation: 10 employees, circular references)"
 STD_SCENARIOS = [("Simple", "Simple"), ("Nested", "Nested"), ("Complex", "Complex")]
 
 
@@ -324,7 +319,7 @@ def build_performance_section(
     if gen_note:
         parts += [gen_note, ""]
 
-    parts += [f"### {dict(SCENARIOS)['Deep']}\n", build_deep_table(results), ""]
+    parts += [f"### {DEEP_TITLE}\n", build_deep_table(results), ""]
     parts += [
         "> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  ",
         "> The `FastCopier.Copy` and `Clone` Deep rows use `CircularRefSkip` and copy every reference separately, so shared pointers become independent copies.  ",

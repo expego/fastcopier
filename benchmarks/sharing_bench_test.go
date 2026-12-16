@@ -6,8 +6,7 @@ import (
 	fastcopier "github.com/expego/fastcopier"
 )
 
-// Option-ON counterparts of the FastCopier benchmarks. The option bypasses registered
-// copiers, so with generated code the Simple/Nested/Complex rows measure the reflection engine.
+// Each call returns fresh values, so benchmarks never share slices or maps through the source.
 
 func sharedSimpleSrc() BenchSimple {
 	return BenchSimple{Name: "John Doe", Age: 30, Email: "john@example.com", Score: 95.5, Active: true}
@@ -46,24 +45,6 @@ func benchCopyShared(b *testing.B, dst, src any) {
 			b.Fatal(err)
 		}
 	}
-}
-
-func BenchmarkFastCopier_SimpleShared(b *testing.B) {
-	src := sharedSimpleSrc()
-	var dst BenchSimple
-	benchCopyShared(b, &dst, &src)
-}
-
-func BenchmarkFastCopier_NestedShared(b *testing.B) {
-	src := sharedNestedSrc()
-	var dst BenchNested
-	benchCopyShared(b, &dst, &src)
-}
-
-func BenchmarkFastCopier_ComplexShared(b *testing.B) {
-	src := sharedComplexSrc()
-	var dst BenchComplex
-	benchCopyShared(b, &dst, &src)
 }
 
 // BenchmarkFastCopier_DeepShared copies the Organisation graph isomorphically (1 Employee, 1 Department).

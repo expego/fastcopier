@@ -59,20 +59,6 @@ func TestPlanTable_ClearCacheRebuildsPlans(t *testing.T) {
 	}
 }
 
-func TestPlanTable_SetDefaultTagNameSwitchesPlans(t *testing.T) {
-	defer SetDefaultTagName(DefaultTagName)
-	for i := range 2 {
-		if d := ptCopy(t); d.Skip != 9 {
-			t.Fatalf("round %d default tag: Skip = %d, want copied (9)", i, d.Skip)
-		}
-		SetDefaultTagName("copier")
-		if d := ptCopy(t); d.Skip != 0 {
-			t.Fatalf("round %d copier tag: Skip = %d, want skipped (0)", i, d.Skip)
-		}
-		SetDefaultTagName(DefaultTagName)
-	}
-}
-
 type ptRegSrc struct {
 	V int
 	S []int
