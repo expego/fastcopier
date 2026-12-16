@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A registered copier is now called wherever the reflection engine copies its type pair. Before, it was ignored below the root for a type without slices, maps or pointers (`type Money struct{ Amt int }`) in a field, slice or array, and for scalars (`type Cents int`, to itself or to `int`) in fields, slices, maps and between structs and maps. Generated copiers still assign such values directly.
 - A scalar, string or func now copies to a pointer (`int` to `*int`, `string` to `*MyString`), as `WithCopyBetweenPtrAndValue`, on by default, promises; before, this was `ErrTypeNonCopyable`. The pointer is always new, also for a zero value (`0` gives a pointer to 0, not nil); `Merge` writes through an existing pointer and skips zero fields. Conversions are those of the plain types, so `int` to `*string` gives a one-character string, as `int` to `string` does.
 - With `WithIgnoreNonCopyableTypes(true)`, a value that does not fit behind a pointer (a struct to `*int`) now leaves `dst` as it was. Before, `dst` got a pointer to a zero value.
+- `fastcopier-gen`: run `go generate` again to get these fixes.
+  - Numeric conversions give the engine's result, also for large `int64` to `float32` and for a float that is negative or too large for the integer type.
+  - A `string` field matched with an array field no longer crashes the generator; the pair is left to the engine with a warning.
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.

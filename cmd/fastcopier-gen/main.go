@@ -585,7 +585,11 @@ func (g *generator) mismatchLines(st, dt types.Type) []string {
 	if fn, ok := g.copiers[[2]types.Type{st, dt}]; ok {
 		return []string{checked(g.callExpr(fn, "&dst.@D@", "&src.@S@"))}
 	}
-	return []string{fmt.Sprintf("dst.@D@ = %s(src.@S@)", g.typeStr(dt))}
+	from := "src.@S@"
+	if via := viaKind(st, dt); via != types.Invalid {
+		from = fmt.Sprintf("%s(%s)", g.typeStr(types.Typ[via]), from)
+	}
+	return []string{fmt.Sprintf("dst.@D@ = %s(%s)", g.typeStr(dt), from)}
 }
 
 // identicalLines fills new memory through a local and links it into dst last, as src may reach dst.

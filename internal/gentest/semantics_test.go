@@ -235,33 +235,24 @@ func TestGeneratedCopierBypassedUnderOtherTag(t *testing.T) {
 	}
 }
 
-type twinLevel int
-
-type twinConvSrc struct {
-	Count int
-	Ratio int
-	Level twinLevel
-	Label string `fastcopier:"Name"`
-}
-
-type twinConvDst struct {
-	Count int64
-	Ratio float64
-	Level int
-	Name  string
-}
+// The twins are not registered, so Copy on them runs the reflection engine.
+type (
+	twinConvSrc gentest.ConvSrc
+	twinConvDst gentest.ConvDst
+)
 
 func TestGeneratedMatchesReflection_FieldConversions(t *testing.T) {
+	src := gentest.ConvSrc{Count: 1, Ratio: 2, Level: 3, Label: "n", Big: 1<<60 + 1<<36 + 1, Neg: -1, Huge: 1 << 40}
 	gen := gentest.ConvDst{Count: 9, Ratio: 9, Level: 9, Name: "old"}
-	refl := twinConvDst{Count: 9, Ratio: 9, Level: 9, Name: "old"}
-	if err := fastcopier.Copy(&gen, &gentest.ConvSrc{Count: 1, Ratio: 2, Level: 3, Label: "n"}); err != nil {
+	refl := twinConvDst(gen)
+	if err := fastcopier.Copy(&gen, &src); err != nil {
 		t.Fatal(err)
 	}
-	if err := fastcopier.Copy(&refl, &twinConvSrc{Count: 1, Ratio: 2, Level: 3, Label: "n"}); err != nil {
+	if err := fastcopier.Copy(&refl, (*twinConvSrc)(&src)); err != nil {
 		t.Fatal(err)
 	}
-	if mustJSON(t, gen) != mustJSON(t, refl) {
-		t.Errorf("generated = %s, reflection = %s", mustJSON(t, gen), mustJSON(t, refl))
+	if twinConvDst(gen) != refl {
+		t.Errorf("generated = %+v, reflection = %+v", gen, refl)
 	}
 }
 

@@ -21,5 +21,8 @@ func CopyConvSrcToConvDst(dst *ConvDst, src *ConvSrc) error {
 	dst.Ratio = float64(src.Ratio)
 	dst.Level = int(src.Level)
 	dst.Name = src.Label
+	dst.Big = float32(float64(src.Big))
+	dst.Neg = uint8(uint64(src.Neg))
+	dst.Huge = int32(int64(src.Huge))
 	return nil
 }

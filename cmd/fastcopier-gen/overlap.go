@@ -220,6 +220,9 @@ func nestedWrites(dt, st types.Type, dstPath, srcPath string) map[string]string 
 			}
 		}
 	case *types.Array:
+		if _, ok := st.Underlying().(*types.Array); !ok {
+			break // mismatchReason reports it
+		}
 		for i := range d.Len() {
 			n := len(out)
 			maps.Copy(out, nestedWrites(d.Elem(), elemOf(st), indexPath(dstPath, i), indexPath(srcPath, i)))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/types"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -166,6 +167,21 @@ func convertibleScalar(st, dt types.Type) bool {
 		return true
 	}
 	return si&textOrBool != 0 && si&textOrBool == di&textOrBool
+}
+
+// viaKind returns the 64-bit kind reflect.Convert goes through from st to dt where skipping it can change the result, or Invalid.
+func viaKind(st, dt types.Type) types.BasicKind {
+	sb, db := st.Underlying().(*types.Basic), dt.Underlying().(*types.Basic)
+	switch k := db.Kind(); {
+	case sb.Info()&types.IsFloat != 0 && db.Info()&types.IsInteger != 0 && k != types.Int64 && k != types.Uint64:
+		if db.Info()&types.IsUnsigned != 0 {
+			return types.Uint64
+		}
+		return types.Int64
+	case k == types.Float32 && slices.Contains([]types.BasicKind{types.Int, types.Int64, types.Uint, types.Uint64, types.Uintptr}, sb.Kind()):
+		return types.Float64
+	}
+	return types.Invalid
 }
 
 // knownStructPair reports whether st -> dt is a struct pair with a generated copier.

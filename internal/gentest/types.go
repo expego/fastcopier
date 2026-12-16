@@ -193,6 +193,9 @@ type ConvSrc struct {
 	Ratio int
 	Level Level
 	Label string `fastcopier:"Name"`
+	Big   int64
+	Neg   float64
+	Huge  float64
 }
 
 // ConvDst receives ConvSrc through numeric conversions and a tag rename.
@@ -201,6 +204,9 @@ type ConvDst struct {
 	Ratio float64
 	Level int
 	Name  string
+	Big   float32
+	Neg   uint8
+	Huge  int32
 }
 
 // StrSrc/StrDst: the engine turns an int into a rune string, so the pair is left to reflection.
