@@ -1,6 +1,11 @@
 package fastcopier
 
-import "reflect"
+import (
+	"maps"
+	"reflect"
+	"slices"
+	"sync"
+)
 
 // slicePlan copies a slice or array to a slice or array.
 type slicePlan struct {
@@ -190,7 +195,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	}
 	// Flat elements hold no references, so one reflect.Copy of the array is a correct deep copy.
 	if dstElem == srcElem && ctx.plainFlat(srcElem) &&
-		!typeHasTag(srcElem, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
+		!typeHasTag(srcElem, ctx.effectiveTagName()) {
 		p.bulkCopy = true
 		if dstType == srcType {
 			p.typed = typedSlices[srcType]
@@ -199,37 +204,43 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		return nil
 	}
 	p.track = needsAggTrack(srcElem)
-	held := memoByType(&heldCache, dstElem, func(t reflect.Type) map[reflect.Type]bool {
-		return heldTypes(t, make(map[reflect.Type]bool))
-	})
-	if p.nested = held[srcElem]; p.nested {
-		p.keep = ctx.SkipZeroFields || dstElem != srcElem
-		for t := range held {
-			p.keep = p.keep || t.Kind() == reflect.Struct && !canAssignWholeStruct(ctx, t, t, ctx.effectiveTagName())
-		}
+	p.keep = ctx.SkipZeroFields || dstElem != srcElem
+	for _, t := range heldTypes(dstElem) {
+		p.nested = p.nested || isList(t.Kind()) && t.Elem() == srcElem
+		p.keep = p.keep || t.Kind() == reflect.Struct && (ctx.fieldMask != nil || typeHasSkipTag(t, ctx.effectiveTagName()))
 	}
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)
 	p.fresh, _ = p.elem.(freshCopier)
 	return
 }
 
-// heldTypes adds to held every type that t holds by value or in slices, also slices behind a pointer or in a map.
-// The value is true for an element type of such a slice or of an array.
-func heldTypes(t reflect.Type, held map[reflect.Type]bool) map[reflect.Type]bool {
-	if _, ok := held[t]; ok {
-		return held
+var heldCache sync.Map // reflect.Type -> []reflect.Type
+
+// heldTypes returns t and the types t holds by value or in slices, also slices behind a pointer or in a map.
+func heldTypes(t reflect.Type) []reflect.Type {
+	if v, ok := heldCache.Load(t); ok {
+		return v.([]reflect.Type)
 	}
-	held[t] = false
+	seen := make(map[reflect.Type]bool)
+	addHeld(t, seen)
+	held := slices.Collect(maps.Keys(seen))
+	heldCache.Store(t, held)
+	return held
+}
+
+func addHeld(t reflect.Type, seen map[reflect.Type]bool) {
+	if seen[t] {
+		return
+	}
+	seen[t] = true
 	switch t.Kind() { //nolint:exhaustive
 	case reflect.Struct:
 		for field := range t.Fields() {
-			heldTypes(field.Type, held)
+			addHeld(field.Type, seen)
 		}
 	case reflect.Slice, reflect.Array, reflect.Pointer, reflect.Map:
 		if isList(t.Kind()) || t.Elem().Kind() != reflect.Struct {
-			heldTypes(t.Elem(), held)
-			held[t.Elem()] = held[t.Elem()] || isList(t.Kind())
+			addHeld(t.Elem(), seen)
 		}
 	}
-	return held
 }

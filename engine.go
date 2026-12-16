@@ -6,60 +6,52 @@ import (
 	"sync"
 )
 
-// Results of isFlatType, needsAggTrack and heldTypes per type, to avoid repeated field traversal.
-var flatCache, aggCache, heldCache sync.Map
+// kindSet is a bitmask of reflect.Kinds.
+type kindSet uint32
 
-// isFlatType reports whether one reflect.Value.Set is a correct deep copy of t.
-// Func fields count as flat because funcs are shared; slices, maps, pointers, interfaces and channels never do.
-func isFlatType(t reflect.Type) bool { return memoByType(&flatCache, t, computeFlatType) }
-
-// memoByType returns f(t), remembered in cache; f must depend on nothing but t.
-func memoByType[V any](cache *sync.Map, t reflect.Type, f func(reflect.Type) V) V {
-	if v, ok := cache.Load(t); ok {
-		return v.(V)
+func kindsOf(kinds ...reflect.Kind) (set kindSet) {
+	for _, k := range kinds {
+		set |= 1 << k
 	}
-	result := f(t)
-	cache.Store(t, result)
-	return result
-}
-
-func computeFlatType(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Struct:
-		for field := range t.Fields() {
-			if !isFlatType(field.Type) {
-				return false
-			}
-		}
-		return true
-	case reflect.Array:
-		return isFlatType(t.Elem())
-	default:
-		return scalarKinds&(1<<t.Kind()) > 0
-	}
+	return set
 }
 
 var (
-	// scalarKinds is a bitmask for O(1) primitive-kind checks.
-	scalarKinds = func() uint32 {
-		n := uint32(0)
-		for _, k := range []reflect.Kind{
-			reflect.Bool,
-			reflect.String,
-			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-			reflect.Float32, reflect.Float64,
-			reflect.Complex64, reflect.Complex128,
-			reflect.Uintptr,
-			// reflect.Func: functions are copied by reference (same as channels).
-			// Including Func here lets isFlatType treat func fields as flat (no heap traversal needed).
-			reflect.Func,
-		} {
-			n |= 1 << k
-		}
-		return n
-	}()
+	// scalarKinds are copied by one Set. Funcs are among them because they are shared, like channels.
+	scalarKinds = kindsOf(reflect.Bool, reflect.String, reflect.Func,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128)
+	flatKinds = scalarKinds | kindsOf(reflect.Struct, reflect.Array)
+	loopKinds = kindsOf(reflect.Interface, reflect.Map, reflect.Slice)
+
+	kindsCache sync.Map // reflect.Type -> kindSet
 )
+
+// kindsIn returns the kinds of t and of all values it holds in struct fields and array elements.
+func kindsIn(t reflect.Type) kindSet {
+	if v, ok := kindsCache.Load(t); ok {
+		return v.(kindSet)
+	}
+	set := kindsOf(t.Kind())
+	switch t.Kind() { //nolint:exhaustive
+	case reflect.Struct:
+		for field := range t.Fields() {
+			set |= kindsIn(field.Type)
+		}
+	case reflect.Array:
+		set |= kindsIn(t.Elem())
+	}
+	kindsCache.Store(t, set)
+	return set
+}
+
+// isFlatType reports whether one reflect.Value.Set is a correct deep copy of t.
+func isFlatType(t reflect.Type) bool { return kindsIn(t)&^flatKinds == 0 }
+
+// needsAggTrack reports whether a value of type t can reach a map, slice or
+// interface without crossing a pointer; cycles through pointers are caught by ptrPlan.
+func needsAggTrack(t reflect.Type) bool { return kindsIn(t)&loopKinds != 0 }
 
 const (
 	// flagBit* are bit positions in Context.flags, which is part of every plan key; bits 0, 2, 4 and 6 are free.
@@ -291,7 +283,7 @@ func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType && ctx.plainFlat(srcType) &&
 		ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
 		ctx.fieldMask == nil &&
-		!typeHasTag(srcType, ctx.effectiveTagName(), make(map[reflect.Type]bool)) {
+		!typeHasTag(srcType, ctx.effectiveTagName()) {
 		return defaultAssignPlan, nil
 	}
 

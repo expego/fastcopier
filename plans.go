@@ -168,26 +168,6 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 	ctx.memo[key] = dst
 }
 
-// needsAggTrack reports whether a value of type t can reach a map, slice or
-// interface without crossing a pointer; cycles through pointers are caught by ptrPlan.
-func needsAggTrack(t reflect.Type) bool { return memoByType(&aggCache, t, computeAggTrack) }
-
-func computeAggTrack(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Interface, reflect.Map, reflect.Slice:
-		return true
-	case reflect.Array:
-		return needsAggTrack(t.Elem())
-	case reflect.Struct:
-		for field := range t.Fields() {
-			if needsAggTrack(field.Type) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ── Pointer plans ─────────────────────────────────────────────────────────────
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
