@@ -17,8 +17,8 @@ var (
 	copyInto       = genbridge.CopyInto.(func(c *fastcopier.Context, dst, src any) error)
 	enterPtr       = genbridge.EnterPtr.(func(c *fastcopier.Context, p any) (bool, error))
 	leavePtr       = genbridge.LeavePtr.(func(c *fastcopier.Context, p any))
-	enterAgg       = genbridge.EnterAgg.(func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind) (bool, error))
-	leaveAgg       = genbridge.LeaveAgg.(func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind))
+	enterAgg       = genbridge.EnterAgg.(func(c *fastcopier.Context, ptr uintptr, n int, elem uintptr) (bool, error))
+	leaveAgg       = genbridge.LeaveAgg.(func(c *fastcopier.Context, ptr uintptr, n int, elem uintptr))
 	storePlan      = genbridge.StorePlan.(func(dst, src reflect.Type, p interface {
 		Copy(dst, src reflect.Value, ctx *fastcopier.Context) error
 	}))
@@ -44,13 +44,13 @@ func EnterSlice[S ~[]E, E any](c *fastcopier.Context, s S) (skip bool, err error
 	if len(s) == 0 {
 		return false, nil
 	}
-	return enterAgg(c, reflect.ValueOf(s).Pointer(), len(s), reflect.Slice)
+	return enterAgg(c, reflect.ValueOf(s).Pointer(), len(s), reflect.TypeFor[E]().Size())
 }
 
 // LeaveSlice undoes EnterSlice once s has been copied.
 func LeaveSlice[S ~[]E, E any](c *fastcopier.Context, s S) {
 	if len(s) > 0 {
-		leaveAgg(c, reflect.ValueOf(s).Pointer(), len(s), reflect.Slice)
+		leaveAgg(c, reflect.ValueOf(s).Pointer(), len(s), reflect.TypeFor[E]().Size())
 	}
 }
 
@@ -59,12 +59,12 @@ func EnterMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M) (skip
 	if len(m) == 0 {
 		return false, nil
 	}
-	return enterAgg(c, reflect.ValueOf(m).Pointer(), len(m), reflect.Map)
+	return enterAgg(c, reflect.ValueOf(m).Pointer(), len(m), reflect.TypeFor[V]().Size())
 }
 
 // LeaveMap undoes EnterMap once m has been copied.
 func LeaveMap[M ~map[K]V, K comparable, V any](c *fastcopier.Context, m M) {
 	if len(m) > 0 {
-		leaveAgg(c, reflect.ValueOf(m).Pointer(), len(m), reflect.Map)
+		leaveAgg(c, reflect.ValueOf(m).Pointer(), len(m), reflect.TypeFor[V]().Size())
 	}
 }

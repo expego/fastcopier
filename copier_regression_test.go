@@ -142,6 +142,15 @@ func TestRegressionSharedAcyclicRefsAreNotCycles(t *testing.T) {
 	if d, err := Clone(prefix); err != nil || !reflect.DeepEqual(d, prefix) {
 		t.Fatalf("a slice holding its own prefix: %v, %v", d, err)
 	}
+	type raw struct {
+		Raw [1]any
+		S   []any
+	}
+	a := []raw{{Raw: [1]any{7}}}
+	a[0].S = a[0].Raw[:] // same address and length as a
+	if d, err := Clone(a); err != nil || !reflect.DeepEqual(d, a) {
+		t.Fatalf("a slice holding a slice of its first element's array: %v, %v", d, err)
+	}
 }
 
 type regUnexpSlice struct {

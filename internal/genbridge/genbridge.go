@@ -16,9 +16,9 @@ var (
 	EnterPtr any
 	// LeavePtr is func(c *fastcopier.Context, p any).
 	LeavePtr any
-	// EnterAgg is func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind) (skip bool, err error).
+	// EnterAgg is func(c *fastcopier.Context, ptr uintptr, n int, elem uintptr) (skip bool, err error).
 	EnterAgg any
-	// LeaveAgg is func(c *fastcopier.Context, ptr uintptr, n int, kind reflect.Kind).
+	// LeaveAgg is func(c *fastcopier.Context, ptr uintptr, n int, elem uintptr).
 	LeaveAgg any
 	// StorePlan is func(dst, src reflect.Type, p interface{ Copy(dst, src reflect.Value, ctx *fastcopier.Context) error }).
 	StorePlan any

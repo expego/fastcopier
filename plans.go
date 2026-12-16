@@ -155,7 +155,7 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 type aggKey struct {
 	ptr  uintptr
 	n    int
-	kind reflect.Kind
+	elem uintptr // element size: an array inside the first element shares its address and can match its length
 }
 
 // enterAgg records a non-empty map or slice as in-progress; callers must defer leaveAgg unless skip or err is set.
@@ -457,5 +457,5 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func aggKeyOf(v reflect.Value) aggKey {
-	return aggKey{ptr: v.Pointer(), n: v.Len(), kind: v.Kind()}
+	return aggKey{ptr: v.Pointer(), n: v.Len(), elem: v.Type().Elem().Size()}
 }
