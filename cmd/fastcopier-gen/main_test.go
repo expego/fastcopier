@@ -412,27 +412,6 @@ type Plain struct {
 	}
 }
 
-func TestGenerate_SameTypeShadowedKeyLeftToEngine(t *testing.T) {
-	var warn bytes.Buffer
-	old := warnOut
-	warnOut = &warn
-	defer func() { warnOut = old }()
-
-	dir := makeTmpPkg(t, "package mypkg\n\ntype S struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}\n")
-	pkg, err := loadPackage(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := lookupStruct(pkg.scope, "S")
-	out, err := generate(pkg, []typePair{{Dst: st, Src: st, SameType: true}})
-	if err != nil || out != nil {
-		t.Fatalf("generate = %q, %v; want nil output", out, err)
-	}
-	if !strings.Contains(warn.String(), "share one key") {
-		t.Errorf("warning = %q", warn.String())
-	}
-}
-
 // ── fastcopier tag semantics ──────────────────────────────────────────────────
 
 func TestGenerate_Tags(t *testing.T) {
@@ -546,6 +525,7 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 		{"generic", "type T[E any] struct{ A []E }", "generic type"},
 		{"own genrt", "type T struct{ A []int }\nfunc genrt() {}", "declares genrt"},
 		{"own copy", "type T struct{ A []int }\nfunc copy() {}", "cannot name copy"},
+		{"two fields with one key", "type T struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}", "share one key"},
 		{"unsafe pointer", "type T struct {\n\tA int\n\tP unsafe.Pointer\n}", "non-copyable"},
 		{"unsafe pointer in slice", "type T struct {\n\tP []unsafe.Pointer\n}", "non-copyable"},
 	}
@@ -614,25 +594,10 @@ type Outer struct {
 }
 
 func TestGenerate_CrossTypeDstOnlyRequiredSkipped(t *testing.T) {
-	pkg, err := loadPackage(makeTmpPkg(t, `package mypkg
-type Src struct{ ID int }
-type Dst struct {
-	ID   int
-	Code string `+"`fastcopier:\",required\"`"+`
-}
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	warnOut = &buf
-	defer func() { warnOut = os.Stderr }()
-	out, err := generate(pkg, []typePair{{Dst: lookupStruct(pkg.scope, "Dst"), Src: lookupStruct(pkg.scope, "Src")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), "CopySrcToDst") || !strings.Contains(buf.String(), "Dst") {
-		t.Errorf("Src->Dst must be skipped with a warning; out=%q warn=%q", out, buf.String())
+	code, warn := genCross(t, "package mypkg\ntype Src struct{ ID int }\n"+
+		"type Dst struct {\n\tID int\n\tCode string `fastcopier:\",required\"`\n}\n", "Src", "Dst")
+	if code != nil || !strings.Contains(warn, "Dst") {
+		t.Errorf("Src->Dst must be skipped with a warning; out=%q warn=%q", code, warn)
 	}
 }
 
