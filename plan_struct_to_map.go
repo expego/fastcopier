@@ -9,7 +9,14 @@ import (
 
 // structToMapPlan copies struct → map[string]V into a fresh map; only Merge keeps existing dst entries.
 type structToMapPlan struct {
-	fields []*field2MapPlan
+	fields []mapEntry
+}
+
+// mapEntry fills the map entry of one src field.
+type mapEntry struct {
+	key      reflect.Value
+	val      *mapEntryPlan
+	srcIndex []int
 }
 
 func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
@@ -17,107 +24,44 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if dst.IsNil() || !ctx.SkipZeroFields {
 		m = reflect.MakeMapWithSize(dst.Type(), len(p.fields))
 	}
-	for _, fp := range p.fields {
-		if err := fp.Copy(m, src, ctx); err != nil {
-			return err
+	for i := range p.fields {
+		e := &p.fields[i]
+		val, err := src.FieldByIndexErr(e.srcIndex)
+		if err != nil || ctx.SkipZeroFields && val.IsZero() {
+			continue // err: the field is behind a nil embedded pointer
 		}
+		if e.val != nil {
+			if val, err = e.val.copy(val, ctx); err != nil {
+				return err
+			}
+		}
+		m.SetMapIndex(e.key, val)
 	}
 	dst.Set(m) // only now: src may reach dst
 	return nil
 }
 
 func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
-	mapKeyType, mapValType := dstType.Key(), dstType.Elem()
-	needConvert := false
-	switch {
-	case strType.AssignableTo(mapKeyType):
-	case strType.ConvertibleTo(mapKeyType):
-		needConvert = true
-	default:
+	keyType, valType := dstType.Key(), dstType.Elem()
+	if !strType.ConvertibleTo(keyType) {
 		if ctx.IgnoreNonCopyableTypes {
 			return nil
 		}
 		return fmt.Errorf("%w: copying struct '%v' to 'map[%v]%v' requires string key",
-			ErrTypeNonCopyable, srcType, mapKeyType, mapValType)
+			ErrTypeNonCopyable, srcType, keyType, valType)
 	}
-
-	src := parseStructFields(srcType, ctx.effectiveTagName(), true)
-	p.fields = make([]*field2MapPlan, 0, len(src.list))
-
-	for _, sm := range src.list {
+	for _, sm := range parseStructFields(srcType, ctx.effectiveTagName(), true).list {
 		if !sm.field.IsExported() {
 			continue
 		}
-
-		fp, err := p.buildFieldPlan(ctx, mapKeyType, mapValType, srcType, sm, needConvert)
+		val, err := newMapEntryPlan(ctx, valType, sm.field.Type)
 		if err != nil {
 			return err
 		}
-		p.fields = append(p.fields, fp)
-	}
-	return nil
-}
-
-func (p *structToMapPlan) buildFieldPlan(
-	ctx *Context,
-	mapKeyType, mapValType, srcStructType reflect.Type,
-	sm *fieldMeta,
-	needConvert bool,
-) (*field2MapPlan, error) {
-	sf := sm.field
-
-	mapKey := reflect.ValueOf(sm.key)
-	if needConvert {
-		mapKey = mapKey.Convert(mapKeyType)
-	}
-
-	entry, err := newMapEntryPlan(ctx, mapValType, sf.Type)
-	if err != nil {
-		return nil, err
-	}
-	if ctx.IgnoreNonCopyableTypes && sm.required && entry != nil {
-		if _, isSkip := entry.elem.(skipPlan); isSkip {
-			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
+		if sm.required && val != nil && val.elem == plan(defaultSkipPlan) {
+			return newRequiredFieldError(srcType, sm.field.Name)
 		}
+		p.fields = append(p.fields, mapEntry{key: reflect.ValueOf(sm.key).Convert(keyType), val: val, srcIndex: sm.index})
 	}
-	return makeField2MapPlan(sm, mapKey, entry), nil
-}
-
-func makeField2MapPlan(sm *fieldMeta, key reflect.Value, ep *mapEntryPlan) *field2MapPlan {
-	return &field2MapPlan{
-		key:      key,
-		entry:    ep,
-		srcIndex: sm.index,
-	}
-}
-
-// field2MapPlan copies a struct field into a map entry.
-type field2MapPlan struct {
-	key      reflect.Value
-	entry    *mapEntryPlan
-	srcIndex []int
-}
-
-func (p *field2MapPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
-	if len(p.srcIndex) == 1 {
-		src = src.Field(p.srcIndex[0])
-	} else {
-		src, err = src.FieldByIndexErr(p.srcIndex)
-		if err != nil {
-			return nil //nolint:nilerr
-		}
-	}
-
-	// SkipZeroFields: skip this field if the source value is the zero value.
-	if ctx.SkipZeroFields && src.IsZero() {
-		return nil
-	}
-
-	if p.entry != nil {
-		if src, err = p.entry.copy(src, ctx); err != nil {
-			return err
-		}
-	}
-	dst.SetMapIndex(p.key, src)
 	return nil
 }
