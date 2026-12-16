@@ -30,39 +30,11 @@ func ctxCopyMapKeysToMapKeys(dst *MapKeys, src *MapKeys, c *fastcopier.Context) 
 	if dst == src {
 		return nil
 	}
-	if from := src.M; from != nil {
-		to := make(map[*OvLeaf]int, len(from))
-		for k, v := range from {
-			var dstKey *OvLeaf
-			if err := genrt.CopyInto(c, &dstKey, &k); err != nil {
-				return err
-			}
-			var dstVal int
-			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
-				return err
-			}
-			to[dstKey] = dstVal
-		}
-		dst.M = to
-	} else {
-		dst.M = nil
+	if err := genrt.CopyInto(c, &dst.M, &src.M); err != nil {
+		return err
 	}
-	if from := src.N; from != nil {
-		to := make(map[[2]*int]string, len(from))
-		for k, v := range from {
-			var dstKey [2]*int
-			if err := genrt.CopyInto(c, &dstKey, &k); err != nil {
-				return err
-			}
-			var dstVal string
-			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
-				return err
-			}
-			to[dstKey] = dstVal
-		}
-		dst.N = to
-	} else {
-		dst.N = nil
+	if err := genrt.CopyInto(c, &dst.N, &src.N); err != nil {
+		return err
 	}
 	return nil
 }

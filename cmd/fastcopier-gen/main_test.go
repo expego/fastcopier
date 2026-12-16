@@ -268,18 +268,19 @@ func TestGenerate_FieldStatements(t *testing.T) {
 		name, decls, want string
 		types             []string // default T
 	}{
-		{name: "flat slice", decls: "type T struct{ F []int }", want: "copy(dst.F, src.F)"},
-		{name: "slice of another package's type", decls: "import \"time\"\ntype T struct{ F []time.Duration }", want: "make([]time.Duration, len(src.F))"},
-		{name: "flat map", decls: "type T struct{ F map[string]int }", want: "to[k] = v"},
-		{name: "map of non-flat values", decls: "type T struct{ F map[string][]int }", want: "genrt.CopyInto(c, &dstVal, &v)"},
-		{name: "pointer to flat", decls: "type T struct{ F *int }", want: "v := *src.F"},
+		{name: "flat slice", decls: "type T struct{ F []int }", want: "genrt.CopyFlat(&dst.F, src.F, !ov0)"},
+		{name: "slice of another package's type", decls: "import \"time\"\ntype T struct{ F []time.Duration }", want: "genrt.CopyFlat(&dst.F, src.F, !ov0)"},
+		{name: "flat map", decls: "type T struct{ F map[string]int }", want: "dst.F = genrt.CloneMap(src.F)"},
+		{name: "map of non-flat values", decls: "type T struct{ F map[string][]int }", want: "genrt.CopyMap(c, &dst.F, src.F, true)"},
+		{name: "pointer to flat", decls: "type T struct{ F *int }", want: "dst.F = genrt.ClonePtr(src.F)"},
 		{name: "chan", decls: "type T struct{ F chan int }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
 		// A flat element type is bulk-copied even when it has its own copier.
-		{name: "slice of known flat struct", decls: flat + "type T struct{ F []In }", want: "copy(to, src.F)", types: []string{"In", "T"}},
+		{name: "slice of known flat struct", decls: flat + "type T struct{ F []In }", want: "genrt.CopyFlat(&dst.F, src.F, !ov0)", types: []string{"In", "T"}},
 		{name: "slice of known struct", decls: nested + "type T struct{ F []In }", want: "CopyInToIn(&to[i], &from[i])", types: []string{"In", "T"}},
-		{name: "slice of unknown struct", decls: nested + "type T struct{ F []In }", want: "genrt.CopyInto(c, &to[i], &from[i])"},
-		{name: "pointer to known flat struct", decls: flat + "type T struct{ F *In }", want: "CopyInToIn(to, src.F)", types: []string{"In", "T"}},
-		{name: "pointer to unknown struct", decls: nested + "type T struct{ F *In }", want: "genrt.CopyInto(c, to, src.F)"},
+		{name: "slice of unknown struct", decls: nested + "type T struct{ F []In }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
+		{name: "pointer to known flat struct", decls: flat + "type T struct{ F *In }", want: "dst.F = genrt.ClonePtr(src.F)", types: []string{"In", "T"}},
+		{name: "pointer to known struct", decls: nested + "type T struct{ F *In }", want: "CopyInToIn(to, from)", types: []string{"In", "T"}},
+		{name: "pointer to unknown struct", decls: nested + "type T struct{ F *In }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
 		{name: "known struct", decls: nested + "type T struct{ F In }", want: "CopyInToIn(&dst.F, &src.F)", types: []string{"In", "T"}},
 		{name: "unknown struct", decls: nested + "type T struct{ F In }", want: "genrt.CopyInto(c, &dst.F, &src.F)"},
 	}
@@ -357,15 +358,13 @@ type Plain struct {
 }
 `, "Leaf", "Kid", "Tree", "Plain")
 
-	for _, want := range []string{"EnterSlice(c, src.Kids)", "LeaveSlice(c, from)", "EnterMap(c, src.Sub)", "LeaveMap(c, from)"} {
+	for _, want := range []string{"from := src.Kids;", "EnterSlice(c, from)", "LeaveSlice(c, from)", "CopyMap(c, &dst.Sub, src.Sub, true)", "from := src.Leaves;", "CopyMap(c, &dst.Ptrs, src.Ptrs, false)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	for _, bad := range []string{"EnterSlice(c, src.Leaves)", "EnterMap(c, src.Ptrs)"} {
-		if strings.Contains(out, bad) {
-			t.Errorf("unexpected %q: element type cannot reach the aggregate without a pointer", bad)
-		}
+	if strings.Count(out, "EnterSlice(") != 1 {
+		t.Errorf("Leaves must not be tracked, as Leaf cannot reach a slice without a pointer:\n%s", out)
 	}
 }
 
@@ -481,7 +480,7 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 		{"embedded pointer in embedded value", "type B struct{ A int }\ntype C struct{ *B }\ntype T struct {\n\tC\n\tX int\n}", "embedded pointer"},
 		{"generic", "type T[E any] struct{ A []E }", "generic type"},
 		{"own genrt", "type T struct{ A []int }\nfunc genrt() {}", "declares genrt"},
-		{"own copy", "type T struct{ A []int }\nfunc copy() {}", "cannot name copy"},
+		{"own cap", "type T struct{ A []int }\nfunc cap() {}", "cannot name cap"},
 		{"two fields with one key", "type T struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}", "share one key"},
 		{"unsafe pointer", "type T struct {\n\tA int\n\tP unsafe.Pointer\n}", "non-copyable"},
 		{"unsafe pointer in slice", "type T struct {\n\tP []unsafe.Pointer\n}", "non-copyable"},
@@ -726,7 +725,7 @@ type Holder struct{ N Node }
 		"fastcopier.RegisterTaggedCopier(CopyFlatToFlat,",
 		"genrt.RegisterTaggedContextCopier(ctxCopyNodeToNode,",
 		"genrt.RegisterTaggedContextCopier(ctxCopyHolderToHolder,", // calls a Context copier
-		"genrt.EnterPtr(c, src.Next)",
+		"genrt.EnterPtr(c, from)",
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("missing %q in:\n%s", want, code)

@@ -22,7 +22,7 @@ Optional code generator (a separate module):
 go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest
 ```
 
-This pins the generator in your `go.mod` (run it with `go tool fastcopier-gen`); keep the generator and the library at the same version.
+This pins the generator in your `go.mod` (run it with `go tool fastcopier-gen`); keep the generator and the library at the same version, as generated files do not compile with an older library.
 
 ## Why teams pick FastCopier
 

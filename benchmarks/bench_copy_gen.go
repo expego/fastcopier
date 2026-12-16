@@ -43,30 +43,8 @@ func CopyBenchNestedToBenchNested(dst *BenchNested, src *BenchNested) error {
 	ov1 := cap(dst.Scores) > 0 && (genrt.SlicesOverlap(dst.Scores, src.Scores))
 	dst.ID = src.ID
 	dst.Profile = src.Profile
-	if src.Tags != nil {
-		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
-			dst.Tags = dst.Tags[:len(src.Tags)]
-			copy(dst.Tags, src.Tags)
-		} else {
-			to := make([]string, len(src.Tags))
-			copy(to, src.Tags)
-			dst.Tags = to
-		}
-	} else {
-		dst.Tags = nil
-	}
-	if src.Scores != nil {
-		if dst.Scores != nil && cap(dst.Scores) >= len(src.Scores) && !ov1 {
-			dst.Scores = dst.Scores[:len(src.Scores)]
-			copy(dst.Scores, src.Scores)
-		} else {
-			to := make([]int, len(src.Scores))
-			copy(to, src.Scores)
-			dst.Scores = to
-		}
-	} else {
-		dst.Scores = nil
-	}
+	genrt.CopyFlat(&dst.Tags, src.Tags, !ov0)
+	genrt.CopyFlat(&dst.Scores, src.Scores, !ov1)
 	return nil
 }
 
@@ -84,26 +62,7 @@ func CopyBenchComplexToBenchComplex(dst *BenchComplex, src *BenchComplex) error 
 	if err := CopyBenchNestedToBenchNested(&dst.Nested, &src.Nested); err != nil {
 		return err
 	}
-	if src.Items != nil {
-		if dst.Items != nil && cap(dst.Items) >= len(src.Items) && !ov2 {
-			dst.Items = dst.Items[:len(src.Items)]
-			copy(dst.Items, src.Items)
-		} else {
-			to := make([]BenchSimple, len(src.Items))
-			copy(to, src.Items)
-			dst.Items = to
-		}
-	} else {
-		dst.Items = nil
-	}
-	if from := src.Metadata; from != nil {
-		to := make(map[string]string, len(from))
-		for k, v := range from {
-			to[k] = v
-		}
-		dst.Metadata = to
-	} else {
-		dst.Metadata = nil
-	}
+	genrt.CopyFlat(&dst.Items, src.Items, !ov2)
+	dst.Metadata = genrt.CloneMap(src.Metadata)
 	return nil
 }

@@ -26,18 +26,7 @@ func CopyOvLeafToOvLeaf(dst *OvLeaf, src *OvLeaf) error {
 	}
 	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags))
 	dst.V = src.V
-	if src.Tags != nil {
-		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
-			dst.Tags = dst.Tags[:len(src.Tags)]
-			copy(dst.Tags, src.Tags)
-		} else {
-			to := make([]string, len(src.Tags))
-			copy(to, src.Tags)
-			dst.Tags = to
-		}
-	} else {
-		dst.Tags = nil
-	}
+	genrt.CopyFlat(&dst.Tags, src.Tags, !ov0)
 	return nil
 }
 
@@ -59,54 +48,23 @@ func ctxCopyOvSlicesToOvSlices(dst *OvSlices, src *OvSlices, c *fastcopier.Conte
 	ov0 := cap(dst.F) > 0 && (genrt.SlicesOverlap(dst.F, src.F) || genrt.SlicesOverlap(dst.F, src.G) || genrt.SlicesOverlap(dst.F, dst.G))
 	ov1 := cap(dst.G) > 0 && (genrt.SlicesOverlap(dst.G, src.F) || genrt.SlicesOverlap(dst.G, src.G) || genrt.SlicesOverlap(dst.G, dst.F))
 	ov2 := cap(dst.Ls) > 0 && (genrt.SlicesOverlap(dst.Ls, src.Ls))
-	if src.F != nil {
-		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
-			dst.F = dst.F[:len(src.F)]
-			copy(dst.F, src.F)
-		} else {
-			to := make([]int, len(src.F))
-			copy(to, src.F)
-			dst.F = to
-		}
-	} else {
-		dst.F = nil
-	}
-	if src.G != nil {
-		if dst.G != nil && cap(dst.G) >= len(src.G) && !ov1 {
-			dst.G = dst.G[:len(src.G)]
-			copy(dst.G, src.G)
-		} else {
-			to := make([]int, len(src.G))
-			copy(to, src.G)
-			dst.G = to
-		}
-	} else {
-		dst.G = nil
-	}
-	if from := src.Ls; from != nil {
-		skip, err := genrt.EnterSlice(c, src.Ls)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.Ls = nil
-		} else {
-			to := dst.Ls
-			if dst.Ls != nil && cap(dst.Ls) >= len(src.Ls) && !ov2 {
-				to = to[:len(from)]
-			} else {
-				to = make([]OvLeaf, len(from))
-			}
-			for i := range from {
-				if err := CopyOvLeafToOvLeaf(&to[i], &from[i]); err != nil {
-					return err
-				}
-			}
-			dst.Ls = to
-			genrt.LeaveSlice(c, from)
-		}
-	} else {
+	genrt.CopyFlat(&dst.F, src.F, !ov0)
+	genrt.CopyFlat(&dst.G, src.G, !ov1)
+	if from := src.Ls; from == nil {
 		dst.Ls = nil
+	} else if skip, err := genrt.EnterSlice(c, from); err != nil {
+		return err
+	} else if skip {
+		dst.Ls = nil
+	} else {
+		to := genrt.MakeSlice(dst.Ls, len(from), !ov2)
+		for i := range from {
+			if err := CopyOvLeafToOvLeaf(&to[i], &from[i]); err != nil {
+				return err
+			}
+		}
+		genrt.LeaveSlice(c, from)
+		dst.Ls = to
 	}
 	return nil
 }

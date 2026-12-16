@@ -28,85 +28,17 @@ func CopyPFullToPBase(dst *PBase, src *PFull) error {
 
 func ctxCopyPFullToPBase(dst *PBase, src *PFull, c *fastcopier.Context) error {
 	ov0 := cap(dst.F) > 0 && (genrt.SlicesOverlap(dst.F, src.PBase.F) || genrt.SlicesOverlap(dst.F, src.PBase.In.G) || genrt.SlicesOverlap(dst.F, dst.In.G))
-	ov1 := cap(dst.Ls) > 0 && (genrt.SlicesOverlap(dst.Ls, src.PBase.Ls))
 	ovn0 := cap(dst.In.G) > 0 && (genrt.SlicesOverlap(dst.In.G, src.PBase.F) || genrt.SlicesOverlap(dst.In.G, dst.F))
-	if src.PBase.F != nil {
-		if dst.F != nil && cap(dst.F) >= len(src.PBase.F) && !ov0 {
-			dst.F = dst.F[:len(src.PBase.F)]
-			copy(dst.F, src.PBase.F)
-		} else {
-			to := make([]int, len(src.PBase.F))
-			copy(to, src.PBase.F)
-			dst.F = to
-		}
-	} else {
-		dst.F = nil
+	genrt.CopyFlat(&dst.F, src.PBase.F, !ov0)
+	dst.M = genrt.CloneMap(src.PBase.M)
+	if err := genrt.CopyInto(c, &dst.P, &src.PBase.P); err != nil {
+		return err
 	}
-	if from := src.PBase.M; from != nil {
-		to := make(map[string]int, len(from))
-		for k, v := range from {
-			to[k] = v
-		}
-		dst.M = to
-	} else {
-		dst.M = nil
+	if err := genrt.CopyInto(c, &dst.Ls, &src.PBase.Ls); err != nil {
+		return err
 	}
-	if src.PBase.P != nil {
-		skip, err := genrt.EnterPtr(c, src.PBase.P)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.P = nil
-		} else {
-			to := new(CycNode)
-			err = genrt.CopyInto(c, to, src.PBase.P)
-			genrt.LeavePtr(c, src.PBase.P)
-			if err != nil {
-				return err
-			}
-			dst.P = to
-		}
-	} else {
-		dst.P = nil
-	}
-	if from := src.PBase.Ls; from != nil {
-		skip, err := genrt.EnterSlice(c, src.PBase.Ls)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.Ls = nil
-		} else {
-			to := dst.Ls
-			if dst.Ls != nil && cap(dst.Ls) >= len(src.PBase.Ls) && !ov1 {
-				to = to[:len(from)]
-			} else {
-				to = make([]OvLeaf, len(from))
-			}
-			for i := range from {
-				if err := genrt.CopyInto(c, &to[i], &from[i]); err != nil {
-					return err
-				}
-			}
-			dst.Ls = to
-			genrt.LeaveSlice(c, from)
-		}
-	} else {
-		dst.Ls = nil
-	}
-	if from := src.PBase.Ns; from != nil {
-		to := make(map[string]*CycNode, len(from))
-		for k, v := range from {
-			var dstVal *CycNode
-			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
-				return err
-			}
-			to[k] = dstVal
-		}
-		dst.Ns = to
-	} else {
-		dst.Ns = nil
+	if err := genrt.CopyMap(c, &dst.Ns, src.PBase.Ns, false); err != nil {
+		return err
 	}
 	if ovn0 && &dst.In.G != &src.PBase.In.G {
 		dst.In.G = nil

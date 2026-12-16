@@ -31,18 +31,7 @@ func CopyNvInToNvIn(dst *NvIn, src *NvIn) error {
 	}
 	ov0 := cap(dst.Tags) > 0 && (genrt.SlicesOverlap(dst.Tags, src.Tags) || genrt.SlicesOverlap(dst.Tags, src.Keep) || genrt.SlicesOverlap(dst.Tags, dst.Keep))
 	dst.N = src.N
-	if src.Tags != nil {
-		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov0 {
-			dst.Tags = dst.Tags[:len(src.Tags)]
-			copy(dst.Tags, src.Tags)
-		} else {
-			to := make([]string, len(src.Tags))
-			copy(to, src.Tags)
-			dst.Tags = to
-		}
-	} else {
-		dst.Tags = nil
-	}
+	genrt.CopyFlat(&dst.Tags, src.Tags, !ov0)
 	return nil
 }
 
@@ -55,54 +44,10 @@ func CopyNvOutToNvOut(dst *NvOut, src *NvOut) error {
 		return nil
 	}
 	ovn0 := cap(dst.In.Tags) > 0 && (genrt.SlicesOverlap(dst.In.Tags, src.A) || genrt.SlicesOverlap(dst.In.Tags, src.B) || genrt.SlicesOverlap(dst.In.Tags, src.C) || genrt.SlicesOverlap(dst.In.Tags, src.D) || genrt.SlicesOverlap(dst.In.Tags, dst.A) || genrt.SlicesOverlap(dst.In.Tags, dst.B) || genrt.SlicesOverlap(dst.In.Tags, dst.C) || genrt.SlicesOverlap(dst.In.Tags, dst.D))
-	if src.A != nil {
-		if dst.A != nil && cap(dst.A) >= len(src.A) && !true {
-			dst.A = dst.A[:len(src.A)]
-			copy(dst.A, src.A)
-		} else {
-			to := make([]string, len(src.A))
-			copy(to, src.A)
-			dst.A = to
-		}
-	} else {
-		dst.A = nil
-	}
-	if src.B != nil {
-		if dst.B != nil && cap(dst.B) >= len(src.B) && !true {
-			dst.B = dst.B[:len(src.B)]
-			copy(dst.B, src.B)
-		} else {
-			to := make([]string, len(src.B))
-			copy(to, src.B)
-			dst.B = to
-		}
-	} else {
-		dst.B = nil
-	}
-	if src.C != nil {
-		if dst.C != nil && cap(dst.C) >= len(src.C) && !true {
-			dst.C = dst.C[:len(src.C)]
-			copy(dst.C, src.C)
-		} else {
-			to := make([]string, len(src.C))
-			copy(to, src.C)
-			dst.C = to
-		}
-	} else {
-		dst.C = nil
-	}
-	if src.D != nil {
-		if dst.D != nil && cap(dst.D) >= len(src.D) && !true {
-			dst.D = dst.D[:len(src.D)]
-			copy(dst.D, src.D)
-		} else {
-			to := make([]string, len(src.D))
-			copy(to, src.D)
-			dst.D = to
-		}
-	} else {
-		dst.D = nil
-	}
+	genrt.CopyFlat(&dst.A, src.A, false)
+	genrt.CopyFlat(&dst.B, src.B, false)
+	genrt.CopyFlat(&dst.C, src.C, false)
+	genrt.CopyFlat(&dst.D, src.D, false)
 	if ovn0 {
 		dst.In.Tags = nil
 	}
@@ -121,18 +66,7 @@ func CopySkInToSkIn(dst *SkIn, src *SkIn) error {
 		return nil
 	}
 	ov0 := cap(dst.G) > 0 && (genrt.SlicesOverlap(dst.G, src.G) || genrt.SlicesOverlap(dst.G, src.Keep) || genrt.SlicesOverlap(dst.G, dst.Keep))
-	if src.G != nil {
-		if dst.G != nil && cap(dst.G) >= len(src.G) && !ov0 {
-			dst.G = dst.G[:len(src.G)]
-			copy(dst.G, src.G)
-		} else {
-			to := make([]int, len(src.G))
-			copy(to, src.G)
-			dst.G = to
-		}
-	} else {
-		dst.G = nil
-	}
+	genrt.CopyFlat(&dst.G, src.G, !ov0)
 	return nil
 }
 
@@ -146,18 +80,7 @@ func CopySkOutToSkOut(dst *SkOut, src *SkOut) error {
 	}
 	ov0 := cap(dst.F) > 0 && (genrt.SlicesOverlap(dst.F, src.F) || genrt.SlicesOverlap(dst.F, src.In.G) || genrt.SlicesOverlap(dst.F, src.In.Keep) || genrt.SlicesOverlap(dst.F, dst.In.G) || genrt.SlicesOverlap(dst.F, dst.In.Keep))
 	ovn0 := cap(dst.In.G) > 0 && (genrt.SlicesOverlap(dst.In.G, src.F) || genrt.SlicesOverlap(dst.In.G, dst.F))
-	if src.F != nil {
-		if dst.F != nil && cap(dst.F) >= len(src.F) && !ov0 {
-			dst.F = dst.F[:len(src.F)]
-			copy(dst.F, src.F)
-		} else {
-			to := make([]int, len(src.F))
-			copy(to, src.F)
-			dst.F = to
-		}
-	} else {
-		dst.F = nil
-	}
+	genrt.CopyFlat(&dst.F, src.F, !ov0)
 	if ovn0 {
 		dst.In.G = nil
 	}
@@ -176,18 +99,7 @@ func CopyRuInToRuIn(dst *RuIn, src *RuIn) error {
 		return nil
 	}
 	ov0 := cap(dst.T) > 0 && (genrt.SlicesOverlap(dst.T, src.T))
-	if src.T != nil {
-		if dst.T != nil && cap(dst.T) >= len(src.T) && !ov0 {
-			dst.T = dst.T[:len(src.T)]
-			copy(dst.T, src.T)
-		} else {
-			to := make([]string, len(src.T))
-			copy(to, src.T)
-			dst.T = to
-		}
-	} else {
-		dst.T = nil
-	}
+	genrt.CopyFlat(&dst.T, src.T, !ov0)
 	return nil
 }
 
@@ -200,66 +112,11 @@ func CopyRuOutToRuOut(dst *RuOut, src *RuOut) error {
 		return nil
 	}
 	ovn0 := cap(dst.In.T) > 0 && (genrt.SlicesOverlap(dst.In.T, src.A) || genrt.SlicesOverlap(dst.In.T, src.B) || genrt.SlicesOverlap(dst.In.T, src.C) || genrt.SlicesOverlap(dst.In.T, src.D) || genrt.SlicesOverlap(dst.In.T, src.E) || genrt.SlicesOverlap(dst.In.T, dst.A) || genrt.SlicesOverlap(dst.In.T, dst.B) || genrt.SlicesOverlap(dst.In.T, dst.C) || genrt.SlicesOverlap(dst.In.T, dst.D) || genrt.SlicesOverlap(dst.In.T, dst.E))
-	if src.A != nil {
-		if dst.A != nil && cap(dst.A) >= len(src.A) && !true {
-			dst.A = dst.A[:len(src.A)]
-			copy(dst.A, src.A)
-		} else {
-			to := make([]string, len(src.A))
-			copy(to, src.A)
-			dst.A = to
-		}
-	} else {
-		dst.A = nil
-	}
-	if src.B != nil {
-		if dst.B != nil && cap(dst.B) >= len(src.B) && !true {
-			dst.B = dst.B[:len(src.B)]
-			copy(dst.B, src.B)
-		} else {
-			to := make([]string, len(src.B))
-			copy(to, src.B)
-			dst.B = to
-		}
-	} else {
-		dst.B = nil
-	}
-	if src.C != nil {
-		if dst.C != nil && cap(dst.C) >= len(src.C) && !true {
-			dst.C = dst.C[:len(src.C)]
-			copy(dst.C, src.C)
-		} else {
-			to := make([]string, len(src.C))
-			copy(to, src.C)
-			dst.C = to
-		}
-	} else {
-		dst.C = nil
-	}
-	if src.D != nil {
-		if dst.D != nil && cap(dst.D) >= len(src.D) && !true {
-			dst.D = dst.D[:len(src.D)]
-			copy(dst.D, src.D)
-		} else {
-			to := make([]string, len(src.D))
-			copy(to, src.D)
-			dst.D = to
-		}
-	} else {
-		dst.D = nil
-	}
-	if src.E != nil {
-		if dst.E != nil && cap(dst.E) >= len(src.E) && !true {
-			dst.E = dst.E[:len(src.E)]
-			copy(dst.E, src.E)
-		} else {
-			to := make([]string, len(src.E))
-			copy(to, src.E)
-			dst.E = to
-		}
-	} else {
-		dst.E = nil
-	}
+	genrt.CopyFlat(&dst.A, src.A, false)
+	genrt.CopyFlat(&dst.B, src.B, false)
+	genrt.CopyFlat(&dst.C, src.C, false)
+	genrt.CopyFlat(&dst.D, src.D, false)
+	genrt.CopyFlat(&dst.E, src.E, false)
 	if ovn0 {
 		dst.In.T = nil
 	}

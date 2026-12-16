@@ -20,7 +20,7 @@ fastcopier/
 ├── register.go           # RegisterCopier and RegisterTaggedCopier
 ├── bridge.go             # Hooks that hand the unexported engine to genrt
 ├── errors.go             # Sentinel errors and CopyError
-├── genrt/                # Runtime for generated code (context, cycle tracking, overlap checks)
+├── genrt/                # Runtime for generated code (context, cycle tracking, overlap checks, copy helpers)
 ├── cmd/fastcopier-gen/   # Optional CLI code generator (separate Go module)
 ├── benchmarks/           # Competitor benchmarks (separate Go module)
 ├── internal/genbridge/   # Hook variables linking package fastcopier to genrt

@@ -324,7 +324,7 @@ type generator struct {
 // newNames starts the scope of the generated code with its own identifiers, which hide those of pkg.
 func newNames(pkg *pkgInfo) *types.Package {
 	names := types.NewPackage(pkg.path, pkg.name)
-	for _, n := range strings.Fields("fastcopier genrt dst src c err from to skip i k v dstKey dstVal") {
+	for _, n := range strings.Fields("fastcopier genrt dst src c err from to skip i") {
 		names.Scope().Insert(types.NewVar(token.NoPos, names, n, types.Typ[types.Invalid]))
 	}
 	for _, n := range pkg.scope.Names() {
@@ -348,27 +348,20 @@ func newCopierSet(pairs []typePair) copierSet {
 // ctxName is the Context-taking implementation behind a public copier.
 func ctxName(fn string) string { return "ctx" + fn }
 
-// callExpr returns a call to generated func fn, threading the Context when fn needs it.
-func (g *generator) callExpr(fn, dst, src string) string {
-	if g.ctxFuncs[fn] {
-		g.usesCtx = true
-		return fmt.Sprintf("%s(%s, %s, c)", ctxName(fn), dst, src)
-	}
-	return fmt.Sprintf("%s(%s, %s)", fn, dst, src)
-}
+// known reports whether this run generates a copier for st -> dt.
+func (g *generator) known(st, dt types.Type) bool { return g.copiers[[2]types.Type{st, dt}] != "" }
 
-// engineExpr returns an engine fallback that keeps the caller's options and cycle state.
-func (g *generator) engineExpr(dst, src string) string {
-	g.usesCtx = true
-	return fmt.Sprintf("genrt.CopyInto(c, %s, %s)", dst, src)
-}
-
-// copyExpr calls the copier this run generates for st -> dt, or the engine when there is none.
+// copyExpr calls the copier this run generates for st -> dt, or the engine, which keeps the caller's options and cycle state.
 func (g *generator) copyExpr(st, dt types.Type, dst, src string) string {
-	if fn, ok := g.copiers[[2]types.Type{st, dt}]; ok {
-		return g.callExpr(fn, dst, src)
+	fn := g.copiers[[2]types.Type{st, dt}]
+	if fn != "" && !g.ctxFuncs[fn] {
+		return fmt.Sprintf("%s(%s, %s)", fn, dst, src)
 	}
-	return g.engineExpr(dst, src)
+	g.usesCtx = true
+	if fn == "" {
+		return fmt.Sprintf("genrt.CopyInto(c, %s, %s)", dst, src)
+	}
+	return fmt.Sprintf("%s(%s, %s, c)", ctxName(fn), dst, src)
 }
 
 func checked(call string) string { return "if err := " + call + "; err != nil { return err }" }
@@ -514,7 +507,7 @@ func (g *generator) genFunc(pair typePair) genFunc {
 		// Copy(&x, &x): every field is already in place; the steps below would clear src first.
 		fn.Lines = append([]string{"if dst == src {", "\treturn nil", "}"}, fn.Lines...)
 	}
-	for _, builtin := range []string{"make", "len", "cap", "copy", "new"} {
+	for _, builtin := range []string{"len", "cap", "new"} {
 		if g.pkg.scope.Lookup(builtin) != nil && strings.Contains(strings.Join(fn.Lines, "\n"), builtin+"(") {
 			g.unnamed = builtin
 		}
@@ -524,131 +517,65 @@ func (g *generator) genFunc(pair typePair) genFunc {
 }
 
 // fieldLines returns the Go statements that copy fp.SrcField into fp.DstField.
-// Helpers emit @D@/@S@ placeholders for the dst/src field names, which differ for renamed fields.
 func (g *generator) fieldLines(fp fieldPair) []string {
 	st, dt := fp.SrcField.Type(), fp.DstField.Type()
-	var lines []string
-	if types.Identical(st, dt) {
-		lines = g.identicalLines(st, dt)
-	} else {
-		lines = g.mismatchLines(st, dt)
-	}
-	if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "&dst.@D@") }) { // another copier writes the field
-		lines = append(g.ov.nestedResets(dt, st, fp.DstPath, fp.SrcPath), lines...)
-	}
-	r := strings.NewReplacer("@D@", fp.DstPath, "@S@", fp.SrcPath)
-	for i, l := range lines {
-		if strings.Contains(l, "@R@") {
-			l = strings.ReplaceAll(l, "@R@", g.ov.expr(fp.DstPath))
-		}
-		lines[i] = r.Replace(l)
-	}
-	return lines
-}
-
-// mismatchLines copies between different types: the conversions and slices that mismatchReason admits.
-func (g *generator) mismatchLines(st, dt types.Type) []string {
-	if _, isSlice := st.Underlying().(*types.Slice); isSlice {
-		return g.sliceStructLines(st, dt)
-	}
-	from := "src.@S@"
-	if via := viaKind(st, dt); via != types.Invalid {
-		from = fmt.Sprintf("%s(%s)", g.typeStr(types.Typ[via]), from)
-	}
-	return []string{fmt.Sprintf("dst.@D@ = %s(%s)", g.typeStr(dt), from)}
-}
-
-// identicalLines fills new memory through a local and links it into dst last, as src may reach dst.
-func (g *generator) identicalLines(st, dt types.Type) []string {
-	if isFlatGoType(st) {
-		return []string{"dst.@D@ = src.@S@"}
+	dst, src := "dst."+fp.DstPath, "src."+fp.SrcPath
+	same := types.Identical(st, dt)
+	if same && isFlatGoType(st) {
+		return []string{dst + " = " + src}
 	}
 	switch u := st.Underlying().(type) {
+	case *types.Basic:
+		if via := viaKind(st, dt); via != types.Invalid {
+			src = fmt.Sprintf("%s(%s)", g.typeStr(types.Typ[via]), src)
+		}
+		return []string{fmt.Sprintf("%s = %s(%s)", dst, g.typeStr(dt), src)}
 	case *types.Slice:
-		if isFlatGoType(u.Elem()) {
-			return g.sliceFlatLines(st)
+		elem, dstElem := u.Elem(), elemOf(dt)
+		if same && isFlatGoType(elem) {
+			return []string{fmt.Sprintf("genrt.CopyFlat(&%s, %s, %s)", dst, src, g.ov.reuse(fp.DstPath))}
 		}
-		if _, ok := u.Elem().Underlying().(*types.Struct); ok {
-			return g.sliceStructLines(st, dt)
+		newArray := holdsListOf(dstElem, elem)
+		if !g.known(elem, dstElem) || newArray && (!same || hasSkipTag(dstElem, true, map[types.Type]bool{})) {
+			break // only the engine starts a new array with what the copy leaves alone in the old elements
 		}
+		reuse := "false"
+		if !newArray {
+			reuse = g.ov.reuse(fp.DstPath)
+		}
+		return g.fillLines(dst, src, "Slice", needsAggTrack(elem),
+			fmt.Sprintf("to := genrt.MakeSlice(%s, len(from), %s)", dst, reuse),
+			"for i := range from {", checked(g.copyExpr(elem, dstElem, "&to[i]", "&from[i]")), "}")
 	case *types.Map:
-		return g.mapLines(st)
-	case *types.Pointer:
-		return g.pointerLines(st)
-	}
-	return []string{checked(g.copyExpr(st, dt, "&dst.@D@", "&src.@S@"))}
-}
-
-func (g *generator) sliceFlatLines(t types.Type) []string {
-	return []string{
-		"if src.@S@ != nil {",
-		"  if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
-		"    dst.@D@ = dst.@D@[:len(src.@S@)]",
-		"    copy(dst.@D@, src.@S@)",
-		"  } else {",
-		fmt.Sprintf("    to := make(%s, len(src.@S@))", g.typeStr(t)),
-		"    copy(to, src.@S@)",
-		"    dst.@D@ = to",
-		"  }",
-		"} else {",
-		"  dst.@D@ = nil",
-		"}",
-	}
-}
-
-func (g *generator) sliceStructLines(srcType, dstType types.Type) []string {
-	elem, dstElem := srcType.Underlying().(*types.Slice).Elem(), dstType.Underlying().(*types.Slice).Elem()
-	newArray := fmt.Sprintf("make(%s, len(from))", g.typeStr(dstType))
-	lines := []string{"to := " + newArray}
-	if !holdsListOf(dstElem, elem) {
-		lines = []string{
-			"to := dst.@D@",
-			"if dst.@D@ != nil && cap(dst.@D@) >= len(src.@S@) && !@R@ {",
-			"  to = to[:len(from)]",
-			"} else {",
-			"  to = " + newArray,
-			"}",
+		if isFlatGoType(u.Key()) && isFlatGoType(u.Elem()) {
+			return []string{fmt.Sprintf("%s = genrt.CloneMap(%s)", dst, src)}
 		}
-	} else if !types.Identical(dstElem, elem) || hasSkipTag(dstElem, true, map[types.Type]bool{}) {
-		// The new array must start with what the copy leaves alone in the old elements.
-		return []string{checked(g.engineExpr("&dst.@D@", "&src.@S@"))}
+		if isFlatGoType(u.Key()) {
+			g.usesCtx = true
+			return []string{checked(fmt.Sprintf("genrt.CopyMap(c, &%s, %s, %t)", dst, src, needsAggTrack(u.Elem())))}
+		}
+	case *types.Pointer:
+		if isFlatGoType(u.Elem()) {
+			return []string{fmt.Sprintf("%s = genrt.ClonePtr(%s)", dst, src)}
+		}
+		if g.known(u.Elem(), u.Elem()) {
+			return g.fillLines(dst, src, "Ptr", true,
+				fmt.Sprintf("to := new(%s)", g.typeStr(u.Elem())), checked(g.copyExpr(u.Elem(), u.Elem(), "to", "from")))
+		}
 	}
-	lines = append(lines,
-		"for i := range from {",
-		checked(g.copyExpr(elem, dstElem, "&to[i]", "&from[i]")),
-		"}",
-		"dst.@D@ = to",
-	)
-	return g.guardAgg(lines, needsAggTrack(elem), "Slice")
+	return append(g.ov.nestedResets(dt, st, fp.DstPath, fp.SrcPath), checked(g.copyExpr(st, dt, "&"+dst, "&"+src)))
 }
 
-// guardAgg wraps the copy of a non-nil src field in the engine's cycle tracking when its elements can lead back to it.
-// from outlives the write to dst, which can be the same slice or map header as src.
-func (g *generator) guardAgg(body []string, track bool, kind string) []string {
-	out := []string{"if from := src.@S@; from != nil {"}
-	if !track {
-		out = append(out, indent(body)...)
-	} else {
+// fillLines runs fill, which copies a non-nil src into a new local to, and links that into dst last, as src may reach dst.
+// With track it adds the engine's cycle tracking. from outlives the write to dst, which can be the same slice header as src.
+func (g *generator) fillLines(dst, src, kind string, track bool, fill ...string) []string {
+	lines := []string{"if from := " + src + "; from == nil {", dst + " = nil"}
+	if track {
 		g.usesCtx = true
-		out = append(out,
-			fmt.Sprintf("  skip, err := genrt.Enter%s(c, src.@S@)", kind),
-			"  if err != nil { return err }",
-			"  if skip {",
-			"    dst.@D@ = nil",
-			"  } else {",
-		)
-		out = append(out, indent(indent(body))...)
-		out = append(out, fmt.Sprintf("    genrt.Leave%s(c, from)", kind), "  }")
+		lines = append(lines, "} else if skip, err := genrt.Enter"+kind+"(c, from); err != nil {", "return err", "} else if skip {", dst+" = nil")
+		fill = append(fill, "genrt.Leave"+kind+"(c, from)")
 	}
-	return append(out, "} else {", "  dst.@D@ = nil", "}")
-}
-
-func indent(lines []string) []string {
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		out[i] = "  " + l
-	}
-	return out
+	return append(append(append(lines, "} else {"), fill...), dst+" = to", "}")
 }
 
 // needsAggTrack mirrors the engine: a value reaching a map, slice or interface without crossing a pointer can close a cycle.
@@ -666,79 +593,6 @@ func needsAggTrack(t types.Type) bool {
 		}
 	}
 	return false
-}
-
-func (g *generator) mapLines(t types.Type) []string {
-	m := t.Underlying().(*types.Map)
-	lines := []string{
-		fmt.Sprintf("to := make(%s, len(from))", g.typeStr(t)),
-		"for k, v := range from {",
-	}
-	if isFlatGoType(m.Key()) && isFlatGoType(m.Elem()) {
-		lines = append(lines, "  to[k] = v")
-	} else {
-		key := "k"
-		if !isFlatGoType(m.Key()) {
-			// The engine deep-copies keys that hold references, so dst never shares them with src.
-			key = "dstKey"
-			lines = append(lines,
-				fmt.Sprintf("  var dstKey %s", g.typeStr(m.Key())),
-				"  "+checked(g.engineExpr("&dstKey", "&k")),
-			)
-		}
-		lines = append(lines,
-			fmt.Sprintf("  var dstVal %s", g.typeStr(m.Elem())),
-			"  "+checked(g.engineExpr("&dstVal", "&v")),
-			"  to["+key+"] = dstVal",
-		)
-	}
-	return g.guardAgg(append(lines, "}", "dst.@D@ = to"), needsAggTrack(m.Elem()), "Map")
-}
-
-func (g *generator) pointerLines(t types.Type) []string {
-	pt := t.Underlying().(*types.Pointer)
-	_, known := g.copiers[[2]types.Type{pt.Elem(), pt.Elem()}]
-	if known && isFlatGoType(pt.Elem()) {
-		return []string{
-			"if src.@S@ != nil {",
-			fmt.Sprintf("  to := new(%s)", g.typeStr(pt.Elem())),
-			"  " + checked(g.copyExpr(pt.Elem(), pt.Elem(), "to", "src.@S@")),
-			"  dst.@D@ = to",
-			"} else {",
-			"  dst.@D@ = nil",
-			"}",
-		}
-	}
-	if !known && isFlatGoType(pt.Elem()) {
-		return []string{
-			"if src.@S@ != nil {",
-			"  v := *src.@S@",
-			"  dst.@D@ = &v",
-			"} else {",
-			"  dst.@D@ = nil",
-			"}",
-		}
-	}
-	call := g.copyExpr(pt.Elem(), pt.Elem(), "to", "src.@S@")
-	g.usesCtx = true
-	// Pointers are where cycles close, so they are tracked exactly like the engine's pointer plan.
-	return []string{
-		"if src.@S@ != nil {",
-		"  skip, err := genrt.EnterPtr(c, src.@S@)",
-		"  if err != nil { return err }",
-		"  if skip {",
-		"    dst.@D@ = nil",
-		"  } else {",
-		fmt.Sprintf("    to := new(%s)", g.typeStr(pt.Elem())),
-		"    err = " + call,
-		"    genrt.LeavePtr(c, src.@S@)",
-		"    if err != nil { return err }",
-		"    dst.@D@ = to",
-		"  }",
-		"} else {",
-		"  dst.@D@ = nil",
-		"}",
-	}
 }
 
 // ── Templates ─────────────────────────────────────────────────────────────────

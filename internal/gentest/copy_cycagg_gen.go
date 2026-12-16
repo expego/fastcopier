@@ -32,25 +32,21 @@ func ctxCopyCycKidToCycKid(dst *CycKid, src *CycKid, c *fastcopier.Context) erro
 		return nil
 	}
 	dst.Val = src.Val
-	if from := src.Kids; from != nil {
-		skip, err := genrt.EnterSlice(c, src.Kids)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.Kids = nil
-		} else {
-			to := make([]CycKid, len(from))
-			for i := range from {
-				if err := ctxCopyCycKidToCycKid(&to[i], &from[i], c); err != nil {
-					return err
-				}
-			}
-			dst.Kids = to
-			genrt.LeaveSlice(c, from)
-		}
-	} else {
+	if from := src.Kids; from == nil {
 		dst.Kids = nil
+	} else if skip, err := genrt.EnterSlice(c, from); err != nil {
+		return err
+	} else if skip {
+		dst.Kids = nil
+	} else {
+		to := genrt.MakeSlice(dst.Kids, len(from), false)
+		for i := range from {
+			if err := ctxCopyCycKidToCycKid(&to[i], &from[i], c); err != nil {
+				return err
+			}
+		}
+		genrt.LeaveSlice(c, from)
+		dst.Kids = to
 	}
 	return nil
 }
@@ -71,27 +67,8 @@ func ctxCopyCycTreeToCycTree(dst *CycTree, src *CycTree, c *fastcopier.Context) 
 		return nil
 	}
 	dst.Name = src.Name
-	if from := src.Sub; from != nil {
-		skip, err := genrt.EnterMap(c, src.Sub)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.Sub = nil
-		} else {
-			to := make(map[string]CycTree, len(from))
-			for k, v := range from {
-				var dstVal CycTree
-				if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
-					return err
-				}
-				to[k] = dstVal
-			}
-			dst.Sub = to
-			genrt.LeaveMap(c, from)
-		}
-	} else {
-		dst.Sub = nil
+	if err := genrt.CopyMap(c, &dst.Sub, src.Sub, true); err != nil {
+		return err
 	}
 	return nil
 }

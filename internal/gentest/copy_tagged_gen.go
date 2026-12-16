@@ -31,55 +31,21 @@ func CopyTaggedToTagged(dst *Tagged, src *Tagged) error {
 	if err := CopyTaggedInnerToTaggedInner(&dst.Inner, &src.Inner); err != nil {
 		return err
 	}
-	if from := src.Rows; from != nil {
-		to := dst.Rows
-		if dst.Rows != nil && cap(dst.Rows) >= len(src.Rows) && !ov0 {
-			to = to[:len(from)]
-		} else {
-			to = make([]TaggedInner, len(from))
-		}
+	if from := src.Rows; from == nil {
+		dst.Rows = nil
+	} else {
+		to := genrt.MakeSlice(dst.Rows, len(from), !ov0)
 		for i := range from {
 			if err := CopyTaggedInnerToTaggedInner(&to[i], &from[i]); err != nil {
 				return err
 			}
 		}
 		dst.Rows = to
-	} else {
-		dst.Rows = nil
 	}
-	if src.Ptr != nil {
-		v := *src.Ptr
-		dst.Ptr = &v
-	} else {
-		dst.Ptr = nil
-	}
-	if src.Nil != nil {
-		v := *src.Nil
-		dst.Nil = &v
-	} else {
-		dst.Nil = nil
-	}
-	if from := src.Meta; from != nil {
-		to := make(map[string]string, len(from))
-		for k, v := range from {
-			to[k] = v
-		}
-		dst.Meta = to
-	} else {
-		dst.Meta = nil
-	}
-	if src.Tags != nil {
-		if dst.Tags != nil && cap(dst.Tags) >= len(src.Tags) && !ov1 {
-			dst.Tags = dst.Tags[:len(src.Tags)]
-			copy(dst.Tags, src.Tags)
-		} else {
-			to := make([]string, len(src.Tags))
-			copy(to, src.Tags)
-			dst.Tags = to
-		}
-	} else {
-		dst.Tags = nil
-	}
+	dst.Ptr = genrt.ClonePtr(src.Ptr)
+	dst.Nil = genrt.ClonePtr(src.Nil)
+	dst.Meta = genrt.CloneMap(src.Meta)
+	genrt.CopyFlat(&dst.Tags, src.Tags, !ov1)
 	return nil
 }
 

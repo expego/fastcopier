@@ -7,8 +7,6 @@ package gentest
 import (
 	fastcopier "github.com/expego/fastcopier"
 	"github.com/expego/fastcopier/genrt"
-	"net/url"
-	"time"
 )
 
 const _ = genrt.V1
@@ -32,100 +30,20 @@ func ctxCopyPtrKindsToPtrKinds(dst *PtrKinds, src *PtrKinds, c *fastcopier.Conte
 	if dst == src {
 		return nil
 	}
-	if src.T != nil {
-		skip, err := genrt.EnterPtr(c, src.T)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.T = nil
-		} else {
-			to := new(time.Time)
-			err = genrt.CopyInto(c, to, src.T)
-			genrt.LeavePtr(c, src.T)
-			if err != nil {
-				return err
-			}
-			dst.T = to
-		}
-	} else {
-		dst.T = nil
+	if err := genrt.CopyInto(c, &dst.T, &src.T); err != nil {
+		return err
 	}
-	if src.U != nil {
-		skip, err := genrt.EnterPtr(c, src.U)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.U = nil
-		} else {
-			to := new(url.URL)
-			err = genrt.CopyInto(c, to, src.U)
-			genrt.LeavePtr(c, src.U)
-			if err != nil {
-				return err
-			}
-			dst.U = to
-		}
-	} else {
-		dst.U = nil
+	if err := genrt.CopyInto(c, &dst.U, &src.U); err != nil {
+		return err
 	}
-	if src.M != nil {
-		skip, err := genrt.EnterPtr(c, src.M)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.M = nil
-		} else {
-			to := new(map[string]*OvLeaf)
-			err = genrt.CopyInto(c, to, src.M)
-			genrt.LeavePtr(c, src.M)
-			if err != nil {
-				return err
-			}
-			dst.M = to
-		}
-	} else {
-		dst.M = nil
+	if err := genrt.CopyInto(c, &dst.M, &src.M); err != nil {
+		return err
 	}
-	if src.S != nil {
-		skip, err := genrt.EnterPtr(c, src.S)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.S = nil
-		} else {
-			to := new([]OvLeaf)
-			err = genrt.CopyInto(c, to, src.S)
-			genrt.LeavePtr(c, src.S)
-			if err != nil {
-				return err
-			}
-			dst.S = to
-		}
-	} else {
-		dst.S = nil
+	if err := genrt.CopyInto(c, &dst.S, &src.S); err != nil {
+		return err
 	}
-	if src.A != nil {
-		skip, err := genrt.EnterPtr(c, src.A)
-		if err != nil {
-			return err
-		}
-		if skip {
-			dst.A = nil
-		} else {
-			to := new([2]OvLeaf)
-			err = genrt.CopyInto(c, to, src.A)
-			genrt.LeavePtr(c, src.A)
-			if err != nil {
-				return err
-			}
-			dst.A = to
-		}
-	} else {
-		dst.A = nil
+	if err := genrt.CopyInto(c, &dst.A, &src.A); err != nil {
+		return err
 	}
 	return nil
 }

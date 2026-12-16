@@ -32,24 +32,19 @@ func ctxCopyCycNodeToCycNode(dst *CycNode, src *CycNode, c *fastcopier.Context) 
 		return nil
 	}
 	dst.Val = src.Val
-	if src.Next != nil {
-		skip, err := genrt.EnterPtr(c, src.Next)
-		if err != nil {
+	if from := src.Next; from == nil {
+		dst.Next = nil
+	} else if skip, err := genrt.EnterPtr(c, from); err != nil {
+		return err
+	} else if skip {
+		dst.Next = nil
+	} else {
+		to := new(CycNode)
+		if err := ctxCopyCycNodeToCycNode(to, from, c); err != nil {
 			return err
 		}
-		if skip {
-			dst.Next = nil
-		} else {
-			to := new(CycNode)
-			err = ctxCopyCycNodeToCycNode(to, src.Next, c)
-			genrt.LeavePtr(c, src.Next)
-			if err != nil {
-				return err
-			}
-			dst.Next = to
-		}
-	} else {
-		dst.Next = nil
+		genrt.LeavePtr(c, from)
+		dst.Next = to
 	}
 	return nil
 }
@@ -69,18 +64,8 @@ func ctxCopyCycHolderToCycHolder(dst *CycHolder, src *CycHolder, c *fastcopier.C
 	if dst == src {
 		return nil
 	}
-	if from := src.Nodes; from != nil {
-		to := make(map[string]*CycNode, len(from))
-		for k, v := range from {
-			var dstVal *CycNode
-			if err := genrt.CopyInto(c, &dstVal, &v); err != nil {
-				return err
-			}
-			to[k] = dstVal
-		}
-		dst.Nodes = to
-	} else {
-		dst.Nodes = nil
+	if err := genrt.CopyMap(c, &dst.Nodes, src.Nodes, false); err != nil {
+		return err
 	}
 	return nil
 }
