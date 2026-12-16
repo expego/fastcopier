@@ -1,27 +1,23 @@
 # Contributing to FastCopier
 
-Thank you for considering a contribution! This document describes how to set up the project locally, run tests, and submit changes.
-
----
-
 ## Project Structure
 
 ```
 fastcopier/
-├── fastcopier.go         # Public API: Copy, Clone, Map, Merge, Inspect, MustRegister
+├── fastcopier.go         # Public API: Copy, Clone, Map, Merge, MustRegister, options
 ├── engine.go             # Plan resolution, isFlatType, plan-cache keys
 ├── plan_table.go         # Lock-free copy-on-write plan table
 ├── plans.go              # Leaf plans, cycle tracking (path stack + map)
 ├── plan_typed.go         # Typed plans for flat slices and maps
 ├── slice_guard.go        # Overlap guard for dst slice reuse
-├── plan_struct.go        # structPlan — struct→struct field-by-field copy
-├── plan_slice.go         # slicePlan — slice/array copy with bulk-copy fast path
-├── plan_map.go           # mapPlan — map→map copy
-├── plan_struct_to_map.go # structToMapPlan — struct→map[string]V
-├── plan_map_to_struct.go # mapToStructPlan — map[string]V→struct
-├── fields.go             # Struct field parsing, tag application, embedded struct support
-├── inspect.go            # Inspect / InspectPlan — audit copy plans without executing
-├── register.go           # RegisterCopier — zero-reflection custom copy registration
+├── plan_struct.go        # structPlan: struct to struct, field by field or whole
+├── plan_slice.go         # slicePlan: slice/array copy with bulk-copy fast path
+├── plan_map.go           # mapPlan: map to map
+├── plan_struct_to_map.go # structToMapPlan: struct to map[string]V
+├── plan_map_to_struct.go # mapToStructPlan: map[string]V to struct
+├── fields.go             # Struct field parsing, tags, embedded structs
+├── inspect.go            # Inspect / InspectPlan
+├── register.go           # RegisterCopier and RegisterTaggedCopier
 ├── bridge.go             # Hooks that hand the unexported engine to genrt
 ├── errors.go             # Sentinel errors and CopyError
 ├── genrt/                # Runtime for generated code (context, cycle tracking, overlap checks)
@@ -32,136 +28,75 @@ fastcopier/
 └── internal/fuzzref/     # Reference deep copy for differential fuzzing
 ```
 
----
+## Setup and Commands
 
-## Requirements
-
-- Go 1.27 or later (all three modules; older toolchains are not supported)
-- No external dependencies in the root module (pure stdlib)
-
----
-
-## Getting Started
+You need Go 1.27 or later for all three modules. The root module must stay free of external dependencies.
 
 ```bash
 git clone https://github.com/expego/fastcopier.git
 cd fastcopier
-go test ./...
-```
 
----
-
-## Running Tests
-
-```bash
-# All tests
-go test ./...
-
-# Verbose output
-go test -v ./...
-
-# With coverage
+go vet ./...
+go test ./...                            # root module
+go test -tags fastcopier_no_gen ./...    # reflection engine only, without generated copiers
+go test -race ./...                      # when your change can create a data race; CI always runs it
 go test -cover ./...
 
-# Race detector
-go test -race ./...
-
-# Reflection engine only (generated copiers excluded)
-go test -tags fastcopier_no_gen ./...
-
-# Code generator (separate module)
-cd cmd/fastcopier-gen && go test ./...
+cd cmd/fastcopier-gen && go test ./...   # code generator, a separate module
 ```
 
-Tests under `internal/gentest` that call generated functions carry `//go:build !fastcopier_no_gen`;
-keep new engine-only tests buildable under the tag.
-
-## Running Benchmarks
-
-The root module has one registered-copier benchmark:
-
-```bash
-go test -bench=. -benchmem -benchtime=3s -run='^$'
-```
-
-For the competitor comparison suite (separate module; also run with `-tags fastcopier_no_gen`
-to measure the pure reflection engine):
+The benchmarks against other libraries are also a separate module. Add `-tags fastcopier_no_gen` to measure the
+reflection engine alone:
 
 ```bash
 cd benchmarks
-go test -bench=. -benchmem -benchtime=3s -count=1
+go test -run='^$' -bench=. -benchmem -benchtime=3s
 ```
 
-README tables are regenerated from this output by CI (`scripts/update-readme.py`); do not edit
-them by hand. `docs/BENCHMARKS.md` is a dated snapshot.
-
-## Running go vet
-
-```bash
-go vet ./...
-```
-
----
+CI regenerates the README tables from this output (`scripts/update-readme.py`), so do not edit them by hand.
+`docs/BENCHMARKS.md` is a dated snapshot.
 
 ## Guidelines
 
 ### Code style
 
-- Match the style of the surrounding code (no helper libraries beyond what's already imported).
-- Zero-allocation hot paths are a first-class concern — avoid adding `interface{}` boxing or extra maps in the execution path.
-- No comments should be added or removed unless the change specifically justifies it.
+- Match the style of the surrounding code.
+- Do not add allocations on hot paths, such as boxing into an interface or an extra map.
+- Add or remove comments only where your change needs it.
 
 ### Tests
 
-- Every new feature or bug fix must be accompanied by a test.
-- Keep tests next to code under test (`*_test.go` in same package directory).
-- Do not move unit tests into top-level `./test` or `./tests`; that breaks Go package-local test workflow and makes package boundaries less clear.
-- Tests that exercise the public API live in `*_test.go` files with `package fastcopier_test`.
-- Internal/white-box tests live in files with `package fastcopier`.
-- Example tests (`Example*`) serve as both documentation and correctness checks.
-- Core logic keeps at least 80% statement coverage (`go test -cover ./...`).
-- Behaviour that generated copiers share with the engine needs a parity test in `internal/gentest`.
+- Every new feature or bug fix needs a test, in a `*_test.go` file next to the code.
+- Most root tests, also those of the public API, are in `package fastcopier`. The `Example*` functions and some API
+  tests are in `package fastcopier_test`.
+- Core logic keeps at least 80% statement coverage.
+- Behaviour that generated copiers share with the engine needs a parity test in `internal/gentest`. Tests there that
+  call generated functions carry `//go:build !fastcopier_no_gen`; keep engine-only tests buildable under that tag.
 
-### Plans and the plan interface
-
-When adding support for a new type pair:
+### Adding a plan for a new type pair
 
 1. Implement the unexported `plan` interface (`Copy(dst, src reflect.Value, ctx *Context) error`).
-2. Add an `init(ctx *Context, dstType, srcType reflect.Type) error` method to build the plan.
-3. Register the new plan in `resolvePlan` inside `engine.go`.
-4. Add the plan to `inspectPlan` in `inspect.go` so `Inspect` produces correct output.
+2. If the plan has nested plans, build them in an `init(ctx *Context, dstType, srcType reflect.Type) error` method.
+3. Return the plan from `newPlan` in `engine.go`. Plans for scalars, funcs, channels and interfaces are chosen before
+   that, in `resolvePlanSlow`.
+4. Add the plan to `inspectPlan` in `inspect.go`, so that `Inspect` shows it.
 
 ### Performance
 
-If your change touches a hot path (struct or slice copy, plan lookup, cycle checks), run the
-benchmarks before and after, with and without `-tags fastcopier_no_gen`, and include both in your PR
-description.
+If your change touches a hot path (struct or slice copy, plan lookup, cycle checks), run the benchmarks before and
+after, with and without `-tags fastcopier_no_gen`, and put both results in the pull request:
 
 ```bash
 cd benchmarks
 go test -run='^$' -bench='BenchmarkFastCopier|BenchmarkClone' -benchmem -benchtime=1s -count=5
 ```
 
----
+## Pull Requests
 
-## Submitting a Pull Request
-
-1. Fork the repository and create a branch from `master`.
-2. Make your changes.
-3. Run `go vet ./...`, `go test ./...`, `go test -tags fastcopier_no_gen ./...` and, if you touched the generator, `cd cmd/fastcopier-gen && go test ./...` — all must pass.
-4. Open a pull request with a clear description of what the change does and why.
-
----
+Branch from `master`. Before you open the pull request, run `go vet`, the tests with and without
+`-tags fastcopier_no_gen`, and the generator's tests if you changed it. Say what the change does and why.
 
 ## Reporting Bugs
 
-Open an issue with:
-- Go version (`go version`)
-- A minimal reproducer (a failing test is ideal)
-- Expected vs. actual behavior
-
----
-
-## Code of Conduct
-
-Be respectful and constructive. Contributions of all kinds are welcome.
+Open an issue with the output of `go version`, a minimal reproducer (best as a failing test), and the expected and
+actual behaviour. Report security issues as described in [SECURITY.md](SECURITY.md).
