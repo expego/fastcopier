@@ -118,12 +118,18 @@ type Foo struct {
 	}
 }
 
-func TestLoadPackage_NoPackage(t *testing.T) {
-	// Empty dir → no non-test package.
-	dir := t.TempDir()
-	_, err := loadPackage(dir)
-	if err == nil {
-		t.Fatal("expected error for empty dir, got nil")
+func TestLoadPackage_Errors(t *testing.T) {
+	bare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bare, "types.go"), []byte("package p\n\ntype T struct{ X int }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]string{
+		bare: "go.mod", // outside a module
+		filepath.Join(makeTmpPkg(t, "package p\n"), "hid", "internal"): "no Go files",
+	} {
+		if _, err := loadPackage(dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want containing %q", dir, err, want)
+		}
 	}
 }
 

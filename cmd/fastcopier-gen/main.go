@@ -183,19 +183,9 @@ type pkgInfo struct {
 }
 
 func loadPackage(dir string) (*pkgInfo, error) {
-	// If there is no go.mod in or above dir, fall back to GOPATH mode so that
-	// loadPackage works on bare directories (e.g. in tests).
-	env := os.Environ()
-	if !hasGoMod(dir) {
-		env = append(env, "GO111MODULE=off", "GOWORK=off")
-	}
-
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax,
 		Dir:  dir,
-		Env:  env,
-		// Exclude test files and previously generated files via build tags / patterns.
-		Tests: false,
 	}
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {
@@ -204,45 +194,11 @@ func loadPackage(dir string) (*pkgInfo, error) {
 	if len(pkgs) == 0 {
 		return nil, fmt.Errorf("no packages found in %s", dir)
 	}
-
-	// Pick the first non-test package.
-	var pkg *packages.Package
-	for _, p := range pkgs {
-		if !strings.HasSuffix(p.Name, "_test") {
-			pkg = p
-			break
-		}
+	pkg := pkgs[0]
+	if pkg.Types.Name() == "" && len(pkg.Errors) > 0 { // other errors matter only to the types they break
+		return nil, fmt.Errorf("loading package in %s: %w", dir, pkg.Errors[0])
 	}
-	if pkg == nil {
-		return nil, fmt.Errorf("no non-test package found in %s", dir)
-	}
-
-	if pkg.Types == nil || pkg.Types.Name() == "" {
-		if len(pkg.Errors) > 0 {
-			return nil, fmt.Errorf("loading package in %s: %v", dir, pkg.Errors[0])
-		}
-		return nil, fmt.Errorf("no packages found in %s", dir)
-	}
-
-	if len(pkg.Errors) > 0 && pkg.Types == nil {
-		return nil, fmt.Errorf("type-checking %s: %v", dir, pkg.Errors[0])
-	}
-
 	return &pkgInfo{name: pkg.Types.Name(), path: pkg.Types.Path(), scope: pkg.Types.Scope()}, nil
-}
-
-// hasGoMod reports whether dir or any of its parents contains a go.mod file.
-func hasGoMod(dir string) bool {
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return false
-		}
-		dir = parent
-	}
 }
 
 func lookupStruct(scope *types.Scope, name string) *types.Named {
