@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -170,5 +171,41 @@ func TestRecursiveTypes_FailedBuildLeavesNoPlan(t *testing.T) {
 	}
 	if err := Copy(&d, map[string]recSrc{"B": {Name: "n", A: &recSrc{}}}); err != nil || d.B.Name != "" {
 		t.Errorf("err = %v, dst = %+v; want B skipped", err, d)
+	}
+}
+
+type orderPart struct {
+	A, B []int
+	Skip []int `fastcopier:"-"`
+	Kids []orderItem
+}
+
+type orderItem struct{ Part orderPart }
+
+// The type that was copied first must not decide which shared dst slices are found, nor which are replaced.
+func TestRecursiveTypes_ResultDoesNotDependOnFirstType(t *testing.T) {
+	part := func(a, b []int) orderPart { return orderPart{A: a, B: b, Skip: b} }
+	for _, first := range []any{&orderPart{}, &orderItem{}, &SelfNode{}, &[]SelfNode{}} {
+		t.Run(fmt.Sprintf("%T", first), func(t *testing.T) {
+			ClearCache()
+			mustCopy(t, first, first)
+			shared, src := make([]int, 1), part([]int{1}, []int{2})
+
+			inList := orderPart{Kids: []orderItem{{part(shared, shared)}}}
+			mustCopy(t, &inList, &orderPart{Kids: []orderItem{{src}}})
+			assertInts(t, "Kids[0].Part.A", inList.Kids[0].Part.A, 1)
+			assertInts(t, "Kids[0].Part.B", inList.Kids[0].Part.B, 2)
+
+			inField := orderItem{part(shared, shared)}
+			mustCopy(t, &inField, &orderItem{src})
+			if !sameArray(inField.Part.Skip, shared) {
+				t.Error("a skipped slice was replaced")
+			}
+
+			failed, ring := SelfNode{Any: 1}, selfRing(1)
+			if err := Copy(&failed, ring); !errors.Is(err, ErrCircularReference) || failed.Any != nil {
+				t.Errorf("err = %v, Any = %v; want a cycle error and nil", err, failed.Any)
+			}
+		})
 	}
 }

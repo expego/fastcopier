@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 - `Merge` no longer panics with "slice index out of range" when it writes through a pointer in `dst` and so shortens the `src` or `dst` slice it is copying; the copy stops at the new, shorter length. The same goes for `Copy` between two recursive types when the `dst` slice is part of its own elements.
 - Copying a map to a struct no longer returns a false `ErrCircularReference` after a generated copier fails in a slice or map on a value that does not fit. That value is skipped as documented, and the same slice, map or pointer can be copied again later in the call.
+- Copying recursive types with shared `dst` slices no longer depends on which type the process copied first. For some first types, two slices of an element that share an array both ended up with the values of the last one, or a slice tagged `-` was replaced by a copy.
 - `Copy` and `Merge` no longer overflow the stack while they separate shared `dst` slices that lead back into the array holding them.
 
 ## [0.1.2] - 2026-12-16

@@ -67,6 +67,15 @@ func TestCopy_ErrorContract(t *testing.T) {
 		{"scalar to ptr to itself", func() error { type P *P; return Copy(new(P), 1) }, ErrTypeNonCopyable},
 		{"chan to other chan", func() error { type A chan int; type B chan int; return Copy(new(B), make(A)) }, ErrTypeNonCopyable},
 		{"struct to ptr to itself", func() error { type P *P; return Copy(&struct{ V P }{}, &struct{ V ValDst }{}) }, ErrTypeNonCopyable},
+		{"ptr to itself to struct, shared dst slices", func() error {
+			type P *P
+			x, p := []int{1}, P(nil)
+			p = &p
+			return Copy(&struct {
+				A, B []int
+				V    ValDst
+			}{A: x, B: x}, &struct{ V P }{p})
+		}, ErrCircularReference},
 		{"map to ptr cycle", func() error { type P **P; return Copy(new(P), map[string]int{}) }, ErrTypeNonCopyable},
 		{"unhashable key behind ptr", func() error { return Copy(&map[IfaceSrc]int{}, map[*IfaceSrc]int{{V: []int{1}}: 1}) }, ErrTypeNonCopyable},
 		{"required dst missing", func() error { return Copy(&ReqDst{}, &struct{ Name string }{"x"}) }, ErrFieldRequireCopying},
