@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"math"
 	"slices"
 	"testing"
 )
@@ -58,5 +59,16 @@ func TestTypedMap_Semantics(t *testing.T) {
 	replaced := map[string]int{"z": 5}
 	if err := Copy(&replaced, &src); err != nil || len(replaced) != 2 {
 		t.Fatalf("copy must replace: %v %v", replaced, err)
+	}
+}
+
+func TestConvertFloat32KeepsSignalingNaN(t *testing.T) {
+	type named float32
+	const bits = 0x7f800001
+	src := []float32{math.Float32frombits(bits)}
+	var dst []named
+	mustCopy(t, &dst, &src)
+	if got := math.Float32bits(float32(dst[0])); got != bits {
+		t.Errorf("bits = %#x, want %#x", got, bits)
 	}
 }

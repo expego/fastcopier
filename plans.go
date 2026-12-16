@@ -44,7 +44,20 @@ var defaultOpaquePlan = opaquePlan{}
 type convertPlan struct{}
 
 func (convertPlan) Copy(dst, src reflect.Value, _ *Context) error {
-	dst.Set(src.Convert(dst.Type()))
+	switch { // Convert allocates its result, so values of one kind are set directly
+	case src.CanInt() && dst.CanInt():
+		dst.SetInt(src.Int())
+	case src.CanUint() && dst.CanUint():
+		dst.SetUint(src.Uint())
+	case src.Kind() == reflect.Float32 && dst.Kind() == reflect.Float32:
+		dst.Set(src.Convert(dst.Type())) // SetFloat goes through float64, which changes a signaling NaN
+	case src.CanFloat() && dst.CanFloat():
+		dst.SetFloat(src.Float())
+	case src.Kind() == reflect.String && dst.Kind() == reflect.String:
+		dst.SetString(src.String())
+	default:
+		dst.Set(src.Convert(dst.Type()))
+	}
 	return nil
 }
 
