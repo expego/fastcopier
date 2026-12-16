@@ -693,6 +693,9 @@ func TestGenerate_TagFlag(t *testing.T) {
 			t.Errorf("copier tag not honoured, found dst.%s:\n%s", bad, code)
 		}
 	}
+	if nested, _ := genWithWarnings(t, "package mypkg\ntype In struct{ A []int }\ntype T struct{ In In }", "T"); !strings.Contains(nested, `AcquireTaggedContext("copier")`) {
+		t.Errorf("a direct call must keep the tag:\n%s", nested)
+	}
 	if !strings.Contains(code, "dst.Keep = src.Keep") || !strings.Contains(code, "dst.Full = src.Full") {
 		t.Errorf("only the copier tag may drive matching:\n%s", code)
 	}

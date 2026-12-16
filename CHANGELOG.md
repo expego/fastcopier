@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   - A `string` field matched with an array field no longer crashes the generator; the pair is left to the engine with a warning.
   - Generated files compile when they import two packages with the same name or one named like an identifier of your package (the import gets a number), and when `-types` lists a type twice.
   - Type pairs whose copier would have to name something it cannot (an unexported type or field, or an `internal` package, of another package, a generic type without type arguments, a type named like a variable of the generated code) are left to the engine with a warning. Before, the generated file did not compile.
+  - A copier generated with `-tag` and called directly now passes that tag key on to the engine for the fields it leaves to it. When the key is not the default one (`SetDefaultTagName`), such a call builds its copy plan each time, like `Copy` with `WithTagName`.
 
 ### Changed
 - Copying a map to a struct returns `ErrCircularReference` when a value contains a cycle. Before, `Copy` returned nil and left the field incomplete unless it was tagged `required`. Values of a type that does not fit their field are still skipped without an error.

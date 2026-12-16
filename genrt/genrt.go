@@ -12,7 +12,7 @@ const V1 = true
 
 // The hooks are bound once at init so each call is a single indirect call, with no per-call type assertion.
 var (
-	acquireContext = genbridge.AcquireContext.(func() *fastcopier.Context)
+	acquireContext = genbridge.AcquireContext.(func(tag string) *fastcopier.Context)
 	releaseContext = genbridge.ReleaseContext.(func(*fastcopier.Context))
 	copyInto       = genbridge.CopyInto.(func(c *fastcopier.Context, dst, src any) error)
 	enterPtr       = genbridge.EnterPtr.(func(c *fastcopier.Context, p any) (bool, error))
@@ -25,7 +25,10 @@ var (
 )
 
 // AcquireContext returns a pooled Context with default options for calling a generated copier directly; pair it with ReleaseContext.
-func AcquireContext() *fastcopier.Context { return acquireContext() }
+func AcquireContext() *fastcopier.Context { return acquireContext("") }
+
+// AcquireTaggedContext is AcquireContext for a copier generated for a tag key other than the default "fastcopier".
+func AcquireTaggedContext(tag string) *fastcopier.Context { return acquireContext(tag) }
 
 // ReleaseContext returns c to the pool; nil, repeated and non-acquired releases are no-ops.
 func ReleaseContext(c *fastcopier.Context) { releaseContext(c) }

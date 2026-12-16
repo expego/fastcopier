@@ -30,6 +30,7 @@ func CopyInto(c *fastcopier.Context, dst, src any) error  { return nil }
 func EnterPtr(c *fastcopier.Context, p any) (bool, error) { return false, nil }
 func LeavePtr(c *fastcopier.Context, p any)               {}
 func AcquireContext() *fastcopier.Context                 { return nil }
+func AcquireTaggedContext(tag string) *fastcopier.Context { return nil }
 func ReleaseContext(c *fastcopier.Context)                {}
 func RegisterTaggedContextCopier(fn any, tag string)      {}
 func EnterSlice[S ~[]E, E any](c *fastcopier.Context, s S) (bool, error) { return false, nil }

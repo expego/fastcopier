@@ -33,7 +33,7 @@ func ptCopy(t *testing.T, opts ...Option) ptDst {
 
 func resolveDefault(t *testing.T, dst, src reflect.Type) plan {
 	t.Helper()
-	ctx := acquireContext()
+	ctx := acquireContext("")
 	defer releaseContext(ctx)
 	p, err := resolvePlan(ctx, dst, src)
 	if err != nil {

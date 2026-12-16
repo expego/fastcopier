@@ -175,6 +175,13 @@ type AltTagSrc struct {
 	Full   string `copier:"Name"`
 	Hidden int    `copier:"-"`
 	Plain  int
+	In     AltTagIn
+}
+
+// AltTagIn has no copier of its own, so the generated one hands it to the engine.
+type AltTagIn struct {
+	A int
+	B int `copier:"-"`
 }
 
 // AltTagDst receives Name from AltTagSrc.Full under the copier tag.
@@ -182,6 +189,7 @@ type AltTagDst struct {
 	Name   string
 	Hidden int
 	Plain  int
+	In     AltTagIn
 }
 
 // Level is a named integer; converting it to int is a plain Go conversion.

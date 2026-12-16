@@ -858,7 +858,7 @@ func init() {
 {{end}}// You may also call it directly for the lowest possible overhead.
 func {{.FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}) error {
 {{- if .Ctx}}
-	c := genrt.AcquireContext()
+	c := genrt.{{if eq $.Tag "fastcopier"}}AcquireContext(){{else}}AcquireTaggedContext({{printf "%q" $.Tag}}){{end}}
 	err := {{ctxName .FuncName}}(dst, src, c)
 	genrt.ReleaseContext(c)
 	return err

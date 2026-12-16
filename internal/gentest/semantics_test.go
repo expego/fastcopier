@@ -195,17 +195,10 @@ func TestRawHolderMatchesReflection(t *testing.T) {
 	}
 }
 
-type twinAltSrc struct {
-	Full   string `copier:"Name"`
-	Hidden int    `copier:"-"`
-	Plain  int
-}
-
-type twinAltDst struct {
-	Name   string
-	Hidden int
-	Plain  int
-}
+type (
+	twinAltSrc gentest.AltTagSrc
+	twinAltDst gentest.AltTagDst
+)
 
 // Run under both tag keys: the copier generated for `copier` tags may only serve that key.
 func TestAltTagMatchesReflection(t *testing.T) {

@@ -6,7 +6,7 @@ package genbridge
 
 // Hooks set by package fastcopier; the expected func type is listed per hook.
 var (
-	// AcquireContext is func() *fastcopier.Context.
+	// AcquireContext is func(tag string) *fastcopier.Context; an empty tag means the default one.
 	AcquireContext any
 	// ReleaseContext is func(*fastcopier.Context).
 	ReleaseContext any

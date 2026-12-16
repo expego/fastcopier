@@ -21,6 +21,19 @@ func TestCopySimpleToSimple(t *testing.T) {
 	}
 }
 
+// A direct call hands In to the engine, which must use the tag key the copier was generated for.
+func TestCopyAltTagDirectKeepsTag(t *testing.T) {
+	for range 2 { // the second call may get the first one's Context back
+		dst := gentest.AltTagDst{In: gentest.AltTagIn{B: 9}}
+		if err := gentest.CopyAltTagSrcToAltTagDst(&dst, &gentest.AltTagSrc{In: gentest.AltTagIn{A: 1, B: 2}}); err != nil {
+			t.Fatal(err)
+		}
+		if want := (gentest.AltTagIn{A: 1, B: 9}); dst.In != want {
+			t.Errorf("dst.In = %+v, want %+v", dst.In, want)
+		}
+	}
+}
+
 func TestCopyUserEntityToUserDTO(t *testing.T) {
 	src := gentest.UserEntity{ID: 99, Name: "Carol", Email: "carol@example.com", Password: "secret"}
 	want := gentest.UserDTO{ID: 99, Name: "Carol", Email: "carol@example.com"}
