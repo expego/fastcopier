@@ -215,3 +215,55 @@ func TestCopy_NewArrayKeepsWhatReuseKept(t *testing.T) {
 		}
 	}
 }
+
+func TestCopy_SliceChangedWhileItIsCopied(t *testing.T) {
+	type node struct {
+		V    int
+		Kids []*node
+	}
+	type array struct{ Kids [2]*node }
+	type tree struct {
+		V    int
+		Kids []tree
+	}
+	type treeDTO struct {
+		V    int
+		Kids []treeDTO
+	}
+	two := func() []*node { return []*node{{V: 1, Kids: []*node{{V: 9}}}, {V: 2}} }
+	for name, tt := range map[string]struct {
+		want int
+		run  func() (got int, err error)
+	}{
+		"src, all its elements are copied": {2, func() (int, error) {
+			b := &node{Kids: two()}
+			a := &node{Kids: []*node{b, {V: 3}}}
+			err := Merge(a, b)
+			return a.Kids[1].V, err
+		}},
+		"src, into an array": {2, func() (int, error) {
+			b := &node{Kids: two()}
+			a := &array{Kids: [2]*node{b, {V: 3}}}
+			err := Merge(a, b)
+			return a.Kids[1].V, err
+		}},
+		"dst behind its own pointer": {1, func() (int, error) {
+			a := &node{}
+			a.Kids = []*node{a, {V: 3}}
+			err := Merge(a, &node{Kids: two()})
+			return len(a.Kids), err
+		}},
+		"dst inside its own array": {0, func() (int, error) {
+			kids := make([]treeDTO, 2)
+			kids[0].Kids = kids
+			err := Copy(&kids[0], &tree{Kids: []tree{{V: 1, Kids: []tree{{V: 9}}}, {V: 2}}})
+			return len(kids[0].Kids), err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := tt.run(); err != nil || got != tt.want {
+				t.Errorf("got %d, %v; want %d", got, err, tt.want)
+			}
+		})
+	}
+}
