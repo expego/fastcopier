@@ -407,6 +407,11 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 		}
 	}
 
+	return p.store(dst, src, ctx)
+}
+
+// store copies the field value src into its field of the struct dst.
+func (p *fieldPlan) store(dst, src reflect.Value, ctx *Context) error {
 	// SkipZeroFields: skip this field if the source value is the zero value.
 	if ctx.SkipZeroFields && src.IsZero() {
 		return nil
@@ -422,7 +427,7 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 		if p.detach && ctx.guard.n > 0 && !sameAddr(dst, src) {
 			ctx.detachShared(dst, nil)
 		}
-		if err = p.elem.Copy(dst, src, ctx); err != nil {
+		if err := p.elem.Copy(dst, src, ctx); err != nil {
 			return err
 		}
 	} else {

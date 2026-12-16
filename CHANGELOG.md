@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 - A copy that is already running when a copier is registered finishes with its old plans; copies started afterwards use the copier, as before.
+- Copying a map to a struct goes through the fields in order instead of the map's random order. When several `required` keys are missing, the error always names the first one.
 
 ## [0.1.2] - 2026-12-16
 
