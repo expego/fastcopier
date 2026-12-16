@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"reflect"
+	"slices"
 	"sync"
 	"unsafe"
 )
@@ -288,26 +289,31 @@ func resolvePlanSlow(ctx *Context, dstType, srcType reflect.Type) (plan, error) 
 	}
 
 	// Channel: share reference.
-	if srcKind == reflect.Chan && dstKind == reflect.Chan {
+	if srcKind == reflect.Chan && dstKind == reflect.Chan && srcType.AssignableTo(dstType) {
 		return defaultChanPlan, nil
 	}
 
-	// Interface dst / src: stateless plans that dispatch at run time.
+	// Interface dst / src: plans that dispatch at run time.
 	if dstKind == reflect.Interface {
-		return &ifaceDstPlan{}, nil
+		fits := srcType.AssignableTo(dstType)
+		if !fits && srcKind != reflect.Interface {
+			return nonCopyable(ctx, dstType, srcType)
+		}
+		return &ifaceDstPlan{check: !fits}, nil
 	}
 	if srcKind == reflect.Interface {
 		return &ifaceSrcPlan{}, nil
 	}
 
 	if i, ok := ctx.building[key]; ok {
-		if scalar {
-			return nonCopyable(ctx, dstType, srcType) // type P *P never ends in a value
-		}
 		b := &ctx.pending[i]
 		ctx.low = min(ctx.low, b.low)
 		if b.plan != nil {
 			return b.plan, nil
+		}
+		toValue := func(q pendingPlan) bool { return q.key.dstType.Kind() != reflect.Pointer }
+		if srcKind != reflect.Pointer && !slices.ContainsFunc(ctx.pending[i:], toValue) {
+			return nonCopyable(ctx, dstType, srcType) // type P *P never ends in a value
 		}
 		return &deferredPlan{dstType: dstType, srcType: srcType}, nil
 	}

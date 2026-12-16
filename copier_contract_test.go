@@ -64,6 +64,10 @@ func TestCopy_ErrorContract(t *testing.T) {
 		}, ErrTypeNonCopyable},
 		{"scalar to ptr, ptr/value copy off", func() error { return Copy(new(*int), 1, WithCopyBetweenPtrAndValue(false)) }, ErrTypeNonCopyable},
 		{"scalar to ptr to itself", func() error { type P *P; return Copy(new(P), 1) }, ErrTypeNonCopyable},
+		{"chan to other chan", func() error { return Copy(new(chan int), make(chan string)) }, ErrTypeNonCopyable},
+		{"struct to ptr to itself", func() error { type P *P; return Copy(&struct{ V P }{}, &struct{ V ValDst }{}) }, ErrTypeNonCopyable},
+		{"map to ptr cycle", func() error { type P **P; return Copy(new(P), map[string]int{}) }, ErrTypeNonCopyable},
+		{"unhashable key behind ptr", func() error { return Copy(&map[IfaceSrc]int{}, map[*IfaceSrc]int{{V: []int{1}}: 1}) }, ErrTypeNonCopyable},
 		{"required dst missing", func() error { return Copy(&ReqDst{}, &struct{ Name string }{"x"}) }, ErrFieldRequireCopying},
 		{"required dst skipped as non-copyable", func() error {
 			return Copy(&ReqChanDst{}, &FnSrc{}, WithIgnoreNonCopyableTypes(true))
@@ -94,6 +98,41 @@ func TestCopy_ErrorContract(t *testing.T) {
 				t.Fatal("expected an error")
 			case tt.want != nil && tt.want != errAny && !errors.Is(err, tt.want):
 				t.Fatalf("got %v, want errors.Is %v", err, tt.want)
+			}
+		})
+	}
+}
+
+type ptrErr struct{ X int }
+
+func (*ptrErr) Error() string { return "ptrErr" }
+
+func TestCopy_InterfaceDstFit(t *testing.T) {
+	type one[T any] struct{ V T }
+	keep := errors.New("keep")
+	for name, tt := range map[string]struct {
+		dst, src any
+		fits     bool
+	}{
+		"struct":             {&one[error]{keep}, &one[ptrErr]{}, false},
+		"root":               {new(keep), &ptrErr{1}, false},
+		"pointer":            {&one[error]{keep}, &one[*ptrErr]{&ptrErr{1}}, true},
+		"pointer, no method": {&one[error]{keep}, &one[*int]{}, false},
+		"map":                {&one[error]{keep}, &one[map[string]int]{}, false},
+		"func":               {&one[error]{keep}, &one[func()]{}, false},
+		"dynamic":            {&one[error]{keep}, &one[any]{[]int{1}}, false},
+		"dynamic pointer":    {&one[error]{keep}, &one[any]{&ptrErr{1}}, true},
+		"slice elements":     {&[]error{}, &[]ptrErr{{1}}, false},
+		"map values":         {&map[string]error{}, &map[string]any{"V": 1}, false},
+		"struct to map":      {&map[string]error{}, &one[ptrErr]{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := Copy(tt.dst, tt.src); tt.fits != (err == nil) || !tt.fits && !errors.Is(err, ErrTypeNonCopyable) {
+				t.Fatalf("fits %v, got %v", tt.fits, err)
+			}
+			err := Copy(tt.dst, tt.src, WithIgnoreNonCopyableTypes(true))
+			if d, ok := tt.dst.(*one[error]); err != nil || ok && !tt.fits && d.V != keep {
+				t.Fatalf("ignored: got %v, %v", tt.dst, err)
 			}
 		})
 	}

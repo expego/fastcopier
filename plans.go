@@ -430,7 +430,9 @@ func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 // ifaceDstPlan copies a concrete src into an interface dst (clones the value first).
-type ifaceDstPlan struct{}
+type ifaceDstPlan struct {
+	check bool // src is an interface type whose values may not implement dst's
+}
 
 func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
@@ -444,6 +446,10 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		}
 	}
 	srcType := src.Type()
+	if p.check && !srcType.AssignableTo(dst.Type()) {
+		_, err := nonCopyable(ctx, dst.Type(), srcType)
+		return err
+	}
 	cloned := reflect.New(srcType).Elem()
 	plan, err := resolvePlan(ctx, srcType, srcType)
 	if err != nil {

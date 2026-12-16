@@ -7,6 +7,7 @@ type mapPlan struct {
 	keyEntry *mapEntryPlan
 	valEntry *mapEntryPlan
 	track    bool // values can lead back to this map without a pointer
+	checkKey bool // a key copied from behind a pointer can hold an unhashable value in an interface
 	// keyBuf/valBuf are set when MapIter.Key/Value would allocate per entry, so one reused buffer is cheaper.
 	keyBuf, valBuf reflect.Type
 	typed          typedMapFn // native copier for common flat map types
@@ -65,6 +66,12 @@ func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) 
 			if k, err = p.keyEntry.copy(k, ctx); err != nil {
 				return err
 			}
+			if p.checkKey && !k.Comparable() {
+				if _, err = nonCopyable(ctx, k.Type(), src.Type().Key()); err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		if p.valEntry != nil {
 			if v, err = p.valEntry.copy(v, ctx); err != nil {
@@ -109,6 +116,7 @@ func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 		p.typed = typedMapFor(srcType)
 	}
 	p.track = needsAggTrack(srcVal)
+	p.checkKey = dstType.Key() != srcKey && needsAggTrack(dstType.Key())
 	if !pointerShaped(srcKey) {
 		p.keyBuf = srcKey
 	}
