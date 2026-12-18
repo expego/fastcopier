@@ -240,6 +240,9 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 	v := reflect.New(key.dstType)
 	ctx.remember(key, v)
 	if err := ctx.copyDetached(p.elem, v.Elem(), src.Elem()); err != nil {
+		if m, ok := ctx.memo[key]; ok && m.Pointer() == v.Pointer() {
+			delete(ctx.memo, key) // a caller may skip the error; later pointers must not share the half-built copy
+		}
 		return err
 	}
 	dst.Set(v)

@@ -227,6 +227,20 @@ func assertShOrgShape(t *testing.T, dst, src *shOrg) {
 	}
 }
 
+// A failed copy, skipped by map-to-struct, must not be what a later field shares.
+func TestPreserveSharing_FailedCopyIsNotShared(t *testing.T) {
+	type dstNode struct{ Any int }
+	var dst struct {
+		A *dstNode
+		B *dstNode `fastcopier:",required"`
+	}
+	n := &shNode{Any: "x"}
+	err := Copy(&dst, &map[string]any{"A": n, "B": n}, WithPreserveSharing(true))
+	if !errors.Is(err, ErrTypeNonCopyable) {
+		t.Fatalf("err = %v, B = %+v; want ErrTypeNonCopyable", err, dst.B)
+	}
+}
+
 func TestPreserveSharing_SameAddressDifferentType(t *testing.T) {
 	o := &shOuter{First: shInner{X: 1}, Y: 2}
 	src := shAddrHolder{O: o, I: &o.First}
