@@ -37,7 +37,7 @@ This pins the generator in your `go.mod` (run it with `go tool fastcopier-gen`);
 <!-- BENCHMARK_RESULTS_START -->
 
 Libraries are grouped by what the call does: *copy into an existing dst* and *clone / new value* are compared within their own group, and shallow libraries are listed apart because they share slices and maps with `src`.  
-Benchmarks run on INTEL(R) XEON(R) PLATINUM 8573C, go1.27.5, `-benchtime=3s`.
+Benchmarks run on Intel(R) Xeon(R) 6973P-C, go1.27.5, `-benchtime=3s`.
 
 ### Simple, Nested and Complex structs
 
@@ -47,44 +47,44 @@ Simple: 5 primitive fields. Nested: struct + slices. Complex: nested struct + sl
 
 | Library | Simple | Nested | Complex |
 |---------|------:|------:|------:|
-| Manual (baseline) | 0.327 ns · 0 B · 0 allocs | 46.2 ns · 96 B · 2 allocs | 297 ns · 568 B · 5 allocs |
-| **FastCopier.Copy (with gen)** | 22.4 ns · 0 B · 0 allocs | 72.8 ns · 0 B · 0 allocs | 213 ns · 336 B · 2 allocs |
-| FastCopier.Copy (pure reflect) | 22.7 ns · 0 B · 0 allocs | 324 ns · 0 B · 0 allocs | 721 ns · 336 B · 2 allocs |
-| tiendc/go-deepcopy | 167 ns · 32 B · 1 allocs | 501 ns · 176 B · 5 allocs | 1,353 ns · 432 B · 13 allocs |
-| encoding/json round trip | 1,361 ns · 160 B · 2 allocs | 2,802 ns · 400 B · 3 allocs | 7,757 ns · 1,033 B · 19 allocs |
+| Manual (baseline) | 0.138 ns · 0 B · 0 allocs | 39.5 ns · 96 B · 2 allocs | 263 ns · 568 B · 5 allocs |
+| **FastCopier.Copy (with gen)** | 16.9 ns · 0 B · 0 allocs | 47.9 ns · 0 B · 0 allocs | 177 ns · 336 B · 2 allocs |
+| FastCopier.Copy (pure reflect) | 16.3 ns · 0 B · 0 allocs | 234 ns · 0 B · 0 allocs | 543 ns · 336 B · 2 allocs |
+| tiendc/go-deepcopy | 115 ns · 32 B · 1 allocs | 405 ns · 176 B · 5 allocs | 1,054 ns · 432 B · 13 allocs |
+| encoding/json round trip | 991 ns · 160 B · 2 allocs | 2,144 ns · 400 B · 3 allocs | 5,844 ns · 1,033 B · 19 allocs |
 
 #### Clone / new value (deep copy)
 
 | Library | Simple | Nested | Complex |
 |---------|------:|------:|------:|
-| **FastCopier.Clone** | 9.18 ns · 0 B · 0 allocs | 122 ns · 320 B · 3 allocs | 335 ns · 920 B · 6 allocs |
-| huandu/go-clone | 131 ns · 128 B · 2 allocs | 411 ns · 480 B · 7 allocs | 1,679 ns · 1,568 B · 21 allocs |
+| **FastCopier.Clone** | 7.46 ns · 0 B · 0 allocs | 108 ns · 320 B · 3 allocs | 298 ns · 920 B · 6 allocs |
+| huandu/go-clone | 102 ns · 128 B · 2 allocs | 339 ns · 480 B · 7 allocs | 1,359 ns · 1,568 B · 21 allocs |
 
 #### Shallow libraries (slices and maps shared with src; not comparable)
 
 | Library | Simple | Nested | Complex |
 |---------|------:|------:|------:|
-| jinzhu/copier (shallow) | 2,579 ns · 496 B · 18 allocs | 2,146 ns · 600 B · 16 allocs | 2,648 ns · 720 B · 18 allocs |
-| go-viper/mapstructure (shallow) | 132 ns · 176 B · 3 allocs | 181 ns · 288 B · 4 allocs | 200 ns · 352 B · 4 allocs |
-| ulule/deepcopier (shallow) | 4,799 ns · 5,712 B · 62 allocs | 3,416 ns · 3,744 B · 41 allocs | 4,811 ns · 5,712 B · 62 allocs |
+| jinzhu/copier (shallow) | 1,919 ns · 496 B · 18 allocs | 1,753 ns · 600 B · 16 allocs | 2,184 ns · 720 B · 18 allocs |
+| go-viper/mapstructure (shallow) | 106 ns · 176 B · 3 allocs | 154 ns · 288 B · 4 allocs | 165 ns · 352 B · 4 allocs |
+| ulule/deepcopier (shallow) | 3,956 ns · 5,712 B · 62 allocs | 2,873 ns · 3,744 B · 41 allocs | 3,825 ns · 5,712 B · 62 allocs |
 
 > `jinzhu/copier`, `ulule/deepcopier` and `go-viper/mapstructure` return a `dst` whose slices and maps share memory with `src`, so on Nested and Complex they skip work the deep copiers do. Their numbers say nothing about deep-copy speed.
 
-> **FastCopier with generated code beats manual copy on Complex** (213 vs 297 ns/op).
+> **FastCopier with generated code beats manual copy on Complex** (177 vs 263 ns/op).
 
 ### Deep Struct (Organisation: 10 employees, circular references)
 
 | Library | ns/op | Handles cycles? |
 |---------|------:|:---------------:|
-| Manual (baseline) | 7,304 | ✅ (explicit) |
-| **FastCopier.Copy (with gen)** | 30,915 | **✅ detects (error / skip)** |
-| FastCopier.Copy (preserve sharing) | 13,264 | ✅ preserves cycles |
-| **FastCopier.Clone** | 28,461 | ✅ detects (error / skip) |
+| Manual (baseline) | 6,042 | ✅ (explicit) |
+| **FastCopier.Copy (with gen)** | 24,410 | **✅ detects (error / skip)** |
+| FastCopier.Copy (preserve sharing) | 10,333 | ✅ preserves cycles |
+| **FastCopier.Clone** | 22,354 | ✅ detects (error / skip) |
 | huandu/go-clone | ❌ stack overflow | ❌ |
 | tiendc/go-deepcopy | ❌ stack overflow | ❌ |
-| jinzhu/copier (shallow) | 3,706 | ⚠️ shallow ptrs |
+| jinzhu/copier (shallow) | 2,926 | ⚠️ shallow ptrs |
 | go-viper/mapstructure (shallow) | ❌ stack overflow | ❌ |
-| ulule/deepcopier (shallow) | 8,296 | ⚠️ shallow ptrs |
+| ulule/deepcopier (shallow) | 6,892 | ⚠️ shallow ptrs |
 | encoding/json round trip | ❌ infinite loop | ❌ |
 
 > FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  
@@ -97,14 +97,14 @@ Simple: 5 primitive fields. Nested: struct + slices. Complex: nested struct + sl
 
 | Library | Mode | Copy depth | Same type | Different types |
 |---------|------|:----------:|----------:|----------------:|
-| Manual (baseline) | into dst | deep | 44.1 ns · 80 B · 1 allocs | 52.1 ns · 80 B · 1 allocs |
-| **FastCopier.Copy** | into dst | deep | 228 ns · 192 B · 2 allocs | 792 ns · 288 B · 2 allocs |
-| tiendc/go-deepcopy | into dst | deep | 584 ns · 248 B · 4 allocs | 924 ns · 344 B · 4 allocs |
-| mohae/deepcopy | clone | deep | 1,396 ns · 640 B · 26 allocs | 2,393 ns · 1,216 B · 43 allocs |
-| barkimedes/go-deepcopy | clone | deep | 1,486 ns · 888 B · 13 allocs | 2,463 ns · 1,464 B · 15 allocs |
-| mitchellh/copystructure | clone | deep | 7,580 ns · 4,552 B · 116 allocs | 13,666 ns · 7,784 B · 196 allocs |
-| jinzhu/copier | into dst | **shallow** | 8,337 ns · 824 B · 39 allocs | 16,646 ns · 1,456 B · 73 allocs |
-| ulule/deepcopier | into dst | **shallow** | 32,349 ns · 44,720 B · 484 allocs | 36,047 ns · 50,704 B · 548 allocs |
+| Manual (baseline) | into dst | deep | 38.1 ns · 80 B · 1 allocs | 42.4 ns · 80 B · 1 allocs |
+| **FastCopier.Copy** | into dst | deep | 186 ns · 192 B · 2 allocs | 614 ns · 288 B · 2 allocs |
+| tiendc/go-deepcopy | into dst | deep | 467 ns · 248 B · 4 allocs | 713 ns · 344 B · 4 allocs |
+| mohae/deepcopy | clone | deep | 1,082 ns · 640 B · 26 allocs | 1,852 ns · 1,216 B · 43 allocs |
+| barkimedes/go-deepcopy | clone | deep | 1,181 ns · 888 B · 13 allocs | 1,896 ns · 1,464 B · 15 allocs |
+| mitchellh/copystructure | clone | deep | 6,094 ns · 4,552 B · 116 allocs | 10,825 ns · 7,784 B · 196 allocs |
+| jinzhu/copier | into dst | **shallow** | 6,709 ns · 824 B · 39 allocs | 13,715 ns · 1,456 B · 73 allocs |
+| ulule/deepcopier | into dst | **shallow** | 26,235 ns · 44,720 B · 484 allocs | 29,514 ns · 50,704 B · 548 allocs |
 
 > The `clone` libraries take no `dst`, so on *Different types* they clone the source type without converting it; FastCopier and go-deepcopy convert into a fresh destination struct.
 
