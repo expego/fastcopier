@@ -2,11 +2,13 @@
 
 ## Supported Versions
 
-FastCopier is currently in initial development. Security fixes are applied to the latest commit on the `master` branch.
+FastCopier is pre-1.0. Security fixes go into the latest release (v0.2.x) and the `master` branch.
 
 | Version | Supported |
 |---------|-----------|
-| latest (master) | ✅ |
+| 0.2.x (latest) | ✅ |
+| master | ✅ |
+| 0.1.x and older | ❌ |
 
 ## Reporting a Vulnerability
 
