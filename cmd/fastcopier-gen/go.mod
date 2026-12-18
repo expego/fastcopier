@@ -5,7 +5,10 @@ go 1.27
 // The generator uses golang.org/x/tools/go/packages for type-aware package
 // loading, plus the Go standard library (go/parser, go/types, etc.).
 
-require golang.org/x/tools v0.54.0
+require (
+	github.com/expego/fastcopier v0.2.0
+	golang.org/x/tools v0.54.0
+)
 
 require (
 	golang.org/x/mod v0.44.0 // indirect
