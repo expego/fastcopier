@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+**Generated files must be regenerated with v0.2.0:** upgrade the library and `fastcopier-gen` together, then run `go generate`. Map to struct now returns copier errors, so a copy that was skipped before can fail.
+
 ### Changed
 - **Map to struct now returns the error of a registered or generated copier**, at any depth under the map entry; before, the value was skipped unless its field was `required`. A copier that wants its value skipped returns an error matching `ErrTypeNonCopyable` or `ErrFieldRequireCopying`. Values that do not fit their field are still skipped.
 - **Files from the new `fastcopier-gen` need this version of the library**, so upgrade both together; files from v0.1.0 to v0.1.2 still work. They are shorter, call new `genrt` helpers (`CopyFlat`, `MakeSlice`, `CloneMap`, `ClonePtr`, `CopyMap`) and leave pointers to and slices of types without a copier to the engine.
@@ -177,7 +181,8 @@ Library:
 
 ---
 
-[Unreleased]: https://github.com/expego/fastcopier/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/expego/fastcopier/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/expego/fastcopier/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/expego/fastcopier/releases/tag/v0.1.2
 [0.1.1]: https://github.com/expego/fastcopier/releases/tag/v0.1.1
 [0.1.0]: https://github.com/expego/fastcopier/releases/tag/v0.1.0
