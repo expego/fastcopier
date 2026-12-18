@@ -20,7 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - `Merge` no longer panics with "slice index out of range" when writing through a `dst` pointer shortens the slice being copied; the copy stops at the new length. The same holds for `Copy` between recursive types when the `dst` slice is part of its own elements.
-- Map to struct no longer returns a false `ErrCircularReference` after a generated copier fails on a value that does not fit; the value is skipped and the same slice, map or pointer can be copied again.
+- Map to struct no longer returns a false `ErrCircularReference` after a generated copier fails on a value that does not fit, also more than 16 levels deep; the value is skipped and the same slice, map or pointer can be copied again.
+- With `WithPreserveSharing`, a map-to-struct field whose copy failed and was skipped is no longer shared with a later field that points at the same value; that field is copied again, so a `required` one reports the error instead of getting a half-built value.
+- `fastcopier-gen` no longer generates a copier for a struct holding an `unsafe.Pointer` promoted from an unexported embedded struct, which the engine rejects.
 - Copying recursive types with shared `dst` slices no longer depends on which type was copied first: before, two slices sharing an array could both get the last one's values, or a `-` tagged slice was replaced.
 - `Copy` and `Merge` no longer overflow the stack while separating shared `dst` slices that lead back into their own array.
 

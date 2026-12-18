@@ -187,9 +187,9 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
   - Copies between values of one struct type (without `-` tags) never reuse arrays if the struct has unexported fields or holds slices only in array fields.
   - If more than 8 `dst` slices of one struct share memory, all its `dst` slices get new arrays.
   - A struct with slices in array fields and more than 64 slices in total is not searched: each `dst` slice first gets its own copy, so repeated copies allocate. With more than 16 slices in a struct, the search itself allocates.
-- *Sharing that is not detected:* through pointers, maps or interfaces; across different elements; between a slice or array field and a slice inside an element of another slice; between rows of a `[][]T`.
+- *Sharing that is not detected:* through pointers, maps or interfaces; across different elements; between a slice or array field and a slice inside an element of another slice; between rows of a `[][]T`. A recursive `dst` whose slices lead back to themselves, or are shared by its elements, can come out with wrong values.
 - *Generated copiers* follow the same slice rules, but past 64 comparisons they stop reusing `dst` arrays. The generator leaves such a pair to the engine, with a warning, if it has slices in array fields or slice elements with fields the copy skips. It also leaves same-type pairs that are flat and tag-free, have unexported fields, or have two fields with one key.
-- *Copiers for nested structs:* the engine first gives each shared `dst` slice in the struct its own copy of the elements. It cannot replace unexported slices, so a copier that reuses one can still write into shared memory.
+- *Copiers for nested structs:* the engine first gives each shared `dst` slice in the struct its own copy of the elements. It cannot replace unexported slices, so a copier that reuses one can still write into shared memory. Fields that a whole-struct copy covers can be zeroed in `dst` before the copier sees them.
 - *Parent from its own slice element:* values can still mix if the element reaches the slice through an interface or a dereferenced struct pointer, or in a `Merge` of elements that hold pointers or maps, as it writes through those.
 - *Map to struct:* a value that does not fit its field, or lacks a `required` field of its own, is skipped unless the field is tagged `fastcopier:",required"`. All other errors are returned: cycles, and any error of a registered copier at any depth, except one that matches `ErrTypeNonCopyable` or `ErrFieldRequireCopying`, which counts as a value that does not fit.
 
@@ -397,6 +397,9 @@ fastcopier.Copy(&dst, &src, fastcopier.WithSkipZeroFields(true))
 // Keep shared pointers shared and rebuild pointer cycles (see Copy semantics)
 fastcopier.Copy(&dst, &src, fastcopier.WithPreserveSharing(true))
 ```
+
+`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or
+from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type.
 
 ### Structured Errors
 

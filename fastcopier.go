@@ -66,10 +66,10 @@ type Context struct {
 	// acquired is set while a Context handed out by AcquireContext is held, so ReleaseContext is idempotent.
 	acquired atomic.Bool
 
-	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath.
+	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.
 	path     [maxPathDepth]pathKey
 	depth    int
-	deepPath map[pathKey]bool
+	deepPath map[pathKey]int
 
 	// memo maps each src pointee to its dst copy when PreserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value

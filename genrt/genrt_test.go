@@ -171,6 +171,22 @@ func TestEnterSlice_SkippedErrorLeavesNoFalseCycle(t *testing.T) {
 	if err := fastcopier.Copy(&dst, struct{ First, Second *holder }{h, h}); err != nil || dst.Second.V != 1 {
 		t.Errorf("pointer copied twice: %v, %+v", err, dst)
 	}
+	// Deeper than the Context's fixed path array.
+	type deepSrc struct {
+		Next *deepSrc
+		M    map[string]failing
+	}
+	type deepDst struct {
+		Next *deepDst
+		M    struct{ A, B failing }
+	}
+	deep := &deepSrc{M: map[string]failing{"A": f, "B": f}}
+	for range 20 {
+		deep = &deepSrc{Next: deep}
+	}
+	if err := fastcopier.Copy(&deepDst{}, deep); err != nil {
+		t.Errorf("slice copied twice past depth 16: %v", err)
+	}
 }
 
 type regSrc struct{ V int }

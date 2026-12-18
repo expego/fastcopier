@@ -247,6 +247,7 @@ func TestGenerate_FlatTypesNeedingEngineSemanticsStayRegistered(t *testing.T) {
 		"array of tag": "type In struct {\n\tA int `fastcopier:\"-\"`\n}\ntype T struct{ In [2]In }",
 		"non-flat":     "type T struct{ S []int }",
 		"unsafe":       "import \"unsafe\"\ntype In struct{ p unsafe.Pointer }\ntype T struct{ In In }",
+		"unsafe behind unexported embedded pointer": "import \"unsafe\"\ntype hidden struct{ P unsafe.Pointer }\ntype Wrap struct{ *hidden }\ntype T struct {\n\tW Wrap\n\tS []int\n}",
 	}
 	for name, decl := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -484,6 +485,7 @@ func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
 		{"two fields with one key", "type T struct {\n\tA int\n\tB int `fastcopier:\"A\"`\n}", "share one key"},
 		{"unsafe pointer", "type T struct {\n\tA int\n\tP unsafe.Pointer\n}", "non-copyable"},
 		{"unsafe pointer in slice", "type T struct {\n\tP []unsafe.Pointer\n}", "non-copyable"},
+		{"unsafe pointer promoted through unexported embedded", "type hidden struct{ P unsafe.Pointer }\ntype Wrap struct{ hidden }\ntype T struct {\n\tW Wrap\n\tS []int\n}", "non-copyable"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
