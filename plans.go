@@ -101,9 +101,9 @@ func (ctx *Context) enter(key pathKey) bool {
 		return true
 	}
 	if ctx.deepPath == nil {
-		ctx.deepPath = make(map[pathKey]bool, 4)
+		ctx.deepPath = make(map[pathKey]int, 4)
 	}
-	ctx.deepPath[key] = true
+	ctx.deepPath[key] = len(ctx.deepPath)
 	return true
 }
 
@@ -113,7 +113,11 @@ func (ctx *Context) onPath(key pathKey) bool {
 			return true
 		}
 	}
-	return len(ctx.deepPath) > 0 && ctx.deepPath[key]
+	if len(ctx.deepPath) == 0 {
+		return false
+	}
+	_, ok := ctx.deepPath[key]
+	return ok
 }
 
 // leave undoes enter; key is on the stack top or, past maxPathDepth, in the map.
@@ -125,11 +129,16 @@ func (ctx *Context) leave(key pathKey) {
 	delete(ctx.deepPath, key)
 }
 
-// unwind drops the entries above depth after an error that does not end the call: generated code returns errors without leaving.
-func (ctx *Context) unwind(depth int) {
-	ctx.depth = depth
-	if depth < maxPathDepth {
-		clear(ctx.deepPath)
+// mark returns the path length, to unwind to.
+func (ctx *Context) mark() int { return ctx.depth + len(ctx.deepPath) }
+
+// unwind drops the entries added since mark after an error that does not end the call: generated code returns errors without leaving.
+func (ctx *Context) unwind(mark int) {
+	ctx.depth = min(mark, maxPathDepth)
+	for key, i := range ctx.deepPath {
+		if i >= mark-ctx.depth {
+			delete(ctx.deepPath, key)
+		}
 	}
 }
 

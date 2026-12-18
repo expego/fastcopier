@@ -37,7 +37,7 @@ func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (missing error) {
-	depth := ctx.depth
+	mark := ctx.mark()
 	for i := range p.fields {
 		f := &p.fields[i]
 		val := src.MapIndex(f.key)
@@ -55,7 +55,7 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 			return err
 		}
 		if err != nil {
-			ctx.unwind(depth)
+			ctx.unwind(mark)
 		}
 	}
 	return missing
