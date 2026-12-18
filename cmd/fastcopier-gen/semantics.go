@@ -124,6 +124,7 @@ func embeddedReason(f *types.Var, seen map[*types.Struct]bool) string {
 }
 
 // hasBasic reports whether t leads to a value of the basic kind, with unexported also through unexported fields.
+// Without it, it still looks into unexported embedded struct values, whose exported fields the engine copies.
 func hasBasic(t types.Type, kind types.BasicKind, unexported bool, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
@@ -138,7 +139,8 @@ func hasBasic(t types.Type, kind types.BasicKind, unexported bool, seen map[type
 		return hasBasic(u.Key(), kind, unexported, seen) || hasBasic(u.Elem(), kind, unexported, seen)
 	case *types.Struct:
 		for field := range u.Fields() {
-			if (field.Exported() || unexported) && hasBasic(field.Type(), kind, unexported, seen) {
+			_, isPtr := field.Type().Underlying().(*types.Pointer)
+			if (field.Exported() || unexported || field.Embedded() && !isPtr) && hasBasic(field.Type(), kind, unexported, seen) {
 				return true
 			}
 		}
