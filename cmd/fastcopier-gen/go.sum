@@ -1,3 +1,5 @@
+github.com/expego/fastcopier v0.2.0 h1:3j6xL8IN+P/rb5oMwYjvduzuJAtob0RLe1pVyUvX0b8=
+github.com/expego/fastcopier v0.2.0/go.mod h1:Q34QNbd8uSMICzAjP0diKc6dNaKpscvGQV+n3feIBBo=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
 golang.org/x/mod v0.44.0 h1:hg0fDBZ88WVX4qybWUskhnZCKlW/QT+FsC6RL0a8DhQ=
