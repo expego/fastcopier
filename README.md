@@ -2,6 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/expego/fastcopier.svg)](https://pkg.go.dev/github.com/expego/fastcopier)
 [![CI](https://github.com/expego/fastcopier/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/expego/fastcopier/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/expego/fastcopier/graph/badge.svg)](https://codecov.io/gh/expego/fastcopier)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 FastCopier is a deep-copy library for Go. It copies into an existing value, clones, maps one type to another (`[]Entity` to `[]DTO`) and merges PATCH-style. It detects reference cycles instead of overflowing the stack, works by reflection out of the box, and can use generated code for hot paths.
@@ -203,7 +204,7 @@ type Source struct {
 
 Add `,required` to fail when a field cannot be copied. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
 
-The default tag key is `fastcopier`, not `copier`, to avoid silent conflicts when `jinzhu/copier` is also present. To keep using `copier` tags, call `fastcopier.SetDefaultTagName("copier")` once at startup.
+The default tag key is `fastcopier`, not `copier`, to avoid silent conflicts when `jinzhu/copier` is also present. To keep using `copier` tags, call `fastcopier.SetDefaultTagName("copier")` once at startup. Moving from `jinzhu/copier`? See [docs/MIGRATING_FROM_JINZHU.md](docs/MIGRATING_FROM_JINZHU.md) for the option and tag mapping and the behaviour differences.
 
 ### Embedded structs
 
@@ -233,7 +234,7 @@ Generated files that register a copier import `github.com/expego/fastcopier/genr
 
 Compared with other libraries:
 
-- `tiendc/go-deepcopy` v1.7.2 and `clone.Clone` from `huandu/go-clone` v1.7.3 overflowed the stack on a pointer cycle when last checked ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)). FastCopier returns an error, cuts the cycle or rebuilds it.
+- On a pointer cycle, `tiendc/go-deepcopy`, `huandu/go-clone` and `jinzhu/copier` with `DeepCopy: true` overflow the stack; CI re-checks this on every run (Deep table below, with versions). FastCopier returns an error, cuts the cycle or rebuilds it.
 - `jinzhu/copier` (with its default options) and `ulule/deepcopier` return slices and maps that share memory with `src`. FastCopier copies them.
 - On repeated copies into one `dst`, FastCopier allocates nothing for the Simple and Nested structs below; go-deepcopy allocates for both.
 
