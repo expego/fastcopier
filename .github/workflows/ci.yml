@@ -15,6 +15,9 @@ jobs:
   library:
     name: Library (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +38,14 @@ jobs:
 
       - name: Coverage summary
         run: go tool cover -func=coverage.out | tail -1
+
+      - name: Upload coverage to Codecov
+        if: matrix.go == '1.27.x'
+        uses: codecov/codecov-action@v5
+        with:
+          use_oidc: true
+          files: coverage.out
+          fail_ci_if_error: false
 
       - name: Test (reflection engine only)
         run: go test -tags fastcopier_no_gen -count=1 ./...
