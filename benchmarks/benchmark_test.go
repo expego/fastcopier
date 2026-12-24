@@ -93,6 +93,18 @@ func BenchmarkJinzhuCopier_Simple(b *testing.B) {
 	}
 }
 
+func BenchmarkJinzhuDeepCopy_Simple(b *testing.B) {
+	src := sharedSimpleSrc()
+	var dst BenchSimple
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := copier.CopyWithOption(&dst, &src, copier.Option{DeepCopy: true}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkDeepcopier_Simple(b *testing.B) {
 	src := BenchSimple{
 		Name:   "John Doe",
@@ -230,6 +242,18 @@ func BenchmarkJinzhuCopier_Nested(b *testing.B) {
 	}
 }
 
+func BenchmarkJinzhuDeepCopy_Nested(b *testing.B) {
+	src := sharedNestedSrc()
+	var dst BenchNested
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := copier.CopyWithOption(&dst, &src, copier.Option{DeepCopy: true}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkDeepcopier_Nested(b *testing.B) {
 	src := sharedNestedSrc()
 	var dst BenchNested
@@ -345,6 +369,18 @@ func BenchmarkJinzhuCopier_Complex(b *testing.B) {
 	}
 }
 
+func BenchmarkJinzhuDeepCopy_Complex(b *testing.B) {
+	src := sharedComplexSrc()
+	var dst BenchComplex
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := copier.CopyWithOption(&dst, &src, copier.Option{DeepCopy: true}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkDeepcopier_Complex(b *testing.B) {
 	src := sharedComplexSrc()
 	var dst BenchComplex
@@ -446,10 +482,6 @@ func BenchmarkClone_Deep(b *testing.B) {
 	}
 }
 
-// NOTE: BenchmarkGoDeepCopy_Deep is intentionally omitted — go-deepcopy v1.7.2
-// stack-overflows on the self-referential Employee.ReportsTo *Employee pointer,
-// exposing a missing circular-reference guard in that library.
-
 func BenchmarkJinzhuCopier_Deep(b *testing.B) {
 	src := makeOrganisation()
 	var dst Organisation
@@ -472,16 +504,7 @@ func BenchmarkDeepcopier_Deep(b *testing.B) {
 	}
 }
 
-// NOTE: BenchmarkMapstructure_Deep is intentionally omitted.
-// go-viper/mapstructure v2.5.0 is a map→struct decoder, not a general deep
-// copier; it cannot walk the circular Employee.ReportsTo *Employee /
-// Employee.Department.Manager *Employee cycle without a stack-overflow.
-
-// NOTE: BenchmarkHuanduGoClone_Deep is intentionally omitted.
-// huandu/go-clone v1.7.3 stack-overflows on the same circular-reference cycle.
-
-// NOTE: BenchmarkJSONRoundTrip_Deep is intentionally omitted.
-// json.Marshal loops infinitely on the circular Employee.ReportsTo *Employee pointer.
+// Libraries without a Deep benchmark here would kill the run; TestCycleProbe measures them.
 
 // ── Reused destination (field-by-field path with map and pointer fields) ─────
 
