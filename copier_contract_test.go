@@ -124,8 +124,8 @@ func TestCopy_MismatchedFieldTypes(t *testing.T) {
 	type Raw struct{ P unsafe.Pointer }
 
 	s := StrCode{Code: "old"}
-	if err := Copy(&s, &IntCode{Code: 65}); err != nil || s.Code != "A" {
-		t.Errorf("int to string: %+v, %v", s, err)
+	if err := Copy(&s, &IntCode{Code: 65}); !errors.Is(err, ErrTypeNonCopyable) || s.Code != "old" {
+		t.Errorf("int to string must be non-copyable: %+v, %v", s, err)
 	}
 	v := Int64s{Vals: []int64{9, 9, 9}}
 	if err := Copy(&v, &Ints{Vals: []int{1, 2}}); err != nil || !reflect.DeepEqual(v.Vals, []int64{1, 2}) {

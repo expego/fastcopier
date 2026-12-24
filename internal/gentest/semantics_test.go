@@ -47,14 +47,37 @@ func TestGeneratedMatchesReflection_CrossTypeRename(t *testing.T) {
 	}
 }
 
+// Merge bypasses generated copiers, so nested values of a generated type are merged field by field in both builds.
 func TestMergeOnRegisteredType(t *testing.T) {
-	dst := gentest.Simple{Name: "Alice", Age: 30, Email: "old@example.com"}
-	if err := fastcopier.Merge(&dst, &gentest.Simple{Email: "new@example.com"}); err != nil {
-		t.Fatal(err)
+	alice := func(email string) gentest.Simple { return gentest.Simple{Name: "Alice", Age: 30, Email: email} }
+	patch := gentest.Simple{Email: "new@example.com"}
+	tests := []struct {
+		name string
+		run  func() (any, error)
+		want any
+	}{
+		{"root", func() (any, error) {
+			dst := alice("old@example.com")
+			return dst, fastcopier.Merge(&dst, &patch)
+		}, alice("new@example.com")},
+		{"nested struct", func() (any, error) {
+			dst := gentest.Nested{ID: 1, Profile: alice("old@example.com")}
+			err := fastcopier.Merge(&dst, &gentest.Nested{Profile: patch})
+			return dst, err
+		}, gentest.Nested{ID: 1, Profile: alice("new@example.com")}},
+		{"slice of structs", func() (any, error) {
+			dst := gentest.Complex{Items: []gentest.Simple{alice("old@example.com")}}
+			err := fastcopier.Merge(&dst, &gentest.Complex{Items: []gentest.Simple{patch}})
+			return dst.Items, err
+		}, []gentest.Simple{alice("new@example.com")}},
 	}
-	want := gentest.Simple{Name: "Alice", Age: 30, Email: "new@example.com"}
-	if dst != want {
-		t.Errorf("Merge via registered copier lost merge semantics: dst = %+v, want %+v", dst, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.run()
+			if err != nil || mustJSON(t, got) != mustJSON(t, tt.want) {
+				t.Errorf("Merge = %s, %v; want %s", mustJSON(t, got), err, mustJSON(t, tt.want))
+			}
+		})
 	}
 }
 

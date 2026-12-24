@@ -377,3 +377,154 @@ func TestSelfCopyKeepsData(t *testing.T) {
 		})
 	}
 }
+
+type (
+	regID    int
+	regName  string
+	regStr   struct{ S string }
+	regAB    struct{ A, B int }
+	regABDTO struct{ A, B int }
+	regABReg struct{ A, B int } // has a registered copier, which Merge must bypass
+	regNest  struct{ X regAB }
+	regMixed struct {
+		A, B int
+		h    int
+	}
+	regOpaque struct{ a, b int }
+)
+
+// regCase runs a copy and returns what it produced; want is compared with reflect.DeepEqual unless wantE is set.
+type regCase struct {
+	name  string
+	run   func() (any, error)
+	want  any
+	wantE error
+}
+
+func runRegCases(t *testing.T, cases []regCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ClearCache()
+			got, err := tc.run()
+			if tc.wantE != nil {
+				if !errors.Is(err, tc.wantE) {
+					t.Fatalf("got %#v, %v; want errors.Is %v", got, err, tc.wantE)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, %v; want %#v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// copyOnto copies src into a dst that starts as dst and returns the result.
+func copyOnto[D, S any](dst D, src S, opts ...Option) (any, error) {
+	err := Copy(&dst, &src, opts...)
+	return dst, err
+}
+
+func mergeInto[D, S any](dst D, src S) (any, error) {
+	err := Merge(&dst, &src)
+	return dst, err
+}
+
+// Integer to string would follow reflect.Convert and yield a rune ("\x1e" for 30), so it is not copyable.
+func TestRegressionIntegerToStringIsNotCopyable(t *testing.T) {
+	ignore := WithIgnoreNonCopyableTypes(true)
+	n := 65
+	runRegCases(t, []regCase{
+		{name: "field int", run: func() (any, error) { return copyOnto(regStr{"old"}, struct{ S int }{30}) }, wantE: ErrTypeNonCopyable},
+		{name: "field int ignored keeps dst", run: func() (any, error) { return copyOnto(regStr{"old"}, struct{ S int }{30}, ignore) }, want: regStr{"old"}},
+		{name: "named int to named string", run: func() (any, error) {
+			return copyOnto(struct{ S regName }{}, struct{ S regID }{65})
+		}, wantE: ErrTypeNonCopyable},
+		{name: "uint8", run: func() (any, error) { return copyOnto(regStr{}, struct{ S uint8 }{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "int32 rune", run: func() (any, error) { return copyOnto(regStr{}, struct{ S rune }{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "uintptr", run: func() (any, error) { return copyOnto(regStr{}, struct{ S uintptr }{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "root", run: func() (any, error) { return copyOnto("", 65) }, wantE: ErrTypeNonCopyable},
+		{name: "pointer to value", run: func() (any, error) { return copyOnto(regStr{}, struct{ S *int }{&n}) }, wantE: ErrTypeNonCopyable},
+		{name: "value to pointer", run: func() (any, error) { return copyOnto(struct{ S *string }{}, struct{ S int }{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "slice elements", run: func() (any, error) { return copyOnto([]string(nil), []int{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "array elements", run: func() (any, error) { return copyOnto([1]string{}, [1]int{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "map values", run: func() (any, error) { return copyOnto(map[string]string(nil), map[string]int{"k": 65}) }, wantE: ErrTypeNonCopyable},
+		{name: "map keys", run: func() (any, error) { return copyOnto(map[string]int(nil), map[int]int{65: 1}) }, wantE: ErrTypeNonCopyable},
+		{name: "struct to map", run: func() (any, error) { return copyOnto(map[string]string(nil), struct{ S int }{65}) }, wantE: ErrTypeNonCopyable},
+		{name: "map to struct skips the value", run: func() (any, error) { return copyOnto(regStr{"old"}, map[string]int{"S": 65}) }, want: regStr{"old"}},
+		{name: "map to required field", run: func() (any, error) {
+			return copyOnto(struct {
+				S string `fastcopier:",required"`
+			}{}, map[string]int{"S": 65})
+		}, wantE: ErrTypeNonCopyable},
+		// Conversions that stay.
+		{name: "string to named string", run: func() (any, error) { return copyOnto(struct{ S regName }{}, regStr{"x"}) }, want: struct{ S regName }{"x"}},
+		{name: "named string to string", run: func() (any, error) { return copyOnto(regStr{}, struct{ S regName }{"x"}) }, want: regStr{"x"}},
+		{name: "string to bytes", run: func() (any, error) { return copyOnto(struct{ S []byte }{}, regStr{"hi"}) }, want: struct{ S []byte }{[]byte("hi")}},
+		{name: "string to runes", run: func() (any, error) { return copyOnto(struct{ S []rune }{}, regStr{"hé"}) }, want: struct{ S []rune }{[]rune("hé")}},
+		{name: "int to named int", run: func() (any, error) { return copyOnto(struct{ S regID }{}, struct{ S int }{7}) }, want: struct{ S regID }{7}},
+		{name: "int to float", run: func() (any, error) { return copyOnto(struct{ S float64 }{}, struct{ S int }{7}) }, want: struct{ S float64 }{7}},
+		{name: "int to any", run: func() (any, error) { return copyOnto(struct{ S any }{}, struct{ S int }{7}) }, want: struct{ S any }{7}},
+	})
+}
+
+// Merge overwrites only non-zero src fields at every depth, whether or not the nested types are the same.
+func TestRegressionMergeNestedSameType(t *testing.T) {
+	RegisterCopier(func(dst, _ *regABReg) error { *dst = regABReg{99, 99}; return nil })
+	t.Cleanup(ClearCache)
+	runRegCases(t, []regCase{
+		{name: "root", run: func() (any, error) { return mergeInto(regAB{5, 5}, regAB{A: 1}) }, want: regAB{1, 5}},
+		{name: "nested", run: func() (any, error) { return mergeInto(regNest{regAB{5, 5}}, regNest{regAB{A: 1}}) }, want: regNest{regAB{1, 5}}},
+		{name: "nested other type", run: func() (any, error) {
+			return mergeInto(struct{ X regABDTO }{regABDTO{5, 5}}, regNest{regAB{A: 1}})
+		}, want: struct{ X regABDTO }{regABDTO{1, 5}}},
+		{name: "two levels", run: func() (any, error) {
+			return mergeInto(struct{ Y regNest }{regNest{regAB{5, 5}}}, struct{ Y regNest }{regNest{regAB{A: 1}}})
+		}, want: struct{ Y regNest }{regNest{regAB{1, 5}}}},
+		{name: "WithSkipZeroFields", run: func() (any, error) {
+			return copyOnto(regNest{regAB{5, 5}}, regNest{regAB{A: 1}}, WithSkipZeroFields(true))
+		}, want: regNest{regAB{1, 5}}},
+		{name: "pointer", run: func() (any, error) {
+			d := struct{ X *regAB }{&regAB{5, 5}}
+			err := Merge(&d, &struct{ X *regAB }{&regAB{A: 1}})
+			return *d.X, err
+		}, want: regAB{1, 5}},
+		{name: "slice field", run: func() (any, error) {
+			return mergeInto(struct{ X []regAB }{[]regAB{{5, 5}}}, struct{ X []regAB }{[]regAB{{A: 1}}})
+		}, want: struct{ X []regAB }{[]regAB{{1, 5}}}},
+		{name: "slice field other type", run: func() (any, error) {
+			return mergeInto(struct{ X []regABDTO }{[]regABDTO{{5, 5}}}, struct{ X []regAB }{[]regAB{{A: 1}}})
+		}, want: struct{ X []regABDTO }{[]regABDTO{{1, 5}}}},
+		{name: "root slice", run: func() (any, error) { return mergeInto([]regAB{{5, 5}}, []regAB{{A: 1}}) }, want: []regAB{{1, 5}}},
+		{name: "array field", run: func() (any, error) {
+			return mergeInto(struct{ X [2]regAB }{[2]regAB{{5, 5}, {6, 6}}}, struct{ X [2]regAB }{[2]regAB{{A: 1}}})
+		}, want: struct{ X [2]regAB }{[2]regAB{{1, 5}, {6, 6}}}},
+		{name: "array field other type", run: func() (any, error) {
+			return mergeInto(struct{ X [2]regABDTO }{[2]regABDTO{{5, 5}, {6, 6}}}, struct{ X [2]regAB }{[2]regAB{{A: 1}}})
+		}, want: struct{ X [2]regABDTO }{[2]regABDTO{{1, 5}, {6, 6}}}},
+		// Array and map elements are not fields: they are replaced whole, as today.
+		{name: "array of ints", run: func() (any, error) {
+			return mergeInto(struct{ X [2]int }{[2]int{5, 5}}, struct{ X [2]int }{[2]int{1, 0}})
+		}, want: struct{ X [2]int }{[2]int{1, 0}}},
+		{name: "map value replaced", run: func() (any, error) {
+			return mergeInto(map[string]regAB{"k": {5, 5}}, map[string]regAB{"k": {A: 1}})
+		}, want: map[string]regAB{"k": {1, 0}}},
+		{name: "map to struct", run: func() (any, error) { return mergeInto(regNest{regAB{5, 5}}, map[string]regAB{"X": {A: 1}}) }, want: regNest{regAB{1, 5}}},
+		{name: "registered copier bypassed", run: func() (any, error) {
+			return mergeInto(struct{ X regABReg }{regABReg{5, 5}}, struct{ X regABReg }{regABReg{A: 1}})
+		}, want: struct{ X regABReg }{regABReg{1, 5}}},
+		// Unexported fields are not copied field by field, as at the root.
+		{name: "root with unexported field", run: func() (any, error) { return mergeInto(regMixed{5, 5, 5}, regMixed{A: 1, h: 9}) }, want: regMixed{1, 5, 5}},
+		{name: "nested with unexported field", run: func() (any, error) {
+			return mergeInto(struct{ X regMixed }{regMixed{5, 5, 5}}, struct{ X regMixed }{regMixed{A: 1, h: 9}})
+		}, want: struct{ X regMixed }{regMixed{1, 5, 5}}},
+		// A struct with only unexported fields is one value: copied whole when non-zero, kept when zero.
+		{name: "opaque non-zero", run: func() (any, error) {
+			return mergeInto(struct{ X regOpaque }{regOpaque{5, 5}}, struct{ X regOpaque }{regOpaque{a: 1}})
+		}, want: struct{ X regOpaque }{regOpaque{a: 1}}},
+		{name: "opaque zero", run: func() (any, error) {
+			return mergeInto(struct{ X regOpaque }{regOpaque{5, 5}}, struct{ X regOpaque }{})
+		}, want: struct{ X regOpaque }{regOpaque{5, 5}}},
+	})
+}
