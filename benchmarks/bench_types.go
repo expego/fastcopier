@@ -5,13 +5,9 @@ import (
 	"maps"
 )
 
-// ── Simple / Nested / Complex ─────────────────────────────────────────────────
-// These three types are the generator's primary targets.
-// fastcopier-gen emits CopyBenchSimpleToBenchSimple, CopyBenchNestedToBenchNested
-// and CopyBenchComplexToBenchComplex into bench_copy_gen.go.
+// Simple, Nested and Complex are the generator's targets (bench_copy_gen.go).
 
-// BenchSimple is a flat struct: all fields are scalars.
-// The generator emits a direct-assignment function (zero allocations).
+// BenchSimple is flat: the generator emits plain assignments.
 type BenchSimple struct {
 	Name   string
 	Age    int
@@ -20,8 +16,7 @@ type BenchSimple struct {
 	Active bool
 }
 
-// BenchNested contains a flat struct field plus two scalar slices.
-// The generator emits capacity-aware slice copies (builtin copy).
+// BenchNested has a flat struct and two scalar slices.
 type BenchNested struct {
 	ID      int
 	Profile BenchSimple
@@ -29,9 +24,7 @@ type BenchNested struct {
 	Scores  []int
 }
 
-// BenchComplex contains a nested struct, a slice of flat structs, and a flat map.
-// The generator emits: recursive call for Nested, builtin copy for Items (flat
-// slice), and a range loop for Metadata.
+// BenchComplex has a nested struct, a slice of flat structs and a flat map.
 type BenchComplex struct {
 	ID       int
 	Name     string
@@ -40,9 +33,7 @@ type BenchComplex struct {
 	Metadata map[string]string
 }
 
-// ── Deep (Organisation) ───────────────────────────────────────────────────────
-// These types have pointer fields and circular references; the generator does not
-// yet handle them.  They remain here so that the deep benchmarks still compile.
+// Deep (Organisation) types have pointers and cycles; the engine copies them.
 
 type Address struct {
 	Street  string

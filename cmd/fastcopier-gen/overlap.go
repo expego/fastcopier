@@ -253,11 +253,8 @@ func nestedWrites(dt, st types.Type, dstPath, srcPath string) map[string]string 
 	return out
 }
 
-// nestedResets returns statements that drop, before the value at dstPath is copied from srcPath by another
-// copier or the engine, each dst slice in it whose array may be shared with a slice outside that value: the
-// other copier checks only the slices it is given, so without this it would reuse the array and could write
-// into src. Its own checks are left to it. These checks have their own bound, so a struct with many outer
-// slices does not cost the nested slices their reuse; past it a slice is dropped without a check.
+// nestedResets drops, before another copier or the engine copies dstPath, each dst slice there whose array may be shared
+// with a slice outside it, since that copier checks only its own slices. Past their own bound, slices are dropped unchecked.
 func (p *overlapPlan) nestedResets(dt, st types.Type, dstPath, srcPath string) []string {
 	var out []string
 	if a, ok := dt.Underlying().(*types.Array); ok { // each element is copied on its own

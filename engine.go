@@ -56,15 +56,11 @@ func isFlatType(t reflect.Type) bool { return kindsIn(t)&^flatKinds == 0 }
 func needsAggTrack(t reflect.Type) bool { return kindsIn(t)&loopKinds != 0 }
 
 const (
-	// flagBit* are bit positions in Context.flags, which is part of every plan key; bits 0, 2, 4 and 6 are free.
+	// flagBit* are bit positions in Context.flags, which is part of every plan key.
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
-	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
-	// regular Copy plans.  Flat shortcuts must not assign structs whole when this
-	// flag is set, so that per-field zero checks are evaluated at runtime.
-	flagBitSkipZeroFields = 5
-	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
-	flagBitPreserveSharing = 7
+	flagBitSkipZeroFields         = 5 // flat shortcuts must not assign structs whole: zero checks are per field
+	flagBitPreserveSharing        = 7 // sharing plans bypass registered copiers
 )
 
 // defaultFlags is ctx.flags of an option-free call.
@@ -293,8 +289,7 @@ func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType && isOpaqueStruct(srcType) {
 		return defaultOpaquePlan, nil
 	}
-	// A flat type has no heap-allocated fields, so one Set is a correct deep copy.
-	// Merge, WithFields and tags decide per field, so they cannot use it.
+	// One Set deep-copies a flat type; Merge, WithFields and tags decide per field.
 	if dstType == srcType && ctx.plainFlat(srcType) &&
 		ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
 		ctx.fieldMask == nil &&

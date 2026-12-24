@@ -3,7 +3,5 @@
 // It is for generated code only and is not covered by the stability promise of package fastcopier:
 // regenerate generated files after upgrading.
 //
-// Removing or re-signing a function already breaks old generated files at compile time. For a change in
-// meaning that still compiles, add V2, emit it from fastcopier-gen and remove V1, so old files stop compiling
-// until they are regenerated; this also breaks dependencies that ship generated files.
+// A change in meaning that still compiles replaces V1 with a new V<n> constant, emitted by fastcopier-gen, so stale generated files stop compiling.
 package genrt

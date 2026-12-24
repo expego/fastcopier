@@ -9,19 +9,9 @@ import (
 	"github.com/expego/fastcopier/internal/fuzzref"
 )
 
-// Reference semantics (see internal/fuzzref): exported fields are deep-copied, unexported fields
-// travel with the whole struct and stay shared, all-unexported structs (time.Time) are values.
-//
-// Documented limits deliberately NOT asserted (README "Copy semantics"):
-//   - shared pointers are not preserved unless WithPreserveSharing(true);
-//   - a dst slice sharing memory with src is only de-aliased for slices reachable through struct
-//     values, so generated dst never shares a nested slice (rows of [][]T, map values, interface
-//     contents, slices inside array elements, slices inside different slice elements) with src
-//     or with another dst slice;
-//   - unexported pointers/slices/maps stay shared with src, so they are never mutated or
-//     checked for independence;
-//   - preserve-sharing covers pointers only: pointers into fields/elements of other values are
-//     never generated, and cycles are only built under WithPreserveSharing(true).
+// Reference semantics: internal/fuzzref. Not asserted, as documented limits (README "Copy semantics"): pointer sharing
+// and cycles without WithPreserveSharing, de-aliasing of slices not reached through struct values, and independence
+// of unexported references.
 
 // FzLeaf is a flat struct (bulk-copy path).
 type FzLeaf struct {

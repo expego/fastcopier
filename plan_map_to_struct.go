@@ -6,8 +6,6 @@ import (
 	"reflect"
 )
 
-// ── Map → Struct ──────────────────────────────────────────────────────────────
-
 // mapToStructPlan copies map[string]V → struct.
 type mapToStructPlan struct {
 	fields []mapField

@@ -10,8 +10,6 @@ type plan interface {
 	Copy(dst, src reflect.Value, ctx *Context) error
 }
 
-// ── Leaf plans ────────────────────────────────────────────────────────────────
-
 // skipPlan is a no-op that silently ignores non-copyable fields.
 type skipPlan struct{}
 
@@ -68,8 +66,6 @@ type chanPlan struct{}
 func (chanPlan) Copy(dst, src reflect.Value, _ *Context) error { dst.Set(src); return nil }
 
 var defaultChanPlan = chanPlan{}
-
-// ── Circular reference helper ─────────────────────────────────────────────────
 
 // maxPathDepth is how many in-progress values a Context tracks linearly before spilling to a map.
 const maxPathDepth = 16
@@ -176,8 +172,6 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 	}
 	ctx.memo[key] = dst
 }
-
-// ── Pointer plans ─────────────────────────────────────────────────────────────
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
@@ -349,8 +343,6 @@ func (ctx *Context) copyDetached(p plan, dst, src reflect.Value) error {
 	ctx.detached = outer
 	return err
 }
-
-// ── Interface plans ───────────────────────────────────────────────────────────
 
 // ifaceSrcPlan copies from an interface src to a concrete dst.
 type ifaceSrcPlan struct{}

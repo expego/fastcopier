@@ -29,7 +29,7 @@ type CircularRefPolicy int
 const (
 	// CircularRefError returns ErrCircularReference when a cycle is detected (default).
 	CircularRefError CircularRefPolicy = iota
-	// CircularRefSkip silently sets the back-pointer to nil instead of returning an error.
+	// CircularRefSkip silently zeroes the back-reference instead of returning an error.
 	CircularRefSkip
 )
 
@@ -47,17 +47,13 @@ type Context struct {
 	// CircularRef controls behaviour when a pointer cycle is detected (default: CircularRefError).
 	CircularRef CircularRefPolicy
 
-	// SkipZeroFields skips copying fields whose source value is the zero value for its type.
-	// When true, only non-zero source fields overwrite the destination — useful for PATCH semantics.
-	// Used by Merge; can also be set directly via WithSkipZeroFields.
+	// SkipZeroFields leaves dst fields alone where src is zero (PATCH semantics); Merge sets it.
 	SkipZeroFields bool
 
-	// PreserveSharing keeps dst's pointer graph isomorphic to src's: shared pointers stay shared
-	// and pointer cycles are rebuilt. Ignored under SkipZeroFields (Merge). See WithPreserveSharing.
+	// PreserveSharing keeps shared pointers shared and rebuilds cycles, except under SkipZeroFields (Merge).
 	PreserveSharing bool
 
-	// TagName overrides the struct tag key used for field configuration (default: "fastcopier").
-	// When empty, the global defaultTagName is used.
+	// TagName overrides the struct tag key for this call; empty means the package default.
 	TagName string
 
 	// fieldMask, when non-nil, restricts copying to only the named fields (matched by key after tag resolution).
@@ -124,9 +120,7 @@ func WithPreserveSharing(flag bool) Option {
 	return func(ctx *Context) { ctx.PreserveSharing = flag }
 }
 
-// Copy performs a deep copy from src into dst.
-// dst must be a non-nil pointer to a struct, slice, or map; src may be a value or pointer.
-// For the common []Src → []Dst conversion, see Map.
+// Copy deep-copies src, a value or pointer, into dst, a non-nil pointer.
 func Copy(dst, src any, options ...Option) error { return copyRoot(dst, src, options, false) }
 
 // copyRoot is Copy; with fresh, dst is known to be a zero value that src cannot reach.
@@ -208,8 +202,7 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 	return
 }
 
-// reset clears per-call state so the Context can be returned to the pool.
-// It resets ALL fields to their defaults so that no stale state leaks between calls.
+// reset restores option defaults and drops per-call references so the Context can be pooled.
 func (ctx *Context) reset() {
 	ctx.depth = 0
 	clear(ctx.deepPath)
@@ -254,9 +247,7 @@ func WithCircularReferencePolicy(p CircularRefPolicy) Option {
 	return func(ctx *Context) { ctx.CircularRef = p }
 }
 
-// WithTagName overrides the struct tag key used for field configuration for this copy operation.
-// When not set, the global defaultTagName ("fastcopier") is used.
-// Using a custom tag name bypasses the global plan cache to avoid cross-contamination.
+// WithTagName sets the struct tag key for this call, bypassing the global plan cache.
 func WithTagName(tag string) Option {
 	tag = strings.TrimSpace(tag) // once, here: the returned Option may be shared across goroutines
 	return func(ctx *Context) {
@@ -267,11 +258,7 @@ func WithTagName(tag string) Option {
 	}
 }
 
-// WithFields restricts copying to only the named fields (matched by key after tag resolution).
-//
-// WARNING: WithFields bypasses the global plan cache, so every call rebuilds its plan.
-// Do NOT use it in hot loops, and note that MustRegister cannot help: a plan restricted
-// to some fields is never cached, and Copy without this option copies all fields.
+// WithFields restricts copying to the named keys at every depth; it bypasses the plan cache, so keep it out of hot loops.
 func WithFields(fields ...string) Option {
 	return func(ctx *Context) {
 		if len(fields) == 0 {
@@ -285,16 +272,12 @@ func WithFields(fields ...string) Option {
 	}
 }
 
-// WithSkipZeroFields instructs Copy to skip any source field whose value is the zero
-// value for its type. Only non-zero fields overwrite the destination.
-// This is the PATCH semantics option — see also Merge.
+// WithSkipZeroFields copies only non-zero src fields (PATCH semantics, as in Merge).
 func WithSkipZeroFields(skip bool) Option {
 	return func(ctx *Context) { ctx.SkipZeroFields = skip }
 }
 
 // Clone returns a deep copy of src.
-// It is a generic convenience wrapper around Copy that eliminates the need to
-// pre-declare a destination variable and pass its address.
 func Clone[T any](src T, options ...Option) (T, error) {
 	if len(options) == 0 {
 		t := reflect.TypeFor[T]()
@@ -336,16 +319,7 @@ func cloneRegisteredCtx[T any](fn func(*T, *T, *Context) error, src T) (T, error
 	return box.dst, err
 }
 
-// Map converts a []Src slice into a []Dst slice by copying each element.
-// It is a generic convenience wrapper around Copy for the common []Src → []Dst
-// pattern, eliminating the need to pre-declare the destination slice.
-//
-// Options work as for Copy; WithFields, WithTagName and WithGlobalCache(false) bypass the
-// global plan cache, so the plan is rebuilt on each call.
-//
-// Example:
-//
-//	dtos, err := fastcopier.Map[UserEntity, UserDTO](entities)
+// Map copies a []Src into a new []Dst; options that bypass the plan cache rebuild the plan on each call.
 func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
 	var dst []Dst
 	if err := copyRoot(&dst, &src, options, true); err != nil {
@@ -354,18 +328,7 @@ func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
 	return dst, nil
 }
 
-// Merge copies only the non-zero fields of src into dst, leaving existing dst
-// values intact where the corresponding src field is zero.
-//
-// This implements PATCH semantics: only fields explicitly set in src overwrite dst.
-// It is equivalent to Copy with WithSkipZeroFields(true).
-//
-// Example:
-//
-//	existing := User{Name: "Alice", Age: 30, Email: "alice@example.com"}
-//	patch := User{Email: "new@example.com"} // only Email is non-zero
-//	fastcopier.Merge(&existing, &patch)
-//	// existing.Name == "Alice", existing.Age == 30, existing.Email == "new@example.com"
+// Merge copies only the non-zero fields of src into dst: Copy with WithSkipZeroFields(true).
 func Merge(dst, src any, options ...Option) error {
 	return Copy(dst, src, append(mergeOptions, options...)...)
 }
@@ -373,9 +336,7 @@ func Merge(dst, src any, options ...Option) error {
 // mergeOptions has no spare capacity, so append copies it; a plain Merge allocates nothing.
 var mergeOptions = []Option{WithSkipZeroFields(true)}
 
-// SetDefaultTagName changes the struct tag key used for field configuration.
-// It is safe to call at any time: it drops the cached plans, so
-// copies started afterwards use the new tag without ClearCache.
+// SetDefaultTagName changes the default struct tag key and drops cached plans; it is safe at any time.
 func SetDefaultTagName(tag string) {
 	tag = strings.TrimSpace(tag)
 	if tag == "" {
@@ -384,19 +345,7 @@ func SetDefaultTagName(tag string) {
 	resetPlansForTag(tag)
 }
 
-// MustRegister pre-builds and validates the copy plan for the given (dst, src) type
-// pair, panicking if the plan cannot be constructed. Call this in init() or main()
-// to catch field mapping errors at startup rather than at runtime.
-//
-// The plan is cached for later copies made with the same options. With WithFields,
-// WithTagName or WithGlobalCache(false) it is only validated, never cached.
-//
-// Example:
-//
-//	func init() {
-//	    fastcopier.MustRegister(&UserDTO{}, &UserEntity{})
-//	    fastcopier.MustRegister(&OrderDTO{}, &OrderEntity{})
-//	}
+// MustRegister builds and caches the plan for (dst, src), panicking if it fails; options that bypass the cache only validate it.
 func MustRegister(dst, src any, options ...Option) {
 	_, err := Inspect(dst, src, options...)
 	if err != nil {
@@ -404,19 +353,7 @@ func MustRegister(dst, src any, options ...Option) {
 	}
 }
 
-// MustRegisterWithFields validates that a copy plan restricted to the named fields
-// can be constructed for the given (dst, src) type pair, panicking if it cannot.
-// Call this in init() or main() to catch field mapping errors for partial-copy
-// operations at startup rather than at runtime.
-//
-// Note: because WithFields bypasses the global plan cache, callers still pay
-// plan-build cost on each Copy call that uses WithFields. Avoid it on hot paths.
-//
-// Example:
-//
-//	func init() {
-//	    fastcopier.MustRegisterWithFields(&UserDTO{}, &UserEntity{}, "Name", "Email")
-//	}
+// MustRegisterWithFields is MustRegister with WithFields: the plan is validated but never cached.
 func MustRegisterWithFields(dst, src any, fields ...string) {
 	_, err := Inspect(dst, src, WithFields(fields...))
 	if err != nil {
@@ -424,6 +361,5 @@ func MustRegisterWithFields(dst, src any, fields ...string) {
 	}
 }
 
-// ClearCache discards all cached copy plans. Useful in tests to force plan
-// rebuilds after changing options or tag names. Not needed in production.
+// ClearCache discards all cached copy plans.
 func ClearCache() { resetPlans() }

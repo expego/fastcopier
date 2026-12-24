@@ -12,11 +12,7 @@
 //
 //	//go:generate go tool fastcopier-gen -src=UserEntity -dst=UserDTO -out=copy_gen.go
 //
-// The generated file registers copy functions with fastcopier.RegisterCopier in
-// its init() so that fastcopier.Copy automatically routes to them.  Users who
-// do not want generated code simply skip go generate; the reflection engine
-// handles everything.  To exclude a generated file from a specific build, pass
-// -tags fastcopier_no_gen.
+// The generated file registers its copiers in init(), so fastcopier.Copy routes to them; -tags fastcopier_no_gen leaves them out.
 package main
 
 import (
@@ -177,8 +173,6 @@ func writeOutput(path string, out []byte) error {
 	return nil
 }
 
-// ── Package loading ───────────────────────────────────────────────────────────
-
 type pkgInfo struct {
 	name  string
 	path  string // as returned by types.Package.Path()
@@ -219,8 +213,6 @@ func lookupStruct(scope *types.Scope, name string) *types.Named {
 	return named
 }
 
-// ── Type model ────────────────────────────────────────────────────────────────
-
 type typePair struct {
 	Dst *types.Named
 	Src *types.Named
@@ -257,18 +249,12 @@ func structBehind(t types.Type) *types.Struct {
 	return st
 }
 
-// ── Type classification ───────────────────────────────────────────────────────
-
-// isFlatGoType mirrors the runtime isFlatType but operates on go/types.Type.
-// A type is flat when it contains no heap-allocated fields (no slices, maps,
-// pointers, interfaces, channels) — meaning direct assignment is a deep copy.
+// isFlatGoType mirrors the engine's isFlatType: plain assignment is a deep copy, and tagged fields are not flat.
 func isFlatGoType(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		// All basic types (bool, int*, uint*, float*, complex*, string) are flat.
 		return true
-	case *types.Signature:
-		// Function values are reference types but are treated as flat (same as reflect engine).
+	case *types.Signature: // shared, as in the engine
 		return true
 	case *types.Array:
 		return isFlatGoType(u.Elem())
@@ -284,12 +270,9 @@ func isFlatGoType(t types.Type) bool {
 		}
 		return true
 	default:
-		// Slice, Map, Pointer, Interface, Chan → not flat.
 		return false
 	}
 }
-
-// ── Code generation ───────────────────────────────────────────────────────────
 
 type genData struct {
 	PkgName string
@@ -381,7 +364,7 @@ func (g *generator) typeStr(t types.Type) string {
 // qualifier returns the name p is imported under, numbered when its own name is taken.
 func (g *generator) qualifier(p *types.Package) string {
 	if p.Path() == g.pkg.path {
-		return "" // same package — no qualifier needed
+		return ""
 	}
 	if i := strings.LastIndex("/"+p.Path()+"/", "/internal/"); i >= 0 && !strings.HasPrefix(g.pkg.path+"/", p.Path()[:i]) {
 		return p.Path() // not importable here: typeStr cannot evaluate a path
@@ -453,7 +436,6 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 
 	formatted, err := format.Source(buf.Bytes())
 	if err != nil {
-		// Return the unformatted source to help debug template issues.
 		return buf.Bytes(), fmt.Errorf("formatting generated code: %w\n--- unformatted ---\n%s", err, buf.String())
 	}
 	return formatted, nil
@@ -598,8 +580,6 @@ func needsAggTrack(t types.Type) bool {
 	return false
 }
 
-// ── Templates ─────────────────────────────────────────────────────────────────
-
 var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 	"ctxName": ctxName,
 }).Parse(generatedHeader + ` DO NOT EDIT.
@@ -645,8 +625,6 @@ func {{ctxName .FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}, c *fastcopier.C
 	return nil
 }
 {{end}}`))
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
 
 func splitComma(s string) []string {
 	var out []string

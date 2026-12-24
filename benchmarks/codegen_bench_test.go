@@ -1,28 +1,7 @@
-// Code-generator benchmarks
-//
-// This file benchmarks the functions produced by fastcopier-gen and compares
-// them with the reflection-based engine and the manual (hand-written) baseline.
-//
-// HOW TO READ THE RESULTS
-// ──────────────────────
-//   There are three tiers for each struct shape:
-//
-//   BenchmarkManual_*            – hand-written field assignments (absolute ceiling)
-//   BenchmarkGenerated_Via_Copy_* – fastcopier.Copy() routed to generated code via
-//                                   the customRegistry hook registered in init().
-//                                   Shows overhead of the sync.Map dispatch.
-//   BenchmarkGeneratedDirect_*   – direct call to CopyXToX (zero dispatch overhead,
-//                                   closest to manual).
-//
-//   To compare the pure reflection path (no generated code), run:
-//     go test -bench=. -tags fastcopier_no_gen -benchmem -benchtime=3s
-//
-//   The existing BenchmarkFastCopier_* benchmarks in benchmark_test.go will also
-//   route to the generated code when this file is compiled (same init() hook), so
-//   they represent the "drop-in" upgrade a user gets for free after running
-//   go generate.
-//
 //go:build !fastcopier_no_gen
+
+// Benchmarks for fastcopier-gen output: Manual_* is the ceiling, GeneratedDirect_* calls CopyXToX,
+// Generated_Via_Copy_* goes through fastcopier.Copy. Run with -tags fastcopier_no_gen for pure reflection.
 
 package benchmarks
 
@@ -34,9 +13,7 @@ import (
 
 // ── Simple Struct ─────────────────────────────────────────────────────────────
 
-// BenchmarkGenerated_Via_Copy_Simple shows the overhead of going through
-// fastcopier.Copy() when the generated function is registered.
-// Expected: slightly above BenchmarkGeneratedDirect_Simple (1 sync.Map lookup).
+// BenchmarkGenerated_Via_Copy_Simple measures Copy dispatching to the registered generated copier.
 func BenchmarkGenerated_Via_Copy_Simple(b *testing.B) {
 	src := BenchSimple{Name: "John Doe", Age: 30, Email: "john@example.com", Score: 95.5, Active: true}
 	var dst BenchSimple
@@ -125,8 +102,6 @@ func BenchmarkGenerated_Via_Copy_Complex(b *testing.B) {
 }
 
 // BenchmarkGeneratedDirect_Complex calls CopyBenchComplexToBenchComplex directly.
-// Items is a []BenchSimple (flat struct slice) so the generated code uses
-// builtin copy() — much cheaper than element-by-element reflection.
 func BenchmarkGeneratedDirect_Complex(b *testing.B) {
 	src := BenchComplex{
 		ID:   100,

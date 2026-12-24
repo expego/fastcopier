@@ -11,7 +11,7 @@ import (
 type slicePlan struct {
 	elem     plan
 	fresh    freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
-	bulkCopy bool          // true when items can be bulk-copied via reflect.Copy
+	bulkCopy bool          // elements are flat: one reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer
 	nested   bool          // dst's elements can hold src, so dst always gets a new array
 	keep     bool          // the copy can leave parts of dst's elements alone, so a new array starts with them
