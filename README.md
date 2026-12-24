@@ -81,7 +81,7 @@ func main() {
 ## Features
 
 - Struct to struct, slice, array and map copies, and between structs and `map[string]V`.
-- Conversion between compatible types, and between values and pointers (`int` to `*int`).
+- Conversion between compatible types (but not integer to `string`), and between values and pointers (`int` to `*int`).
 - [Struct tags](#struct-tags) and embedded struct promotion.
 - A plan is built once per type pair, cached, and looked up without locks; safe for concurrent use.
 - Flat, tag-free structs are assigned whole (`Clone` just returns the value); slices such as `[]int` or `[]string` are copied in bulk.
@@ -123,6 +123,7 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 
 - Exported fields are copied deeply. Channels and funcs are copied by reference.
 - Maps and pointers already in `dst` are replaced, never written through. Use `Merge` to keep existing `dst` data.
+- An integer is not copied to a `string` (Go would give the character with that code): `ErrTypeNonCopyable`, or skipped with `WithIgnoreNonCopyableTypes`.
 - Fields behind an unexported embedded pointer (`struct{ *inner }`) are not promoted and hide nothing.
 
 **Unexported fields** never panic.

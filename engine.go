@@ -24,6 +24,8 @@ var (
 		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128)
 	flatKinds = scalarKinds | kindsOf(reflect.Struct, reflect.Array)
 	loopKinds = kindsOf(reflect.Interface, reflect.Map, reflect.Slice)
+	intKinds  = kindsOf(reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr)
 
 	kindsCache sync.Map // reflect.Type -> kindSet
 )
@@ -240,7 +242,9 @@ func newScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType {
 		return defaultAssignPlan, nil
 	}
-	if srcType.ConvertibleTo(dstType) {
+	// reflect converts an integer to the string of that rune, which no caller means.
+	runeConv := dstType.Kind() == reflect.String && intKinds&(1<<srcType.Kind()) != 0
+	if srcType.ConvertibleTo(dstType) && !runeConv {
 		if dstType.Kind() == reflect.Interface && !ctx.plainFlat(srcType) {
 			return &ifaceDstPlan{}, nil
 		}

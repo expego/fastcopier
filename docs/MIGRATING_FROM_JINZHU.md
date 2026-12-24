@@ -122,6 +122,7 @@ Top-level zero fields are skipped by both. (`zero_skipped`)
 ### Types
 
 - **Incompatible fields.** jinzhu skips them without an error; fastcopier returns `ErrTypeNonCopyable`, possibly with `dst` partly written. (`incompatible_skipped`) `WithIgnoreNonCopyableTypes(true)` skips them. (`incompatible_ignored`)
+- **Integer to `string`.** jinzhu converts the number to the character with that code (65 becomes `"A"`); fastcopier returns `ErrTypeNonCopyable`. Register a copier. (`int_to_string`)
 - **`sql.NullString` to `string`** (and other `driver.Valuer` types) is an error in fastcopier. Register a copier. (`sql_valuer`)
 - **Struct to map, map to struct.** jinzhu does nothing and returns nil; fastcopier copies between structs and `map[string]V`, keyed by field name. Code that relied on the no-op will now get data. (`struct_to_map`, `map_to_struct`)
 - **Struct into a slice.** jinzhu appends it; fastcopier returns an error. Use `append` with `fastcopier.Clone`. (`struct_into_slice`)

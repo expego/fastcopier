@@ -139,6 +139,8 @@ func migValueCases() []migCase {
 			A string
 			B int
 		}{"a", 1}, fc: []fastcopier.Option{fastcopier.WithIgnoreNonCopyableTypes(true)}, wantJ: migAB{B: 1}, wantF: migAB{B: 1}},
+		{name: "int_to_string", dst: zero[migName](), src: struct{ Name int }{65},
+			wantJ: migName{"A"}, errF: fastcopier.ErrTypeNonCopyable},
 		{name: "sql_valuer", dst: zero[migName](), src: struct{ Name sql.NullString }{sql.NullString{String: "v", Valid: true}},
 			wantJ: migName{"v"}, errF: fastcopier.ErrTypeNonCopyable},
 	}

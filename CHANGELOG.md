@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Behaviour change: copying an integer to a `string` now returns `ErrTypeNonCopyable`** (or is skipped with `WithIgnoreNonCopyableTypes`). Before, `30` became the character `"\x1e"`. Map to struct skips such a value, or returns an error if the field is `required`.
+
 ## [0.2.0] - 2026-12-18
 
 **Generated files must be regenerated with v0.2.0:** upgrade the library and `fastcopier-gen` together, then run `go generate`. Map to struct now returns copier errors, so a copy that was skipped before can fail.
