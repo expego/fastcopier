@@ -60,8 +60,8 @@ const (
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
-	// regular Copy plans.  The flat-struct fast path must be skipped when this flag
-	// is set so that per-field zero checks are evaluated at runtime.
+	// regular Copy plans.  Flat shortcuts must not assign structs whole when this
+	// flag is set, so that per-field zero checks are evaluated at runtime.
 	flagBitSkipZeroFields = 5
 	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
 	flagBitPreserveSharing = 7
@@ -187,6 +187,11 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 		}
 	}
 	return true
+}
+
+// zeroCheckNeeded reports whether Merge must walk into t, as one Set would copy a struct's zero fields too.
+func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
+	return ctx.SkipZeroFields && kindsIn(t)&kindsOf(reflect.Struct) != 0
 }
 
 // newPlan builds the plan for one type pair.

@@ -104,6 +104,7 @@ A registered copier cannot see the guard, so `detachShared` first gives shared d
 
 When src and dst are the same type and nothing is skipped by tags, `Merge` or `WithFields`, `structPlan` copies whole (`assignWhole`):
 `Set` carries the unexported fields over, then every reference field of dst is cleared and deep-copied.
+Under `Merge`, nested struct fields and slice or array elements that hold a struct are not assigned or bulk-copied either (`zeroCheckNeeded`).
 `freshOK` and `dynFresh` mark a struct whose dst owns no arrays to reuse. Then `wholeFixup` sets dst to src and deep-copies only the reference fields, with no guard.
 `ctx.detached` says dst is new memory that src cannot reach, so slices and maps skip the link-after-fill step.
 

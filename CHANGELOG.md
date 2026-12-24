@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - **Behaviour change: copying an integer to a `string` now returns `ErrTypeNonCopyable`** (or is skipped with `WithIgnoreNonCopyableTypes`). Before, `30` became the character `"\x1e"`. Map to struct skips such a value, or returns an error if the field is `required`.
+- `Merge` and `WithSkipZeroFields` now skip zero fields in nested structs, slices and arrays of the same type as in `dst`. Before, those were assigned whole, so zero fields overwrote `dst`. Unexported fields of such nested structs are no longer copied either, as at the root.
 
 ## [0.2.0] - 2026-12-18
 

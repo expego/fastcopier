@@ -124,6 +124,7 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 - Exported fields are copied deeply. Channels and funcs are copied by reference.
 - Maps and pointers already in `dst` are replaced, never written through. Use `Merge` to keep existing `dst` data.
 - An integer is not copied to a `string` (Go would give the character with that code): `ErrTypeNonCopyable`, or skipped with `WithIgnoreNonCopyableTypes`.
+- `Merge` skips zero fields also in nested structs and in slice and array elements; map values are replaced whole.
 - Fields behind an unexported embedded pointer (`struct{ *inner }`) are not promoted and hide nothing.
 
 **Unexported fields** never panic.
