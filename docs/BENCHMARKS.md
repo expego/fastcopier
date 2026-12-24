@@ -21,9 +21,10 @@ go-deepcopy, deepcopier, mapstructure and go-clone to their latest versions.
 | FastCopier `Copy` | into dst | deep |
 | FastCopier `Clone` | new value | deep |
 | tiendc/go-deepcopy | into dst | deep |
+| jinzhu/copier with `Option{DeepCopy: true}` | into dst | deep on the Simple, Nested, Complex and upstream fixtures (`TestJinzhuDeepCopySharing`) |
 | huandu/go-clone, mohae/deepcopy, barkimedes/go-deepcopy, mitchellh/copystructure | new value | deep |
 | encoding/json round trip | into dst | deep (via serialization) |
-| jinzhu/copier, ulule/deepcopier, go-viper/mapstructure | into dst | **shallow**: slices and maps are shared with `src` |
+| jinzhu/copier (default), ulule/deepcopier, go-viper/mapstructure | into dst | **shallow**: slices and maps are shared with `src` |
 
 Shallow libraries skip the allocation work a deep copy must do, so their rows are not comparable
 with the deep ones.
@@ -66,7 +67,14 @@ The default copy expands every reference separately, so shared pointers become i
 `Manual` copies the shared manager once but each `Department` reference separately. The
 `WithPreserveSharing` rows keep the pointer graph of the source and are the ones to compare with
 `Manual`. Shallow libraries "succeed" only because they never recurse into the pointed-to structs.
-go-deepcopy and go-clone were re-checked against their pinned versions and still overflow the stack.
+`TestCycleProbe` copies the same struct with each library in a child process. With the pinned versions, and with
+go-clone v1.8.0 and mapstructure v2.6.0 (2026-12-24):
+
+| Library | Result on the cyclic struct |
+|---------|-----------------------------|
+| tiendc/go-deepcopy, huandu/go-clone `Clone`, jinzhu/copier `DeepCopy: true` | stack overflow |
+| encoding/json round trip | returns an error |
+| jinzhu/copier (default), ulule/deepcopier, go-viper/mapstructure | completes, `dst` shares memory with `src` |
 
 ## Code-Generation Tier (FastCopier-specific)
 
@@ -88,13 +96,13 @@ whole-value assignment is already faster.
 
 | Feature | FastCopier | go-deepcopy | go-clone | mapstructure | jinzhu/copier | ulule |
 |---------|:----------:|:-----------:|:--------:|:------------:|:-------------:|:-----:|
-| Circular reference detection | detects (error / skip) | crash | crash | crash | shallow | shallow |
-| True deep copy of pointers | yes | yes | yes | no | no | no |
+| Circular reference detection | detects (error / skip) | crash | crash | shallow | shallow (crash with `DeepCopy`) | shallow |
+| True deep copy of pointers | yes | yes | yes | no | only with `DeepCopy` | no |
 | Zero allocations into a reused `dst` (no pointers, maps or interfaces) | yes | no | no | no | no | no |
 | Flat struct fast path | yes | no | no | no | no | no |
 | Embedded struct promotion | yes | yes | yes | yes | yes | yes |
 | Struct tag support | yes | yes | skip and shallow copy only | yes | yes | yes |
 | Optional code generation | yes | no | no | no | no | no |
 
-The ratings are for default options and, for go-clone, for `Clone`. Not measured here: go-clone's `Slowly`, which
-handles cycles, and jinzhu/copier's `DeepCopy` option.
+The ratings are for default options unless noted and, for go-clone, for `Clone`. Not measured here: go-clone's
+`Slowly`, which handles cycles.

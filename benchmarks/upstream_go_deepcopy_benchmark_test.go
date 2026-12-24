@@ -190,6 +190,14 @@ func BenchmarkUpstreamSameType(b *testing.B) {
 			}
 		}
 	})
+	b.Run("JinzhuDeepCopy", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			var dst upstreamSameStruct
+			if err := copier.CopyWithOption(&dst, &upstreamSameSource, copier.Option{DeepCopy: true}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 	b.Run("ulule/deepcopier", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			var dst upstreamSameStruct
@@ -271,6 +279,14 @@ func BenchmarkUpstreamDifferentTypes(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			var dst upstreamDestinationStruct
 			if err := copier.Copy(&dst, &upstreamDifferentSource); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("JinzhuDeepCopy", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			var dst upstreamDestinationStruct
+			if err := copier.CopyWithOption(&dst, &upstreamDifferentSource, copier.Option{DeepCopy: true}); err != nil {
 				b.Fatal(err)
 			}
 		}
