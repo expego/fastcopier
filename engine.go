@@ -190,8 +190,9 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 }
 
 // zeroCheckNeeded reports whether Merge must walk into t, as one Set would copy a struct's zero fields too.
+// Not under WithFields: its mask applies at every depth and would skip t's inner fields.
 func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
-	return ctx.SkipZeroFields && kindsIn(t)&kindsOf(reflect.Struct) != 0
+	return ctx.SkipZeroFields && ctx.fieldMask == nil && kindsIn(t)&kindsOf(reflect.Struct) != 0
 }
 
 // newPlan builds the plan for one type pair.

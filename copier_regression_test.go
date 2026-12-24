@@ -426,8 +426,8 @@ func copyOnto[D, S any](dst D, src S, opts ...Option) (any, error) {
 	return dst, err
 }
 
-func mergeInto[D, S any](dst D, src S) (any, error) {
-	err := Merge(&dst, &src)
+func mergeInto[D, S any](dst D, src S, opts ...Option) (any, error) {
+	err := Merge(&dst, &src, opts...)
 	return dst, err
 }
 
@@ -526,5 +526,21 @@ func TestRegressionMergeNestedSameType(t *testing.T) {
 		{name: "opaque zero", run: func() (any, error) {
 			return mergeInto(struct{ X regOpaque }{regOpaque{5, 5}}, struct{ X regOpaque }{})
 		}, want: struct{ X regOpaque }{regOpaque{5, 5}}},
+	})
+}
+
+// WithFields masks keys at every depth, so nested same-type values under the mask are still copied whole, as in v0.2.0.
+func TestRegressionMergeWithFieldsNested(t *testing.T) {
+	type items struct{ Items []regAB }
+	runRegCases(t, []regCase{
+		{name: "nested struct", run: func() (any, error) {
+			return mergeInto(regNest{regAB{5, 5}}, regNest{regAB{A: 1}}, WithFields("X"))
+		}, want: regNest{regAB{1, 0}}},
+		{name: "slice of structs", run: func() (any, error) {
+			return mergeInto(items{[]regAB{{5, 5}}}, items{[]regAB{{A: 1}}}, WithFields("Items"))
+		}, want: items{[]regAB{{1, 0}}}},
+		{name: "unmasked field kept", run: func() (any, error) {
+			return mergeInto(struct{ X, Y regAB }{regAB{5, 5}, regAB{6, 6}}, struct{ X, Y regAB }{regAB{A: 1}, regAB{A: 2}}, WithFields("X"))
+		}, want: struct{ X, Y regAB }{regAB{1, 0}, regAB{6, 6}}},
 	})
 }

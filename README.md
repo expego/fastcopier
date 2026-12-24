@@ -154,6 +154,7 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 **Known limits**
 
 - **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions below.
+- `WithFields` matches names at every depth: a named struct field that holds slices, maps or pointers gets only the inner fields that are named too.
 - `Merge` between overlapping cyclic graphs can overflow the stack; a `map[*K]V` to `map[K]V` copy can panic for one unusual key shape. See [SECURITY.md](SECURITY.md).
 
 **`unsafe`** is imported only by `plan_table.go`, to read the address of a `reflect.Type` for the plan cache. `register.go` and `genrt/register.go` cast `reflect.Value.UnsafePointer` results to typed pointers to call copiers without boxing; copiers write to `dst` through them.
