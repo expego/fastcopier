@@ -334,8 +334,10 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, seen map[reflect.Typ
 	}
 
 	for field := range t.Fields() {
-		if v, ok := field.Tag.Lookup(tagName); ok && (!skipOnly || strings.Split(v, ",")[0] == "-") {
-			return true
+		if v, ok := field.Tag.Lookup(tagName); ok {
+			if name, _, _ := strings.Cut(v, ","); !skipOnly || name == "-" {
+				return true
+			}
 		}
 		if findTag(field.Type, tagName, skipOnly, seen) {
 			return true
@@ -348,10 +350,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	df, sf := dm.field, sm.field
 
 	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
-	if sf.Type == df.Type &&
-		ctx.plainFlat(sf.Type) &&
-		!ctx.zeroCheckNeeded(sf.Type) &&
-		!typeHasTag(sf.Type, p.tagName) {
+	if sf.Type == df.Type && ctx.plainCopy(sf.Type, p.tagName) {
 		return makeFieldPlan(dm, sm, nil), nil
 	}
 

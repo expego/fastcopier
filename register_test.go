@@ -16,7 +16,7 @@ type regSrc struct{ X, Y int }
 type regDst struct{ X, Y int }
 
 func TestRegisterCopier(t *testing.T) {
-	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[regDst](), srcType: reflectTypeOf[regSrc]()})
+	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[regDst](), srcType: reflect.TypeFor[regSrc]()})
 	refused, src, dst := errors.New("copy refused"), regSrc{X: 3, Y: 7}, regDst{}
 	RegisterCopier(func(*regDst, *regSrc) error { return refused })
 	for _, v := range []any{&src, &src, src} { // the first call builds the plan, the others find it cached
@@ -98,8 +98,8 @@ func BenchmarkRegisteredCopier(b *testing.B) {
 		return nil
 	})
 	defer customRegistry.Delete(customKey{
-		dstType: reflectTypeOf[bDst](),
-		srcType: reflectTypeOf[bSrc](),
+		dstType: reflect.TypeFor[bDst](),
+		srcType: reflect.TypeFor[bSrc](),
 	})
 
 	src := bSrc{A: 1, B: 2, C: 3}
@@ -108,10 +108,4 @@ func BenchmarkRegisteredCopier(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = Copy(&dst, &src)
 	}
-}
-
-// reflectTypeOf is a small helper to get reflect.Type without an instance.
-func reflectTypeOf[T any]() reflect.Type {
-	var zero T
-	return reflect.TypeOf(zero)
 }

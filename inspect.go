@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+// Values of FieldMapping.Action.
+const (
+	actionAssign   = "assign"
+	actionConvert  = "convert"
+	actionDeepCopy = "deep-copy"
+	actionSkip     = "skip"
+)
+
 // FieldMapping describes how a single field will be copied from source to destination.
 type FieldMapping struct {
 	// SrcField is the source struct field name (after tag resolution).
@@ -77,13 +85,13 @@ func inspectPlan(pl plan, ip *InspectPlan, srcType, dstType reflect.Type) {
 	case *structPlan:
 		inspectStructPlan(p, ip, srcType, dstType)
 	case assignPlan, opaquePlan:
-		ip.addWhole(srcType, dstType, "assign")
+		ip.addWhole(srcType, dstType, actionAssign)
 	case convertPlan:
-		ip.addWhole(srcType, dstType, "convert")
+		ip.addWhole(srcType, dstType, actionConvert)
 	case *slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
-		ip.addWhole(srcType, dstType, "deep-copy")
+		ip.addWhole(srcType, dstType, actionDeepCopy)
 	case skipPlan:
-		ip.addWhole(srcType, dstType, "skip")
+		ip.addWhole(srcType, dstType, actionSkip)
 	case *ptrPlan:
 		inspectPlan(p.elem, ip, srcType.Elem(), dstType.Elem())
 	case *derefPlan:
@@ -126,18 +134,18 @@ func classifyPlan(p plan, srcType reflect.Type) string {
 	if p == nil {
 		// A nil elem is a direct Set; a struct field still reports deep-copy.
 		if srcType.Kind() == reflect.Struct {
-			return "deep-copy"
+			return actionDeepCopy
 		}
-		return "assign"
+		return actionAssign
 	}
 	switch p.(type) {
 	case assignPlan:
-		return "assign"
+		return actionAssign
 	case convertPlan:
-		return "convert"
+		return actionConvert
 	case skipPlan:
-		return "skip"
+		return actionSkip
 	default:
-		return "deep-copy"
+		return actionDeepCopy
 	}
 }

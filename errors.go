@@ -50,7 +50,7 @@ func (e *CopyError) Unwrap() error { return e.Err }
 
 // newCopyError constructs a CopyError for a type-level failure (no field context).
 func newCopyError(err error, srcType, dstType reflect.Type) *CopyError {
-	return &CopyError{Err: err, SrcType: srcType.String(), DstType: dstType.String()}
+	return newFieldCopyError(err, srcType, dstType, "", "")
 }
 
 // newFieldCopyError constructs a CopyError with field-level context.

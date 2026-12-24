@@ -91,10 +91,9 @@ type Context struct {
 }
 
 func newContext() *Context {
-	return &Context{
-		CopyBetweenPtrAndValue: true,
-		UseGlobalCache:         true,
-	}
+	ctx := new(Context)
+	ctx.reset()
+	return ctx
 }
 
 // Option is a configuration function for Copy.
@@ -347,17 +346,17 @@ func SetDefaultTagName(tag string) {
 
 // MustRegister builds and caches the plan for (dst, src), panicking if it fails; options that bypass the cache only validate it.
 func MustRegister(dst, src any, options ...Option) {
-	_, err := Inspect(dst, src, options...)
-	if err != nil {
-		panic(fmt.Sprintf("fastcopier.MustRegister: %v", err))
-	}
+	mustRegister("MustRegister", dst, src, options...)
 }
 
 // MustRegisterWithFields is MustRegister with WithFields: the plan is validated but never cached.
 func MustRegisterWithFields(dst, src any, fields ...string) {
-	_, err := Inspect(dst, src, WithFields(fields...))
-	if err != nil {
-		panic(fmt.Sprintf("fastcopier.MustRegisterWithFields: %v", err))
+	mustRegister("MustRegisterWithFields", dst, src, WithFields(fields...))
+}
+
+func mustRegister(name string, dst, src any, options ...Option) {
+	if _, err := Inspect(dst, src, options...); err != nil {
+		panic(fmt.Sprintf("fastcopier.%s: %v", name, err))
 	}
 }
 

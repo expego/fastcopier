@@ -5,6 +5,8 @@ import (
 	"reflect"
 )
 
+var strType = reflect.TypeFor[string]()
+
 // structToMapPlan copies struct → map[string]V into a fresh map; only Merge keeps existing dst entries.
 type structToMapPlan struct {
 	fields []mapEntry

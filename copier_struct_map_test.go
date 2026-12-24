@@ -170,7 +170,7 @@ func TestMapToStruct_FailedEntry(t *testing.T) {
 	}
 	var fail error
 	RegisterCopier(func(_, _ *m2sVal) error { return &m2sErr{fail} })
-	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[m2sVal](), srcType: reflectTypeOf[m2sVal]()})
+	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[m2sVal](), srcType: reflect.TypeFor[m2sVal]()})
 	errDB, v := errors.New("db down"), m2sVal{1}
 	for name, tt := range map[string]struct {
 		key       string
