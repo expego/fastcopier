@@ -5,10 +5,10 @@
 [![codecov](https://codecov.io/gh/expego/fastcopier/graph/badge.svg)](https://codecov.io/gh/expego/fastcopier)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-FastCopier is a deep-copy library for Go. It copies into an existing value, clones, maps one type to another (`[]Entity` to `[]DTO`) and merges PATCH-style. It detects reference cycles instead of overflowing the stack, works by reflection out of the box, and can use generated code for hot paths.
+FastCopier is a deep-copy library for Go: copy into an existing value, clone, map one type to another (`[]Entity` to `[]DTO`) or merge PATCH-style.
 
 - **Deep by default:** slices, maps and pointers in exported fields are not shared with the source ([rules and exceptions](#copy-semantics)).
-- **Few allocations:** none on repeated copies into a reused `dst` for structs and slices without pointers, maps or interfaces, when the `dst` slices [can be reused](#copy-semantics).
+- **Few allocations:** none on repeated copies into a reused `dst` for structs and slices without pointers, maps or interfaces, when the `dst` slices [can be reused](#copy-semantics); pointers and maps are allocated on every call.
 - **Cycle-safe:** return an error, cut the cycle, or rebuild it.
 - **Checkable mappings:** `Inspect` and `MustRegister` catch problems at startup.
 - **No dependencies:** the root module needs only the standard library.
@@ -81,41 +81,10 @@ func main() {
 ## Features
 
 - Struct to struct, slice, array and map copies, and between structs and `map[string]V`.
-- Conversion between compatible types (but not integer to `string`), and between values and pointers (`int` to `*int`).
-- [Struct tags](#struct-tags) and embedded struct promotion.
+- Conversion between compatible types, and between values and pointers (`int` to `*int`).
 - A plan is built once per type pair, cached, and looked up without locks; safe for concurrent use.
 - Flat, tag-free structs are assigned whole (`Clone` just returns the value); slices such as `[]int` or `[]string` are copied in bulk.
 - `RegisterCopier` plugs in a hand-written copy function for any type pair; [`fastcopier-gen`](#code-generation) writes them for you.
-
-### Check mappings at startup
-
-`MustRegister` builds the plan and panics if field types do not fit or a `required` field has no match. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
-
-```go
-func init() {
-	fastcopier.MustRegister(&UserDTO{}, &User{})
-}
-
-func audit() {
-	plan, err := fastcopier.Inspect(&UserDTO{}, &User{})
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Print(plan) // copied fields, then "skipped (no dst match): [Email]"
-}
-```
-
-A type pair with a registered or generated copier lists no fields.
-
-### Errors
-
-Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved:
-
-```go
-if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
-	fmt.Println(ce.SrcType, ce.DstType, ce.SrcField, ce.Err)
-}
-```
 
 ## Copy semantics
 
@@ -155,10 +124,10 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 **Known limits**
 
 - **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions below.
-- `WithFields` matches names at every depth: a named struct field that holds slices, maps or pointers gets only the inner fields that are named too.
+- `WithFields` matches names at every depth: a nested struct gets only the inner fields that are named too. One exception is copied whole: a struct held by value (a field, slice element or array element), of the same type on both sides, with no tags, slices, maps, pointers, interfaces or channels.
 - `Merge` between overlapping cyclic graphs can overflow the stack; a `map[*K]V` to `map[K]V` copy can panic for one unusual key shape. See [SECURITY.md](SECURITY.md).
 
-**`unsafe`** is imported only by `plan_table.go`, to read the address of a `reflect.Type` for the plan cache. `register.go` and `genrt/register.go` cast `reflect.Value.UnsafePointer` results to typed pointers to call copiers without boxing; copiers write to `dst` through them.
+**`unsafe`** is imported in one place, to key the plan cache; see [SECURITY.md](SECURITY.md#scope).
 
 <details>
 <summary><b>Edge-case details</b></summary>
@@ -208,13 +177,43 @@ type Source struct {
 
 Add `,required` to fail when a field cannot be copied. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
 
-The default tag key is `fastcopier`, not `copier`, to avoid silent conflicts when `jinzhu/copier` is also present. To keep using `copier` tags, call `fastcopier.SetDefaultTagName("copier")` once at startup. Moving from `jinzhu/copier`? See [docs/MIGRATING_FROM_JINZHU.md](docs/MIGRATING_FROM_JINZHU.md) for the option and tag mapping and the behaviour differences.
+The default tag key is `fastcopier`, so it does not clash with `jinzhu/copier` tags. To reuse those, call `fastcopier.SetDefaultTagName("copier")` once at startup; see [Migrating from jinzhu/copier](docs/MIGRATING_FROM_JINZHU.md).
 
 ### Embedded structs
 
 Embedded fields are promoted, so `struct{ Base; Email string }` fills `ID`, `Name` and `Email` of a flat struct. Keys follow Go's selector rules: the shallowest field with a key wins, and when two embedded structs at the same depth promote the same key, neither is copied. As in `encoding/json`, the key is the tag name if there is one, and at the same depth a renamed field beats a plain one. A field tagged `fastcopier:"-"` hides nothing.
 
 An embedded struct is also a key itself. If both sides have that key, it is copied whole first. Promoted fields are then copied only where that did not already fill them, so `struct{ Base }` fills both fields of `struct{ Base Base; ID int }`. Maps have no key for an embedded struct, only for its fields.
+
+## Check mappings at startup
+
+`MustRegister` builds the plan and panics if field types do not fit or a `required` field has no match. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
+
+```go
+func init() {
+	fastcopier.MustRegister(&UserDTO{}, &User{})
+}
+
+func audit() {
+	plan, err := fastcopier.Inspect(&UserDTO{}, &User{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(plan) // copied fields, then "skipped (no dst match): [Email]"
+}
+```
+
+A type pair with a registered or generated copier lists no fields.
+
+## Errors
+
+Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved:
+
+```go
+if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
+	fmt.Println(ce.SrcType, ce.DstType, ce.SrcField, ce.Err)
+}
+```
 
 ## Code generation
 
@@ -236,9 +235,7 @@ Generated files that register a copier import `github.com/expego/fastcopier/genr
 
 ## Performance
 
-Compared with other libraries:
-
-- On a pointer cycle, `tiendc/go-deepcopy`, `huandu/go-clone` and `jinzhu/copier` with `DeepCopy: true` overflow the stack; CI re-checks this on every run (Deep table below, with versions). FastCopier returns an error, cuts the cycle or rebuilds it.
+- On a pointer cycle, `tiendc/go-deepcopy`, `huandu/go-clone` and `jinzhu/copier` with `DeepCopy: true` overflow the stack; CI re-checks this on every run (see the Deep table below). FastCopier returns an error, cuts the cycle or rebuilds it.
 - `jinzhu/copier` (with its default options) and `ulule/deepcopier` return slices and maps that share memory with `src`. FastCopier copies them.
 - On repeated copies into one `dst`, FastCopier allocates nothing for the Simple and Nested structs below; go-deepcopy allocates for both.
 
@@ -335,7 +332,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including t
 
 ## Stability
 
-FastCopier is pre-1.0 (v0.x): any release can change behaviour, so read the [CHANGELOG](CHANGELOG.md) before upgrading. Security fixes go into the latest release and `master`; see [SECURITY.md](SECURITY.md).
+FastCopier is pre-1.0 (v0.x): any release can change behaviour, so read the [CHANGELOG](CHANGELOG.md) before upgrading. Security policy: [SECURITY.md](SECURITY.md).
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how the engine works; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to help.
 

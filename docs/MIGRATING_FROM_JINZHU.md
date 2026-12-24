@@ -8,7 +8,7 @@ The comparisons are against jinzhu/copier v0.4.0. Test names refer to `TestJinzh
 
 Reasons to switch:
 
-- **Deep copies by default.** jinzhu is shallow by default, a design choice that avoids copying what you only read; `DeepCopy: true` opts in. fastcopier never shares exported slices, maps or pointers with the source.
+- **Deep copies by default.** jinzhu is shallow unless you set `DeepCopy: true`; fastcopier never shares exported slices, maps or pointers with the source.
 - **Cycles return an error** (or are cut or rebuilt).
 - **Mismatches are reported.** Incompatible field types return an error, and `Inspect` shows what a mapping copies.
 - **Speed and allocations.** See the [benchmarks in the README](../README.md#performance).
@@ -66,8 +66,8 @@ err := fastcopier.Copy(&dst, &src)
 | `CopyWithOption(..., Option{DeepCopy: true})` | `fastcopier.Copy(&dst, &src)` |
 | `Option{IgnoreEmpty: true}` | `fastcopier.Merge(&dst, &src)` or `WithSkipZeroFields(true)` |
 | `Option{CaseSensitive: true}` | always case-sensitive |
-| `Option{Converters: ...}` | `fastcopier.RegisterCopier` (global, per type pair) |
-| `Option{FieldNameMapping: ...}` | struct tags |
+| `Option{Converters: ...}` | `fastcopier.RegisterCopier` (global, per type pair) (`converter`) |
+| `Option{FieldNameMapping: ...}` | struct tags (`field_name_mapping`) |
 | `copier:"Name"` | `fastcopier:"Name"`, or `copier:"Name"` with the tag key set |
 | `copier:"-"` | `fastcopier:"-"` (works on `src` too) |
 | `copier:"must"` | `fastcopier:",required"` (checks the mapping, not the value) |
@@ -106,8 +106,7 @@ A registered copier applies to that pair everywhere in the process. `Merge`, `Wi
 
 - **Nil pointer into a value.** jinzhu keeps the `dst` value; fastcopier's `Copy` zeroes it. (`nil_pointer_to_value`)
 - **`Merge` and maps.** `Merge` adds `src` keys to the `dst` map; `IgnoreEmpty` with a shallow copy replaces the map. (`merge_map`)
-- **`Merge` and nested structs of different types.** When the two types have the same fields, jinzhu converts the struct whole, so zero fields overwrite `dst` even with `IgnoreEmpty`; `Merge` keeps them. (`zero_skipped_nested_other_type`)
-- **`Merge` and nested structs of one type.** jinzhu assigns a non-zero nested struct of plain fields as a whole, so its zero fields overwrite `dst`; `Merge` keeps them. (`zero_skipped_nested_same_type`)
+- **`Merge` and nested structs.** With `IgnoreEmpty`, jinzhu assigns a non-zero nested struct whole (same type with plain fields, or two types with the same fields), so its zero fields overwrite `dst`; `Merge` keeps them. (`zero_skipped_nested_same_type`, `zero_skipped_nested_other_type`)
 
 Top-level zero fields are skipped by both. (`zero_skipped`)
 
@@ -116,8 +115,6 @@ Top-level zero fields are skipped by both. (`zero_skipped`)
 - **Case.** jinzhu matches `UserID` to `UserId` unless `CaseSensitive` is set; fastcopier does not. Add a tag. (`case_folded`, `case_sensitive`)
 - **Methods.** jinzhu fills a `dst` field from a `src` method of that name; fastcopier copies fields only. (`src_method`)
 - **Setters.** jinzhu passes a `src` field to a `dst` method of that name; fastcopier does not. (`dst_setter`)
-- **`FieldNameMapping`** has no option in fastcopier. (`field_name_mapping`)
-- **Converters** become `RegisterCopier`. (`converter`)
 
 ### Types
 
@@ -144,7 +141,7 @@ Values and pointers convert both ways in both libraries. (`value_to_pointer`, `p
 
 On a self-referencing value, jinzhu's default copy returns a `dst` that points back into `src`; fastcopier returns `ErrCircularReference`. (`cycle`) To keep the shape instead, use `WithPreserveSharing(true)`, or `WithCircularReferencePolicy(CircularRefSkip)` to cut the back-reference.
 
-With `DeepCopy: true`, jinzhu overflows the stack on a cycle, which cannot be recovered. `TestCycleProbe` in [`benchmarks/cycle_probe_test.go`](../benchmarks/cycle_probe_test.go) records this in a child process.
+With `DeepCopy: true`, jinzhu overflows the stack on a cycle, which cannot be recovered ([measured](../benchmarks/cycle_probe_test.go)).
 
 ## Checklist
 

@@ -1,32 +1,6 @@
 # Contributing to FastCopier
 
-## Project Structure
-
-```
-fastcopier/
-├── fastcopier.go         # Public API: Copy, Clone, Map, Merge, MustRegister, options
-├── engine.go             # Plan resolution, building and choice (newPlan), flat checks
-├── plan_table.go         # Plan table with lock-free reads, plan keys
-├── plans.go              # Leaf, pointer and interface plans, cycle path, sharing memo
-├── plan_typed.go         # Native copiers for common flat slice and map types
-├── slice_guard.go        # Overlap guard for dst slice reuse
-├── plan_struct.go        # structPlan: struct to struct, field by field or whole
-├── plan_slice.go         # slicePlan: slice/array copy with bulk-copy fast path
-├── plan_map.go           # mapPlan: map to map
-├── plan_struct_to_map.go # structToMapPlan: struct to map[string]V
-├── plan_map_to_struct.go # mapToStructPlan: map[string]V to struct
-├── fields.go             # Struct field parsing, tags, embedded structs
-├── inspect.go            # Inspect / InspectPlan
-├── register.go           # RegisterCopier and RegisterTaggedCopier
-├── bridge.go             # Hooks that hand the unexported engine to genrt
-├── errors.go             # Sentinel errors and CopyError
-├── genrt/                # Runtime for generated code (context, cycle tracking, overlap checks, copy helpers)
-├── cmd/fastcopier-gen/   # Optional CLI code generator (separate Go module)
-├── benchmarks/           # Competitor benchmarks (separate Go module)
-├── internal/genbridge/   # Hook variables linking package fastcopier to genrt
-├── internal/gentest/     # Generated-code fixtures and parity tests
-└── internal/fuzzref/     # Reference deep copy for differential fuzzing
-```
+File layout: [ARCHITECTURE.md](ARCHITECTURE.md#files).
 
 ## Setup and Commands
 
@@ -44,17 +18,6 @@ go test -cover ./...
 
 cd cmd/fastcopier-gen && go test ./...   # code generator, a separate module
 ```
-
-The benchmarks against other libraries are also a separate module. Add `-tags fastcopier_no_gen` to measure the
-reflection engine alone:
-
-```bash
-cd benchmarks
-go test -run='^$' -bench=. -benchmem -benchtime=3s
-```
-
-CI regenerates the README tables from this output (`scripts/update-readme.py`), so do not edit them by hand.
-`docs/BENCHMARKS.md` is a dated snapshot.
 
 ## Guidelines
 
@@ -90,10 +53,13 @@ cd benchmarks
 go test -run='^$' -bench='BenchmarkFastCopier|BenchmarkClone' -benchmem -benchtime=1s -count=5
 ```
 
+Add `-tags fastcopier_no_gen` to measure the reflection engine alone. CI regenerates the README tables
+(`scripts/update-readme.py`), so do not edit them by hand; `docs/BENCHMARKS.md` is a dated snapshot.
+
 ## Pull Requests
 
-Branch from `master`. Before you open the pull request, run `go vet`, the tests with and without
-`-tags fastcopier_no_gen`, and the generator's tests if you changed it. Say what the change does and why.
+Branch from `master`. Before you open the pull request, run the [commands above](#setup-and-commands). Say what the
+change does and why.
 
 ## Reporting Bugs
 
