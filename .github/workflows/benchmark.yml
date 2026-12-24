@@ -64,6 +64,12 @@ jobs:
             -tags fastcopier_no_gen -benchmem -benchtime=3s -count=1 \
             | tee benchmark_results_nogen.txt
 
+      - name: Probe cycle handling and record library versions
+        working-directory: benchmarks
+        run: |
+          CYCLE_PROBE_OUT=cycle_probe.json go test -run='^TestCycleProbe$' -count=1 -v
+          go list -m -f '{{.Path}} {{.Version}}' all > versions.txt
+
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
         with:
@@ -71,6 +77,8 @@ jobs:
           path: |
             benchmarks/benchmark_results.txt
             benchmarks/benchmark_results_nogen.txt
+            benchmarks/cycle_probe.json
+            benchmarks/versions.txt
           retention-days: 90
 
       - name: Update README with benchmark results
