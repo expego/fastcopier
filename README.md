@@ -144,6 +144,7 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 - A `dst` slice with enough capacity is overwritten in place, so other references to its array see the new contents.
 - It gets a new array if it shares memory with a slice or array field of the `src` struct (`dst.F = src.Arr[:0]`) or with another one of the `dst` struct, nested structs included. Some sharing is not detected (see details below).
 - Recursive types (`type Node struct{ Kids []Node }`) always get new arrays, also for slices inside the elements. `Merge` copies the old elements over first.
+- `Merge` keeps the old values of `dst` elements only when the array is reused; in a new array, zero `src` fields stay zero.
 
 **Registered and generated copiers**
 

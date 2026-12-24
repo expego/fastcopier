@@ -544,3 +544,16 @@ func TestRegressionMergeWithFieldsNested(t *testing.T) {
 		}, want: struct{ X, Y regAB }{regAB{1, 0}, regAB{6, 6}}},
 	})
 }
+
+// Merge keeps dst's slice elements only when dst's array is large enough to be reused.
+func TestRegressionMergeSliceCapacity(t *testing.T) {
+	src := []regAB{{A: 9}, {A: 8}}
+	runRegCases(t, []regCase{
+		{name: "cap fits", run: func() (any, error) {
+			return mergeInto(append(make([]regAB, 0, 2), regAB{1, 2}), src)
+		}, want: []regAB{{9, 2}, {8, 0}}},
+		{name: "cap too small", run: func() (any, error) {
+			return mergeInto([]regAB{{1, 2}}, src)
+		}, want: []regAB{{9, 0}, {8, 0}}},
+	})
+}
