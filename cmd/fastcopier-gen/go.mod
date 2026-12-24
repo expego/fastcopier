@@ -6,7 +6,7 @@ go 1.27
 // loading, plus the Go standard library (go/parser, go/types, etc.).
 
 require (
-	github.com/expego/fastcopier v0.2.0
+	github.com/expego/fastcopier v0.2.1
 	golang.org/x/tools v0.54.0
 )
 
