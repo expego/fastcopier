@@ -355,6 +355,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
 	if sf.Type == df.Type &&
 		ctx.plainFlat(sf.Type) &&
+		!ctx.zeroCheckNeeded(sf.Type) &&
 		!typeHasTag(sf.Type, p.tagName) {
 		return makeFieldPlan(dm, sm, nil), nil
 	}

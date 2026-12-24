@@ -81,7 +81,7 @@ func main() {
 ## Features
 
 - Struct to struct, slice, array and map copies, and between structs and `map[string]V`.
-- Conversion between compatible types, and between values and pointers (`int` to `*int`).
+- Conversion between compatible types (but not integer to `string`), and between values and pointers (`int` to `*int`).
 - [Struct tags](#struct-tags) and embedded struct promotion.
 - A plan is built once per type pair, cached, and looked up without locks; safe for concurrent use.
 - Flat, tag-free structs are assigned whole (`Clone` just returns the value); slices such as `[]int` or `[]string` are copied in bulk.
@@ -123,6 +123,8 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 
 - Exported fields are copied deeply. Channels and funcs are copied by reference.
 - Maps and pointers already in `dst` are replaced, never written through. Use `Merge` to keep existing `dst` data.
+- An integer is not copied to a `string` (Go would give the character with that code): `ErrTypeNonCopyable`, or skipped with `WithIgnoreNonCopyableTypes`.
+- `Merge` skips zero fields also in nested structs and in slice and array elements; map values are replaced whole.
 - Fields behind an unexported embedded pointer (`struct{ *inner }`) are not promoted and hide nothing.
 
 **Unexported fields** never panic.
@@ -142,6 +144,7 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 - A `dst` slice with enough capacity is overwritten in place, so other references to its array see the new contents.
 - It gets a new array if it shares memory with a slice or array field of the `src` struct (`dst.F = src.Arr[:0]`) or with another one of the `dst` struct, nested structs included. Some sharing is not detected (see details below).
 - Recursive types (`type Node struct{ Kids []Node }`) always get new arrays, also for slices inside the elements. `Merge` copies the old elements over first.
+- `Merge` keeps the old values of `dst` elements only when the array is reused; in a new array, zero `src` fields stay zero.
 
 **Registered and generated copiers**
 
@@ -152,6 +155,7 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 **Known limits**
 
 - **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions below.
+- `WithFields` matches names at every depth: a named struct field that holds slices, maps or pointers gets only the inner fields that are named too.
 - `Merge` between overlapping cyclic graphs can overflow the stack; a `map[*K]V` to `map[K]V` copy can panic for one unusual key shape. See [SECURITY.md](SECURITY.md).
 
 **`unsafe`** is imported only by `plan_table.go`, to read the address of a `reflect.Type` for the plan cache. `register.go` and `genrt/register.go` cast `reflect.Value.UnsafePointer` results to typed pointers to call copiers without boxing; copiers write to `dst` through them.

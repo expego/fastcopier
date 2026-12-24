@@ -24,6 +24,8 @@ var (
 		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128)
 	flatKinds = scalarKinds | kindsOf(reflect.Struct, reflect.Array)
 	loopKinds = kindsOf(reflect.Interface, reflect.Map, reflect.Slice)
+	intKinds  = kindsOf(reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr)
 
 	kindsCache sync.Map // reflect.Type -> kindSet
 )
@@ -58,8 +60,8 @@ const (
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
-	// regular Copy plans.  The flat-struct fast path must be skipped when this flag
-	// is set so that per-field zero checks are evaluated at runtime.
+	// regular Copy plans.  Flat shortcuts must not assign structs whole when this
+	// flag is set, so that per-field zero checks are evaluated at runtime.
 	flagBitSkipZeroFields = 5
 	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
 	flagBitPreserveSharing = 7
@@ -187,6 +189,12 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 	return true
 }
 
+// zeroCheckNeeded reports whether Merge must walk into t, as one Set would copy a struct's zero fields too.
+// Not under WithFields: its mask applies at every depth and would skip t's inner fields.
+func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
+	return ctx.SkipZeroFields && ctx.fieldMask == nil && kindsIn(t)&kindsOf(reflect.Struct) != 0
+}
+
 // newPlan builds the plan for one type pair.
 func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
@@ -240,7 +248,9 @@ func newScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType {
 		return defaultAssignPlan, nil
 	}
-	if srcType.ConvertibleTo(dstType) {
+	// reflect converts an integer to the string of that rune, which no caller means.
+	runeConv := dstType.Kind() == reflect.String && intKinds&(1<<srcType.Kind()) != 0
+	if srcType.ConvertibleTo(dstType) && !runeConv {
 		if dstType.Kind() == reflect.Interface && !ctx.plainFlat(srcType) {
 			return &ifaceDstPlan{}, nil
 		}

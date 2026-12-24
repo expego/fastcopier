@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
+### Fixed
+- **Behaviour change: copying an integer to a `string` now returns `ErrTypeNonCopyable`** (or is skipped with `WithIgnoreNonCopyableTypes`). Before, `30` became the character `"\x1e"`. Map to struct skips such a value, or returns an error if the field is `required`.
+- `Merge` and `WithSkipZeroFields` now skip zero fields in nested structs, slices and arrays of the same type as in `dst`. Before, those were assigned whole, so zero fields overwrote `dst`. Unexported fields of such nested structs are no longer copied either, as at the root. Under `WithFields`, flat nested values are still assigned whole, as before. Slice elements keep their `dst` values only when the `dst` array has room for `src`.
+
 ## [0.2.0] - 2026-12-18
 
 **Generated files must be regenerated with v0.2.0:** upgrade the library and `fastcopier-gen` together, then run `go generate`. Map to struct now returns copier errors, so a copy that was skipped before can fail.
@@ -181,7 +187,8 @@ Library:
 
 ---
 
-[Unreleased]: https://github.com/expego/fastcopier/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/expego/fastcopier/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/expego/fastcopier/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/expego/fastcopier/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/expego/fastcopier/releases/tag/v0.1.2
 [0.1.1]: https://github.com/expego/fastcopier/releases/tag/v0.1.1

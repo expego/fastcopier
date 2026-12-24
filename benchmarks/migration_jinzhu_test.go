@@ -121,7 +121,7 @@ func migValueCases() []migCase {
 		{name: "nil_pointer_to_value", dst: filled(migVal{7}), src: migPtr{}, wantJ: migVal{7}, wantF: migVal{}},
 		{name: "zero_skipped", dst: filled(migAB{5, 5}), src: migAB{A: 1}, jz: ig, fc: merge, wantJ: migAB{1, 5}, wantF: migAB{1, 5}},
 		{name: "zero_skipped_nested_same_type", dst: filled(migNest{migAB{5, 5}}), src: migNest{migAB{A: 1}}, jz: ig, fc: merge,
-			wantJ: migNest{migAB{A: 1}}, wantF: migNest{migAB{A: 1}}},
+			wantJ: migNest{migAB{A: 1}}, wantF: migNest{migAB{1, 5}}},
 		{name: "zero_skipped_nested_other_type", dst: filled(migNestDTO{migABCopy{5, 5}}), src: migNest{migAB{A: 1}}, jz: ig, fc: merge,
 			wantJ: migNestDTO{migABCopy{A: 1}}, wantF: migNestDTO{migABCopy{1, 5}}},
 		{name: "merge_map", dst: filled(migMap{old()}), src: migMap{map[string]int{"new": 2}}, jz: ig, fc: merge,
@@ -139,6 +139,8 @@ func migValueCases() []migCase {
 			A string
 			B int
 		}{"a", 1}, fc: []fastcopier.Option{fastcopier.WithIgnoreNonCopyableTypes(true)}, wantJ: migAB{B: 1}, wantF: migAB{B: 1}},
+		{name: "int_to_string", dst: zero[migName](), src: struct{ Name int }{65},
+			wantJ: migName{"A"}, errF: fastcopier.ErrTypeNonCopyable},
 		{name: "sql_valuer", dst: zero[migName](), src: struct{ Name sql.NullString }{sql.NullString{String: "v", Valid: true}},
 			wantJ: migName{"v"}, errF: fastcopier.ErrTypeNonCopyable},
 	}

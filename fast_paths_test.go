@@ -180,3 +180,40 @@ func TestFastPathAllocs(t *testing.T) {
 		}
 	}
 }
+
+type mergeAB struct{ A, B int }
+
+type mergeNest struct{ Inner mergeAB }
+
+func BenchmarkMerge_NestedFlat(b *testing.B) {
+	src, dst := mergeNest{mergeAB{A: 1}}, mergeNest{mergeAB{A: 2, B: 5}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := Merge(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCopy_SliceOfFlat(b *testing.B) {
+	src, dst := make([]mergeAB, 100), make([]mergeAB, 100)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := Copy(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkMerge_SliceOfFlat(b *testing.B) {
+	src, dst := make([]mergeAB, 100), make([]mergeAB, 100)
+	for i := range src {
+		src[i], dst[i] = mergeAB{A: i + 1}, mergeAB{A: 1, B: 5}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := Merge(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
