@@ -25,6 +25,7 @@ import (
 	"go/types"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -226,12 +227,6 @@ var tagName = defaultTag
 // warnOut receives skip warnings.
 var warnOut io.Writer = os.Stderr
 
-// fieldKey resolves the matching key of a field; ignored is true for `-` tags.
-func fieldKey(f *types.Var, tag string) (key string, ignored bool) {
-	key, _, ignored = tagKey(f, tag)
-	return key, ignored
-}
-
 // embeddedStruct returns the struct behind an embedded (possibly pointer) field, or nil.
 func embeddedStruct(f *types.Var) *types.Struct {
 	if !f.Anonymous() {
@@ -326,10 +321,13 @@ type copierSet map[[2]types.Type]string
 func newCopierSet(pairs []typePair) copierSet {
 	set := make(copierSet, len(pairs))
 	for _, p := range pairs {
-		set[[2]types.Type{p.Src, p.Dst}] = "Copy" + p.Src.Obj().Name() + "To" + p.Dst.Obj().Name()
+		set[[2]types.Type{p.Src, p.Dst}] = copierName(p)
 	}
 	return set
 }
+
+// copierName is the public name of the copier generated for p.
+func copierName(p typePair) string { return "Copy" + p.Src.Obj().Name() + "To" + p.Dst.Obj().Name() }
 
 // ctxName is the Context-taking implementation behind a public copier.
 func ctxName(fn string) string { return "ctx" + fn }
@@ -382,11 +380,7 @@ func (g *generator) qualifier(p *types.Package) string {
 
 // importSpecs renders import lines sorted by path, aliasing a package whose name differs from its path's last element.
 func importSpecs(imports map[string]string) []string {
-	paths := make([]string, 0, len(imports))
-	for p := range imports {
-		paths = append(paths, p)
-	}
-	slices.Sort(paths)
+	paths := slices.Sorted(maps.Keys(imports))
 	specs := make([]string, len(paths))
 	for i, p := range paths {
 		if path.Base(p) == imports[p] {
@@ -458,9 +452,7 @@ func (g *generator) genFuncs(pairs []typePair) (funcs []genFunc, kept []typePair
 // nextCtxFuncs adds every func that used the Context to prev.
 func nextCtxFuncs(prev map[string]bool, funcs []genFunc) map[string]bool {
 	next := make(map[string]bool, len(prev)+len(funcs))
-	for k := range prev {
-		next[k] = true
-	}
+	maps.Copy(next, prev)
 	for _, f := range funcs {
 		if f.Ctx {
 			next[f.FuncName] = true
@@ -475,7 +467,7 @@ func (g *generator) genFunc(pair typePair) genFunc {
 	srcName := pair.Src.Obj().Name()
 
 	fn := genFunc{
-		FuncName: "Copy" + srcName + "To" + dstName,
+		FuncName: copierName(pair),
 		DstType:  dstName,
 		SrcType:  srcName,
 		Skip: types.Identical(pair.Dst, pair.Src) && isFlatGoType(pair.Dst) &&

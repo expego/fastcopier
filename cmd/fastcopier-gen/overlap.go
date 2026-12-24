@@ -128,7 +128,7 @@ func hasSkipTag(t types.Type, deep bool, seen map[types.Type]bool) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Struct:
 		for i := range u.NumFields() {
-			if _, skip := fieldKey(u.Field(i), u.Tag(i)); skip || hasSkipTag(u.Field(i).Type(), deep, seen) {
+			if _, _, skip := tagKey(u.Field(i), u.Tag(i)); skip || hasSkipTag(u.Field(i).Type(), deep, seen) {
 				return true
 			}
 		}

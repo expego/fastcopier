@@ -44,7 +44,7 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 	seen[st] = true
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
-		if _, ignored := fieldKey(f, st.Tag(i)); ignored {
+		if _, _, ignored := tagKey(f, st.Tag(i)); ignored {
 			continue
 		}
 		if r := optionReason(f, st.Tag(i)); r != "" {
@@ -64,7 +64,7 @@ func structReason(st *types.Struct, seen map[*types.Struct]bool) string {
 func hasShadowedKey(st *types.Struct) bool {
 	seen := map[string]bool{}
 	for i := 0; i < st.NumFields(); i++ {
-		key, ignored := fieldKey(st.Field(i), st.Tag(i))
+		key, _, ignored := tagKey(st.Field(i), st.Tag(i))
 		if ignored {
 			continue
 		}

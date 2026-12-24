@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"go/types"
 	"os"
 	"path/filepath"
@@ -445,24 +444,14 @@ type A struct {
 // genWithWarnings generates same-type copiers for names and returns the code and stderr warnings.
 func genWithWarnings(t *testing.T, src string, names ...string) (code, warnings string) {
 	t.Helper()
-	pkg, err := loadPackage(makeTmpPkg(t, src))
-	if err != nil {
-		t.Fatalf("loadPackage: %v", err)
-	}
-	var buf bytes.Buffer
-	prev := warnOut
-	warnOut = &buf
-	defer func() { warnOut = prev }()
-
-	pairs, err := collectPairs(pkg, strings.Join(names, ","), "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := generate(pkg, pairs)
-	if err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	return string(out), buf.String()
+	out, warnings := genPairs(t, src, func(pkg *pkgInfo) []typePair {
+		pairs, err := collectPairs(pkg, strings.Join(names, ","), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pairs
+	})
+	return string(out), warnings
 }
 
 func TestGenerate_SkipsUnsupportedSemantics(t *testing.T) {
