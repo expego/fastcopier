@@ -4,19 +4,16 @@ File layout: [ARCHITECTURE.md](ARCHITECTURE.md#files).
 
 ## Setup and Commands
 
-You need Go 1.27 or later for all three modules. The root module must stay free of external dependencies.
+You need Go 1.27 or later for both modules (the library and `benchmarks/`). The root module must stay free of external dependencies.
 
 ```bash
 git clone https://github.com/expego/fastcopier.git
 cd fastcopier
 
 go vet ./...
-go test ./...                            # root module
-go test -tags fastcopier_no_gen ./...    # reflection engine only, without generated copiers
-go test -race ./...                      # when your change can create a data race; CI always runs it
+go test ./...         # root module
+go test -race ./...   # when your change can create a data race; CI always runs it
 go test -cover ./...
-
-cd cmd/fastcopier-gen && go test ./...   # code generator, a separate module
 ```
 
 ## Guidelines
@@ -33,8 +30,6 @@ cd cmd/fastcopier-gen && go test ./...   # code generator, a separate module
 - Most root tests, also those of the public API, are in `package fastcopier`. The `Example*` functions and some API
   tests are in `package fastcopier_test`.
 - Core logic keeps at least 80% statement coverage.
-- Behaviour that generated copiers share with the engine needs a parity test in `internal/gentest`. Tests there that
-  call generated functions carry `//go:build !fastcopier_no_gen`; keep engine-only tests buildable under that tag.
 
 ### Adding a plan for a new type pair
 
@@ -46,14 +41,14 @@ cd cmd/fastcopier-gen && go test ./...   # code generator, a separate module
 ### Performance
 
 If your change touches a hot path (struct or slice copy, plan lookup, cycle checks), run the benchmarks before and
-after, with and without `-tags fastcopier_no_gen`, and put both results in the pull request:
+after and put both results in the pull request:
 
 ```bash
 cd benchmarks
 go test -run='^$' -bench='BenchmarkFastCopier|BenchmarkClone' -benchmem -benchtime=1s -count=5
 ```
 
-Add `-tags fastcopier_no_gen` to measure the reflection engine alone. CI regenerates the README tables
+CI regenerates the README tables
 (`scripts/update-readme.py`), so do not edit them by hand; `docs/BENCHMARKS.md` is a dated snapshot.
 
 ## Pull Requests

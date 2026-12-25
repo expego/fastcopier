@@ -1,6 +1,6 @@
 # Benchmark Results
 
-> Dated snapshot (2026-12-11). CI regenerates the tables in the [README](../README.md#performance), and those are the
+> Dated snapshot (2026-12-11, v0.2.x). CI regenerates the tables in the [README](../README.md#performance), and those are the
 > current numbers. This file has the method, the results that the README does not show, and the safety matrix.
 
 ## Test Environment
@@ -29,9 +29,6 @@ go-deepcopy, deepcopier, mapstructure and go-clone to their latest versions.
 Shallow libraries skip the allocation work a deep copy must do, so their rows are not comparable
 with the deep ones.
 
-FastCopier `Copy` is measured in two modes: default (generated copiers registered, where the
-generator emits one) and `-tags fastcopier_no_gen` (pure reflection).
-
 ## Reading the README Tables
 
 - Struct shapes (`benchmarks/bench_types.go`): Simple is 5 scalar fields; Nested adds a `Simple`, a 3-element
@@ -41,15 +38,6 @@ generator emits one) and `-tags fastcopier_no_gen` (pure reflection).
   there.
 
 ## Results That the README Does Not Show
-
-### Clone with generated copiers and with pure reflection
-
-Each cell is ns/op / B/op / allocs/op.
-
-| Mode | Simple | Nested | Complex |
-|------|-------:|-------:|--------:|
-| FastCopier.Clone | 8.03 / 0 / 0 | 65.2 / 320 / 3 | 244 / 920 / 6 |
-| FastCopier.Clone (pure reflect) | 7.96 / 0 / 0 | 154 / 320 / 3 | 391 / 920 / 6 |
 
 ### Deep (Organisation: 10 employees, nested pointers, maps, pointer cycles)
 
@@ -67,22 +55,6 @@ How to read these rows: see the notes under the
 [README Deep table](../README.md#deep-struct-organisation-10-employees-circular-references).
 `TestCycleProbe` measures how each other library handles the cycle; the results are in the README Deep table.
 
-## Code-Generation Tier (FastCopier-specific)
-
-| Benchmark | ns/op | B/op | allocs/op |
-|-----------|------:|-----:|----------:|
-| GeneratedDirect_Simple | 0.252 | 0 | 0 |
-| Generated_Via_Copy_Simple | 19.8 | 0 | 0 |
-| GeneratedDirect_Nested | 5.09 | 0 | 0 |
-| Generated_Via_Copy_Nested | 34.3 | 0 | 0 |
-| GeneratedDirect_Complex | 114 | 336 | 2 |
-| Generated_Via_Copy_Complex | 157 | 336 | 2 |
-
-For Nested and Complex, the gap between `Direct` and `Via_Copy` is plan lookup and dispatch inside `Copy`; calling the
-generated `CopyXToY` function directly skips it. For Simple, `Via_Copy` is the engine's own whole-struct assignment.
-`fastcopier-gen` registers no copier for same-type flat, tag-free structs, because the engine's
-whole-value assignment is already faster.
-
 ## Safety Comparison
 
 | Feature | FastCopier | go-deepcopy | go-clone | mapstructure | jinzhu/copier | ulule |
@@ -93,7 +65,6 @@ whole-value assignment is already faster.
 | Flat struct fast path | yes | no | no | no | no | no |
 | Embedded struct promotion | yes | yes | yes | yes | yes | yes |
 | Struct tag support | yes | yes | skip and shallow copy only | yes | yes | yes |
-| Optional code generation | yes | no | no | no | no | no |
 
 The ratings are for default options unless noted and, for go-clone, for `Clone`. Not measured here: go-clone's
 `Slowly`, which handles cycles.

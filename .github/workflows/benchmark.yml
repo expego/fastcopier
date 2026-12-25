@@ -52,17 +52,10 @@ jobs:
           go get -u github.com/huandu/go-clone@latest
           go mod tidy
 
-      - name: Run benchmarks (with generated code)
+      - name: Run benchmarks
         working-directory: benchmarks
         run: |
           { go version; go test -bench=. -benchmem -benchtime=3s -count=1; } | tee benchmark_results.txt
-
-      - name: Run benchmarks (pure reflection, no generated code)
-        working-directory: benchmarks
-        run: |
-          go test -bench='BenchmarkManual|BenchmarkFastCopier|BenchmarkClone' \
-            -tags fastcopier_no_gen -benchmem -benchtime=3s -count=1 \
-            | tee benchmark_results_nogen.txt
 
       - name: Probe cycle handling and record library versions
         working-directory: benchmarks
@@ -76,7 +69,6 @@ jobs:
           name: benchmark-results
           path: |
             benchmarks/benchmark_results.txt
-            benchmarks/benchmark_results_nogen.txt
             benchmarks/cycle_probe.json
             benchmarks/versions.txt
           retention-days: 90
@@ -86,7 +78,6 @@ jobs:
         run: |
           python3 scripts/update-readme.py \
             benchmarks/benchmark_results.txt \
-            benchmarks/benchmark_results_nogen.txt \
             README.md
 
       - name: Commit updated README

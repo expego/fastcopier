@@ -5,9 +5,7 @@ import (
 	"maps"
 )
 
-// Simple, Nested and Complex are the generator's targets (bench_copy_gen.go).
-
-// BenchSimple is flat: the generator emits plain assignments.
+// BenchSimple is flat.
 type BenchSimple struct {
 	Name   string
 	Age    int

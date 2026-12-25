@@ -120,10 +120,6 @@ func TestCloneUsesRegisteredCopier(t *testing.T) {
 			t.Errorf("copier error lost: %v", err)
 		}
 	}
-	RegisterTaggedCopier(func(dst *cloneRegT, s *cloneRegT) error { dst.V = 5; return nil }, "other")
-	if got, _ := Clone(src); got.V != 1 {
-		t.Errorf("tag-bound copier must be skipped under the default tag, V = %d", got.V)
-	}
 }
 
 func TestCopyContextFreePlans(t *testing.T) {

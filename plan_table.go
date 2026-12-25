@@ -147,7 +147,7 @@ func modeFor(p plan) planMode {
 	case convertPlan, chanPlan:
 		return modeNoCtx
 	}
-	if f, ok := p.(interface{ CtxFree() bool }); ok && f.CtxFree() {
+	if f, ok := p.(interface{ ctxFree() bool }); ok && f.ctxFree() {
 		return modeNoCtx
 	}
 	return modeCtx

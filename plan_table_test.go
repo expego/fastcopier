@@ -33,8 +33,8 @@ func ptCopy(t *testing.T, opts ...Option) ptDst {
 
 func resolveDefault(t *testing.T, dst, src reflect.Type) plan {
 	t.Helper()
-	ctx := acquireContext("")
-	defer releaseContext(ctx)
+	ctx := newCall(nil)
+	defer ctx.release()
 	p, err := resolvePlan(ctx, dst, src)
 	if err != nil {
 		t.Fatal(err)
@@ -99,32 +99,12 @@ func TestPlanTable_RegistrationWinsAfterCaching(t *testing.T) {
 	}
 }
 
-func TestPlanTable_RegisterTaggedCopierAfterCaching(t *testing.T) {
-	defer customRegistry.Delete(ptRegKey())
-	defer SetDefaultTagName(DefaultTagName)
-	ptRegCopy(t)
-	RegisterTaggedCopier(func(dst *ptRegDst, src *ptRegSrc) error { dst.V = -5; return nil }, "ptbound")
-	if d := ptRegCopy(t); d.V != 1 {
-		t.Fatalf("tag mismatch must keep reflection, V = %d", d.V)
-	}
-	SetDefaultTagName("ptbound")
-	if d := ptRegCopy(t); d.V != -5 {
-		t.Fatalf("tag match must use the copier, V = %d", d.V)
-	}
-	SetDefaultTagName(DefaultTagName)
-	if d := ptRegCopy(t); d.V != 1 {
-		t.Fatalf("tag switched back: V = %d, want reflection", d.V)
-	}
-}
-
-// ptHookPlan is a registered plan that runs hook while the engine is building the plans around it.
+// ptHookPlan is a registered plan that runs hook when the copy around it reaches it.
 type ptHookPlan struct{ hook func() }
 
-func (ptHookPlan) Copy(_, _ reflect.Value, _ *Context) error { return nil }
+func (p ptHookPlan) Copy(_, _ reflect.Value, _ *Context) error { p.hook(); return nil }
 
-func (p ptHookPlan) BoundTag() string { p.hook(); return "" }
-
-func TestPlanTable_RegistrationDuringBuild(t *testing.T) {
+func TestPlanTable_RegistrationDuringCopy(t *testing.T) {
 	type hooked struct{ V int }
 	type outer struct {
 		R ptRegSrc
@@ -150,6 +130,17 @@ func TestPlanTable_RegistrationDuringBuild(t *testing.T) {
 		if err := Copy(&d, &src); err != nil || d.R.V != want {
 			t.Errorf("copy %d: V = %d, err = %v, want %d", i, d.R.V, err, want)
 		}
+	}
+}
+
+func TestPlanTable_StaleBuildIsNotPublished(t *testing.T) {
+	type pair struct{ V []int }
+	ctx := newCall(nil)
+	defer ctx.release()
+	ClearCache() // between prepare and publish, as a concurrent registration would be
+	typ := reflect.TypeFor[pair]()
+	if _, err := resolvePlan(ctx, typ, typ); err != nil || plans.Load().get(keyFor(typ, typ, defaultFlags)) != nil {
+		t.Errorf("err = %v, want a plan that stays out of the new table", err)
 	}
 }
 
