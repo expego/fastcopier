@@ -55,6 +55,11 @@ func TestCopy_EmbeddedPromotion(t *testing.T) {
 			Base
 			Renamed
 		}{base, Renamed{3}}, &flat{}, &flat{ID: 3, N: 2}},
+		{"direct beats promoted, same type", &mid, &Mid{Base{9, 9}, 9}, &Mid{base, 3}},
+		{"tag beats name in one struct", &struct {
+			A int
+			B int `fastcopier:"A"`
+		}{1, 2}, &struct{ A int }{}, &struct{ A int }{2}},
 		{"skipped field hides nothing", &skipped{base, 3}, &flat{}, &flat{ID: 1, N: 2}},
 		{"whole embedded struct and its field", &struct{ Mid }{mid}, &whole{}, &whole{2, base}},
 		{"field the whole embedded struct lacks", &partBase{Other{1, 4}, 5}, &struct{ Base }{}, &struct{ Base }{Base{1, 5}}},
