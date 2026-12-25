@@ -3,11 +3,9 @@
 Parse Go benchmark output and update the Performance section in README.md.
 
 Usage:
-    python3 scripts/update-readme.py <bench_gen.txt> <bench_nogen.txt> <README.md>
+    python3 scripts/update-readme.py <bench.txt> <README.md>
 
-    bench_gen.txt    — output of: go test -bench=. -benchmem -benchtime=3s
-    bench_nogen.txt  — output of: go test -bench='BenchmarkManual|BenchmarkFastCopier|BenchmarkClone'
-                                       -tags fastcopier_no_gen -benchmem -benchtime=3s
+    bench.txt — output of: go test -bench=. -benchmem -benchtime=3s
 
 Tables are grouped by what the call does, so unlike things are not ranked together:
     - copy into an existing dst (deep)   FastCopier.Copy vs tiendc/go-deepcopy, jinzhu/copier with
@@ -18,7 +16,7 @@ Tables are grouped by what the call does, so unlike things are not ranked togeth
     - upstream suite                     same/different-type struct, adds mohae/deepcopy,
                                          barkimedes/go-deepcopy and mitchellh/copystructure
 
-Next to <bench_gen.txt> it reads cycle_probe.json (written by TestCycleProbe) and versions.txt
+Next to <bench.txt> it reads cycle_probe.json (written by TestCycleProbe) and versions.txt
 (`go list -m` output); both are optional, and unprobed libraries show as "not measured".
 
 The script replaces the content between:
@@ -47,9 +45,7 @@ class BenchResult:
 # "shallow" = shares slices/maps with src (not a deep copy).
 BENCH_META = {
     "Manual":                 ("Manual (baseline)",                  0, "into"),
-    "FastCopier":             ("**FastCopier.Copy (with gen)**",     1, "into"),
-    # "FastCopierReflect" is a synthetic key injected from the no-gen results
-    "FastCopierReflect":      ("FastCopier.Copy (pure reflect)",     2, "into"),
+    "FastCopier":             ("**FastCopier.Copy**",                1, "into"),
     # "FastCopierShared" is a synthetic key injected from BenchmarkFastCopier_DeepShared
     "FastCopierShared":       ("FastCopier.Copy (preserve sharing)", 3, "into"),
     "GoDeepCopy":             ("tiendc/go-deepcopy",                 4, "into"),
@@ -301,8 +297,6 @@ MANUAL_REUSE_NOTE = (
     "on each iteration, so those rows do not do the same work."
 )
 
-GEN_NOTE = "> `with gen`: only Nested and Complex have a generated copier; Simple and Deep run the engine."
-
 UPSTREAM_NOTE = (
     "> The `clone` libraries take no `dst`, so on *Different types* they clone the source type without converting it; "
     "FastCopier and go-deepcopy convert into a fresh destination struct."
@@ -338,8 +332,6 @@ def build_performance_section(
 
     if ("FastCopier", "Complex") in results:
         parts += [MANUAL_REUSE_NOTE, ""]
-    if ("FastCopier", "Simple") in results:
-        parts += [GEN_NOTE, ""]
 
     parts += [f"### {DEEP_TITLE}\n", build_deep_table(results, probe), ""]
     parts += [
@@ -364,8 +356,7 @@ def build_performance_section(
         parts += ["Library versions: " + ", ".join(versions) + ".", ""]
 
     parts += [
-        "See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including the "
-        "code-generation tier and safety matrix.",
+        "See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety matrix.",
     ]
 
     return "\n".join(parts)
@@ -405,41 +396,24 @@ def update_readme(readme_path: str, new_section: str) -> None:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def main() -> None:
-    if len(sys.argv) not in (3, 4):
-        print(
-            f"Usage: {sys.argv[0]} <bench_gen.txt> <bench_nogen.txt> <README.md>\n"
-            f"       {sys.argv[0]} <bench_gen.txt> <README.md>  (no-gen pass omitted)",
-            file=sys.stderr,
-        )
+    if len(sys.argv) != 3:
+        print(f"Usage: {sys.argv[0]} <bench.txt> <README.md>", file=sys.stderr)
         sys.exit(1)
 
-    if len(sys.argv) == 4:
-        bench_gen, bench_nogen, readme = sys.argv[1], sys.argv[2], sys.argv[3]
-    else:
-        bench_gen, bench_nogen, readme = sys.argv[1], None, sys.argv[2]
+    bench, readme = sys.argv[1], sys.argv[2]
 
-    results = parse_benchmarks(bench_gen)
+    results = parse_benchmarks(bench)
 
     # The preserve-sharing Deep run is shown as its own row in the Deep table.
     shared = results.get(("FastCopier", "DeepShared"))
     if shared:
         results[("FastCopierShared", "Deep")] = shared
 
-    # Inject pure-reflection FastCopier rows from the no-gen pass (if provided).
-    # The no-gen file contains BenchmarkFastCopier_* without codegen registered,
-    # so those numbers reflect the pure reflection engine.
-    if bench_nogen:
-        nogen = parse_benchmarks(bench_nogen)
-        for scenario_key in ("Simple", "Nested", "Complex", "Deep"):
-            key = ("FastCopier", scenario_key)
-            if key in nogen:
-                results[("FastCopierReflect", scenario_key)] = nogen[key]
-
-    cpu, go_ver = extract_env(bench_gen)
-    run_dir = Path(bench_gen).parent
+    cpu, go_ver = extract_env(bench)
+    run_dir = Path(bench).parent
     section = build_performance_section(
         results,
-        parse_upstream(bench_gen),
+        parse_upstream(bench),
         load_probe(run_dir / "cycle_probe.json"),
         load_versions(run_dir / "versions.txt"),
         cpu,

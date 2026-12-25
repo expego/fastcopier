@@ -46,26 +46,3 @@ jobs:
           use_oidc: true
           files: coverage.out
           fail_ci_if_error: false
-
-      - name: Test (reflection engine only)
-        run: go test -tags fastcopier_no_gen -count=1 ./...
-
-  generator:
-    name: fastcopier-gen
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: cmd/fastcopier-gen
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: cmd/fastcopier-gen/go.mod
-          cache-dependency-path: cmd/fastcopier-gen/go.sum
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test -race -count=1 ./...
