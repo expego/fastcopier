@@ -1,3 +1,4 @@
+// Deprecated: fastcopier v0.3.0 removed generated copiers; delete *_gen.go files and keep calling fastcopier.Copy, or pin v0.2.1 of both modules.
 module github.com/expego/fastcopier/cmd/fastcopier-gen
 
 go 1.27
