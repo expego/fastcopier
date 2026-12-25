@@ -3,6 +3,7 @@ package fastcopier_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/expego/fastcopier"
 )
@@ -30,6 +31,11 @@ type inDst struct {
 	Fn       chan int
 }
 
+type inWhole struct {
+	At   time.Time
+	Done chan int
+}
+
 type inPtrEmbed struct{ *InEmbed }
 
 type InEmbed struct{ Value int }
@@ -43,8 +49,9 @@ func TestInspect(t *testing.T) {
 		fields, skip string
 	}{
 		{"every action", &inDst{}, &inSrc{}, "[{Name Name string string assign} {Count Count int int64 convert} " +
-			"{Item Item fastcopier_test.inItem fastcopier_test.inItem deep-copy} {Tags Tags []string []string deep-copy} " +
+			"{Item Item fastcopier_test.inItem fastcopier_test.inItem assign} {Tags Tags []string []string deep-copy} " +
 			"{Fn Fn func() chan int skip}]", "[Email]"},
+		{"values copied whole", &inWhole{}, &inWhole{}, "[{At At time.Time time.Time assign} {Done Done chan int chan int assign}]", "[]"},
 		{"through an embedded pointer", &inPtrEmbed{}, inBase{}, "[{Value Value int int assign}]", "[]"},
 		{"slice", &[]inItem{}, &[]inItem{}, "[{[]fastcopier_test.inItem []fastcopier_test.inItem []fastcopier_test.inItem []fastcopier_test.inItem deep-copy}]", "[]"},
 		{"map", &map[string]int{}, &map[string]int{}, "[{map[string]int map[string]int map[string]int map[string]int deep-copy}]", "[]"},
