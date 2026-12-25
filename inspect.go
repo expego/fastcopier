@@ -84,14 +84,9 @@ func inspectPlan(pl plan, ip *InspectPlan, srcType, dstType reflect.Type) {
 	switch p := pl.(type) {
 	case *structPlan:
 		inspectStructPlan(p, ip, srcType, dstType)
-	case assignPlan, opaquePlan:
-		ip.addWhole(srcType, dstType, actionAssign)
-	case convertPlan:
-		ip.addWhole(srcType, dstType, actionConvert)
-	case *slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
-		ip.addWhole(srcType, dstType, actionDeepCopy)
-	case skipPlan:
-		ip.addWhole(srcType, dstType, actionSkip)
+	case assignPlan, opaquePlan, chanPlan, convertPlan, skipPlan,
+		*slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
+		ip.addWhole(srcType, dstType, planAction(pl))
 	case *ptrPlan:
 		inspectPlan(p.elem, ip, srcType.Elem(), dstType.Elem())
 	case *derefPlan:
@@ -118,7 +113,7 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 			DstField: fp.dstKey,
 			SrcType:  srcField.Type.String(),
 			DstType:  dstField.Type.String(),
-			Action:   classifyPlan(fp.elem, srcField.Type),
+			Action:   planAction(fp.elem),
 		})
 	}
 
@@ -129,17 +124,10 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 	}
 }
 
-// classifyPlan returns a human-readable action string for a field-level plan.
-func classifyPlan(p plan, srcType reflect.Type) string {
-	if p == nil {
-		// A nil elem is a direct Set; a struct field still reports deep-copy.
-		if srcType.Kind() == reflect.Struct {
-			return actionDeepCopy
-		}
-		return actionAssign
-	}
+// planAction returns the action of a plan; a nil field plan is a plain Set.
+func planAction(p plan) string {
 	switch p.(type) {
-	case assignPlan:
+	case nil, assignPlan, opaquePlan, chanPlan:
 		return actionAssign
 	case convertPlan:
 		return actionConvert
