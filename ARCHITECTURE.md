@@ -1,6 +1,6 @@
 # FastCopier Architecture
 
-For developers who change the engine. It describes the code as it is; read the code for the details.
+For developers who change the engine.
 
 The engine builds a tree of plans once per type pair, stores it in a table, and runs it on every later call.
 
@@ -94,18 +94,18 @@ A plan is shared by all goroutines and must not hold per-call state. Per-call st
 
 A dst slice with enough capacity is resized in place, unless `reusable` says no: its array overlaps src's array, or `ctx.blocked` finds it shared.
 A struct with dst slices runs `guardSlices` once, at the outermost struct. It blocks every dst array that overlaps another dst slice, any src slice, or the dst or src struct itself (slices of an array field).
-Blocked slices get their own array. Past 8 blocked arrays, all are blocked. A struct with more than 64 slices in array fields gets copies of all its dst slices.
+Blocked slices get their own array. Past 8 blocked arrays, all are blocked. A struct with slices in array fields and more than 64 slices in total gets copies of all its dst slices.
 If dst elements can hold src's list (`Kids []Node`, flag `nested`), dst always gets a new array, filled before it is linked.
 
-It protects against sharing between slices and array fields of the structs of one call. It does not see sharing through pointers, maps or interfaces, between different elements, or between rows of a `[][]T`.
+It protects against sharing between slices and array fields of the structs of one call. What the guard misses is listed in [README, edge-case details](README.md#copy-semantics).
 A registered copier cannot see the guard, so `detachShared` first gives shared dst slices their own copy.
 
 ## Fresh and whole-struct copies
 
-When src and dst are the same type and nothing is skipped by tags, `Merge` or `WithFields`, `structPlan` copies whole (`assignWhole`):
+When src and dst are the same type and nothing is skipped by tags, `Merge` or `WithFields`, `structPlan` copies whole (`assignWhole`) if the struct has unexported fields or no slices to reuse:
 `Set` carries the unexported fields over, then every reference field of dst is cleared and deep-copied.
 Under `Merge`, nested struct fields and slice or array elements that hold a struct are not assigned or bulk-copied either (`zeroCheckNeeded`), except under `WithFields`, whose mask applies at every depth.
-`freshOK` and `dynFresh` mark a struct whose dst owns no arrays to reuse. Then `wholeFixup` sets dst to src and deep-copies only the reference fields, with no guard.
+`freshOK` and `dynFresh` mark a struct that may also be copied whole when dst owns no arrays to reuse. Then `wholeFixup` sets dst to src and deep-copies only the reference fields, with no guard.
 `ctx.detached` says dst is new memory that src cannot reach, so slices and maps skip the link-after-fill step.
 
 ## Registered and generated copiers
@@ -140,15 +140,9 @@ The generator mirrors the engine in `isFlatGoType`, `needsAggTrack` and the over
 
 ## Checking a change
 
-```
-go vet ./...
-go test ./...
-go test -tags fastcopier_no_gen ./...
-go test -race ./...                      # when the change can race
-cd cmd/fastcopier-gen && go test ./...   # when the generator changed
-```
+Run the commands in [CONTRIBUTING.md](CONTRIBUTING.md#setup-and-commands).
 
 - Both builds matter: parity tests in `internal/gentest` compare generated copiers with the engine. Regenerate fixtures with `go generate ./internal/gentest`.
 - Fuzz targets compare against `internal/fuzzref`. Root: `FuzzDifferentialReflect`, `FuzzDifferentialFreshRoot`. In `internal/gentest`: `FuzzDifferentialGenerated`, `FuzzDifferentialGeneratedTagged`, `FuzzDifferentialGeneratedCycles`.
   Run one with `go test -run '^$' -fuzz FuzzDifferentialReflect -fuzztime 30s .`.
-- A change on a hot path needs `cd benchmarks && go test -run='^$' -bench=. -benchmem`, before and after, default and with `-tags fastcopier_no_gen`.
+- A change on a hot path needs benchmarks: see [CONTRIBUTING.md](CONTRIBUTING.md#performance).

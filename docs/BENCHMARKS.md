@@ -38,7 +38,7 @@ generator emits one) and `-tags fastcopier_no_gen` (pure reflection).
   `[]string` and a 5-element `[]int`; Complex adds a `[]Simple` (3), a `map[string]string` (3) and a Nested.
 - mapstructure is fast on Complex only because it reuses the `map[string]string` instead of copying it.
 - In the upstream go-deepcopy suite, each iteration copies into a fresh zero `dst`, so FastCopier allocates its slice
-  there. The "new value" libraries clone the source type without converting it, also on *Different types*.
+  there.
 
 ## Results That the README Does Not Show
 
@@ -63,18 +63,9 @@ Each cell is ns/op / B/op / allocs/op.
 | jinzhu/copier (shallow) | 1,714 | 704 | 22 | shallow pointers |
 | ulule/deepcopier (shallow) | 4,175 | 10,496 | 114 | shallow pointers |
 
-The default copy expands every reference separately, so shared pointers become independent copies;
-`Manual` copies the shared manager once but each `Department` reference separately. The
-`WithPreserveSharing` rows keep the pointer graph of the source and are the ones to compare with
-`Manual`. Shallow libraries "succeed" only because they never recurse into the pointed-to structs.
-`TestCycleProbe` copies the same struct with each library in a child process. With the pinned versions, and with
-go-clone v1.8.0 and mapstructure v2.6.0 (2026-12-24):
-
-| Library | Result on the cyclic struct |
-|---------|-----------------------------|
-| tiendc/go-deepcopy, huandu/go-clone `Clone`, jinzhu/copier `DeepCopy: true` | stack overflow |
-| encoding/json round trip | returns an error |
-| jinzhu/copier (default), ulule/deepcopier, go-viper/mapstructure | completes, `dst` shares memory with `src` |
+How to read these rows: see the notes under the
+[README Deep table](../README.md#deep-struct-organisation-10-employees-circular-references).
+`TestCycleProbe` measures how each other library handles the cycle; the results are in the README Deep table.
 
 ## Code-Generation Tier (FastCopier-specific)
 
@@ -87,8 +78,8 @@ go-clone v1.8.0 and mapstructure v2.6.0 (2026-12-24):
 | GeneratedDirect_Complex | 114 | 336 | 2 |
 | Generated_Via_Copy_Complex | 157 | 336 | 2 |
 
-The gap between `Direct` and `Via_Copy` is plan lookup and dispatch inside `Copy`. Calling the
-generated `CopyXToY` function directly skips it.
+For Nested and Complex, the gap between `Direct` and `Via_Copy` is plan lookup and dispatch inside `Copy`; calling the
+generated `CopyXToY` function directly skips it. For Simple, `Via_Copy` is the engine's own whole-struct assignment.
 `fastcopier-gen` registers no copier for same-type flat, tag-free structs, because the engine's
 whole-value assignment is already faster.
 

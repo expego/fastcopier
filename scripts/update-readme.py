@@ -292,15 +292,16 @@ def build_upstream_table(upstream: dict[tuple[str, str], BenchResult]) -> str:
 
 
 SHALLOW_NOTE = (
-    "> `jinzhu/copier` (default options), `ulule/deepcopier` and `go-viper/mapstructure` return a `dst` whose slices and maps "
-    "share memory with `src`, so on Nested and Complex they skip work the deep copiers do. "
-    "Their numbers say nothing about deep-copy speed."
+    "> `jinzhu/copier` (default options), `ulule/deepcopier` and `go-viper/mapstructure` skip the deep-copy work "
+    "on Nested and Complex, so their numbers are not comparable."
 )
 
 MANUAL_REUSE_NOTE = (
-    "> On Nested and Complex, FastCopier with generated code reuses the slices already in `dst`, while "
-    "`Manual` allocates new ones on each iteration, so those two rows do not do the same work."
+    "> On Nested and Complex, `FastCopier.Copy` reuses the slices already in `dst`, while `Manual` allocates new ones "
+    "on each iteration, so those rows do not do the same work."
 )
+
+GEN_NOTE = "> `with gen`: only Nested and Complex have a generated copier; Simple and Deep run the engine."
 
 UPSTREAM_NOTE = (
     "> The `clone` libraries take no `dst`, so on *Different types* they clone the source type without converting it; "
@@ -319,9 +320,8 @@ def build_performance_section(
     go_ver: str,
 ) -> str:
     parts = [
-        "Libraries are grouped by what the call does: *copy into an existing dst* and *clone / new value* are "
-        "compared within their own group, and shallow libraries are listed apart because they share slices and "
-        "maps with `src`.  ",
+        "Libraries are compared only within a group: copy into an existing `dst`, clone, and shallow "
+        "(shares slices and maps with `src`).  ",
         f"Benchmarks run on {cpu}, {go_ver}, `-benchtime=3s`.\n",
         "### Simple, Nested and Complex structs\n",
         "Simple: 5 primitive fields. Nested: struct + slices. Complex: nested struct + slice of structs + map. "
@@ -338,16 +338,15 @@ def build_performance_section(
 
     if ("FastCopier", "Complex") in results:
         parts += [MANUAL_REUSE_NOTE, ""]
+    if ("FastCopier", "Simple") in results:
+        parts += [GEN_NOTE, ""]
 
     parts += [f"### {DEEP_TITLE}\n", build_deep_table(results, probe), ""]
     parts += [
-        "> FastCopier **detects** pointer cycles: by default `Copy` returns `ErrCircularReference`; with `CircularRefSkip` it completes the copy and sets back-references to nil.  ",
-        "> The `FastCopier.Copy` and `Clone` Deep rows use `CircularRefSkip` and copy every reference separately, so shared pointers become independent copies.  ",
-        "> `FastCopier.Copy (preserve sharing)` uses `WithPreserveSharing(true)`: shared pointers stay shared and cycles are rebuilt, so `dst` has the same shape as `src`.  ",
-        "> That row is the one comparable to `Manual`, which also copies the shared manager once (but each `Department` reference separately).  ",
-        "> For the other libraries the last column is measured on every run by copying the same cyclic struct in a child process "
-        "(`huandu/go-clone` with `Clone`, not `Slowly`). A `—` means there is no timing for that library.  ",
-        "> `⚠️ shares memory with src` = the copy completes, but `dst` still points into `src`.",
+        "> FastCopier rows: by default a cycle returns `ErrCircularReference`; `Copy` and `Clone` here use `CircularRefSkip` and copy every reference separately. "
+        "`preserve sharing` (`WithPreserveSharing(true)`) keeps the shape of `src`, so it is the row to compare with `Manual` "
+        "(which copies the shared manager once, each `Department` reference separately).  ",
+        "> Other libraries: cycle behaviour is measured on every run in a child process (`go-clone` with `Clone`, not `Slowly`); `—` = no timing.",
         "",
     ]
 
@@ -365,11 +364,6 @@ def build_performance_section(
         parts += ["Library versions: " + ", ".join(versions) + ".", ""]
 
     parts += [
-        "**Allocation notes:**",
-        "- **Structs and slices:** zero allocations on repeated calls into a reused `dst` when they hold no pointers, maps or interfaces; pointer fields get a fresh pointee on every call",
-        "- **Maps:** unavoidable allocation per call (new map required every time)",
-        "- **First call:** builds the copy plan; later calls reuse it from the plan cache",
-        "",
         "See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison including the "
         "code-generation tier and safety matrix.",
     ]
