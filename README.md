@@ -5,7 +5,7 @@
 [![codecov](https://codecov.io/gh/expego/fastcopier/graph/badge.svg)](https://codecov.io/gh/expego/fastcopier)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-FastCopier is a deep-copy library for Go: copy into an existing value, clone, map one type to another (`[]Entity` to `[]DTO`) or merge PATCH-style.
+FastCopier is a deep-copy library for Go: copy into an existing value, clone, map one type to another (`[]Entity` to `[]DTO`) or merge PATCH-style. It puts correctness first, is the fastest of the reflection-based deep copiers in the [benchmarks](#performance), and needs no build step.
 
 - **Deep by default:** slices, maps and pointers in exported fields are not shared with the source ([rules and exceptions](#copy-semantics)).
 - **Few allocations:** none on repeated copies into a reused `dst` for structs and slices without pointers, maps or interfaces, when the `dst` slices [can be reused](#copy-semantics); pointers and maps are allocated on every call.
@@ -84,7 +84,7 @@ func main() {
 - Conversion between compatible types, and between values and pointers (`int` to `*int`).
 - A plan is built once per type pair, cached, and looked up without locks; safe for concurrent use.
 - Flat, tag-free structs are assigned whole (`Clone` just returns the value); slices such as `[]int` or `[]string` are copied in bulk.
-- `RegisterCopier` plugs in a hand-written copy function for any type pair; [`fastcopier-gen`](#code-generation) writes them for you.
+- `RegisterCopier` plugs in a hand-written copy function for any type pair.
 
 ## Copy semantics
 
@@ -115,11 +115,11 @@ func main() {
 - Recursive types (`type Node struct{ Kids []Node }`) always get new arrays, also for slices inside the elements. `Merge` copies the old elements over first.
 - `Merge` keeps the old values of `dst` elements only when the array is reused; in a new array, zero `src` fields stay zero.
 
-**Registered and generated copiers**
+**Registered copiers**
 
-- The engine calls a copier wherever it meets its type pair: root, exported fields, elements, map keys and values, pointees and interface contents, also for scalars such as `type Cents int`. Generated code does not: it assigns flat fields, slices and maps of one type directly.
-- `Merge`, `WithFields` and `WithPreserveSharing` bypass copiers. A generated copier also runs only under the tag key it was generated with.
-- Generated copiers follow the caller's `CircularRefPolicy`. Hand-written ones handle their own cycles.
+- The engine calls a copier wherever it meets its type pair: root, exported fields, elements, map keys and values, pointees and interface contents, also for scalars such as `type Cents int`.
+- `Merge`, `WithFields` and `WithPreserveSharing` bypass copiers.
+- A copier handles its own cycles.
 
 **Known limits**
 
@@ -142,8 +142,7 @@ func main() {
   - If more than 8 `dst` slices of one struct share memory, all its `dst` slices get new arrays.
   - A struct with slices in array fields and more than 64 slices in total is not searched: each `dst` slice first gets its own copy, so repeated copies allocate. With more than 16 slices in a struct, the search itself allocates.
 - *Sharing that is not detected:* through pointers, maps or interfaces; across different elements; between a slice or array field and a slice inside an element of another slice; between rows of a `[][]T`. A recursive `dst` whose slices lead back to themselves, or are shared by its elements, can come out with wrong values.
-- *Generated copiers* follow the same slice rules, but past 64 comparisons they stop reusing `dst` arrays. The generator leaves such a pair to the engine, with a warning, if it has slices in array fields or slice elements with fields the copy skips. It also leaves same-type pairs that are flat and tag-free, have unexported fields, or have two fields with one key.
-- *Copiers for nested structs:* the engine first gives each shared `dst` slice in the struct its own copy of the elements. It cannot replace unexported slices, so a copier that reuses one can still write into shared memory. Fields that a whole-struct copy covers can be zeroed in `dst` before the copier sees them.
+- *Registered copiers for nested structs:* the engine first gives each shared `dst` slice in the struct its own copy of the elements. It cannot replace unexported slices, so a copier that reuses one can still write into shared memory. Fields that a whole-struct copy covers can be zeroed in `dst` before the copier sees them.
 - *Parent from its own slice element:* values can still mix if the element reaches the slice through an interface or a dereferenced struct pointer, or in a `Merge` of elements that hold pointers or maps, as it writes through those.
 - *Map to struct:* a value that does not fit its field, or lacks a `required` field of its own, is skipped unless the field is tagged `fastcopier:",required"`. All other errors are returned: cycles, and any error of a registered copier at any depth, except one that matches `ErrTypeNonCopyable` or `ErrFieldRequireCopying`, which counts as a value that does not fit.
 
@@ -203,7 +202,7 @@ func audit() {
 }
 ```
 
-A type pair with a registered or generated copier lists no fields.
+A type pair with a registered copier lists no fields.
 
 ## Errors
 
@@ -215,31 +214,13 @@ if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
 }
 ```
 
-## Code generation
-
-Optional, for type pairs copied on a hot path. `fastcopier-gen` is a separate module; add it as a tool, at the same version as the library (generated files do not compile with an older library):
-
-```bash
-go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@latest
-```
-
-Add a directive next to your types, then run `go generate ./...`:
-
-```go
-//go:generate go tool fastcopier-gen -src=UserEntity -dst=UserDTO -out=mapper_gen.go
-```
-
-Use `-types=Foo,Bar` for same-type copies; `-tag` selects the struct tag key. The generated file registers its copier in `init()`, so your `fastcopier.Copy` calls do not change. Pairs the generator cannot reproduce are left to reflection with a warning. Build with `-tags fastcopier_no_gen` to leave generated files out.
-
-Generated files that register a copier import `github.com/expego/fastcopier/genrt` and pin `genrt.V1`, so they stop compiling until regenerated when a release bumps that pin. Package `genrt` is for generated code only and is not covered by the stability promise of package `fastcopier`: regenerate after upgrading.
-
 ## Performance
 
 - On a pointer cycle, `tiendc/go-deepcopy`, `huandu/go-clone` and `jinzhu/copier` with `DeepCopy: true` overflow the stack; CI re-checks this on every run (see the Deep table below). FastCopier returns an error, cuts the cycle or rebuilds it.
 - `jinzhu/copier` (with its default options) and `ulule/deepcopier` return slices and maps that share memory with `src`. FastCopier copies them.
 - On repeated copies into one `dst`, FastCopier allocates nothing for the Simple and Nested structs below; go-deepcopy allocates for both.
 
-The tables are regenerated by CI. Method, code-generation numbers and the safety matrix: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+The tables are regenerated by CI. Method and the safety matrix: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 <!-- BENCHMARK_RESULTS_START -->
 

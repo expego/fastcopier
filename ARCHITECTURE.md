@@ -31,12 +31,9 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 - `plan_map.go`, `plan_struct_to_map.go`, `plan_map_to_struct.go`: map plans.
 - `fields.go`: field keys, tags, embedded promotion (`parseStructFields`).
 - `inspect.go`: `Inspect`, which walks a built plan.
-- `register.go`: `RegisterCopier`, `RegisterTaggedCopier`, the registry.
-- `bridge.go`: hooks that give `genrt` the unexported engine.
+- `register.go`: `RegisterCopier` and its registry.
 - `errors.go`: sentinel errors and `CopyError`.
-- `genrt/`: runtime for generated code. `internal/genbridge/`: the hook variables.
-- `cmd/fastcopier-gen/`: the generator, a separate module.
-- `internal/gentest/`: generated fixtures and parity tests. `internal/fuzzref/`: reference deep copy for fuzzing.
+- `internal/fuzzref/`: reference deep copy for fuzzing.
 - `benchmarks/`: competitor benchmarks, a separate module.
 
 ## Plan table
@@ -76,7 +73,7 @@ A copy that already runs keeps its old plans.
 - Pointer: `ptrPlan` (pointer to pointer), `derefPlan`, `addrPlan`. `deferredPlan` stands in for a plan under construction.
 - Interface: `ifaceSrcPlan` picks the plan for the concrete type at run time. `ifaceDstPlan` clones the concrete value first.
 - Composite: `structPlan` with a `fieldPlan` per field, `slicePlan`, `mapPlan`, `structToMapPlan`, `mapToStructPlan`.
-- Registered: `registeredFuncPlan` and `genrt`'s `ctxPlan`.
+- Registered: `registeredFuncPlan`.
 
 A plan is shared by all goroutines and must not hold per-call state. Per-call state lives in `Context`.
 
@@ -108,25 +105,11 @@ Under `Merge`, nested struct fields and slice or array elements that hold a stru
 `freshOK` and `dynFresh` mark a struct that may also be copied whole when dst owns no arrays to reuse. Then `wholeFixup` sets dst to src and deep-copies only the reference fields, with no guard.
 `ctx.detached` says dst is new memory that src cannot reach, so slices and maps skip the link-after-fill step.
 
-## Registered and generated copiers
+## Registered copiers
 
 - `RegisterCopier` stores a `registeredFuncPlan` for a type pair. `newPlan` tries it first, at every depth.
-  It is skipped for `Merge`, `WithFields`, `WithPreserveSharing`, and when the plan's bound tag differs from the tag in effect.
+  It is skipped for `Merge`, `WithFields` and `WithPreserveSharing`.
 - A registered pair of a flat type makes `plainFlat` look inside types that hold it, so the whole-`Set` shortcut is not taken over a copier.
-- `genrt` is the runtime of generated files. It reaches the engine through `internal/genbridge`: `bridge.go` sets the hooks at init, and `genrt` asserts them to func types.
-  `RegisterTaggedContextCopier` wraps a copier that takes the call's `Context`, so options and cycle state flow into it.
-- Generated files carry `//go:build !fastcopier_no_gen` and `const _ = genrt.V1`. With the tag, no copier is registered and only the reflection engine runs.
-- `genrt` is outside the stability promise: a change in meaning needs `V2`, emitted by the generator, with `V1` removed.
-
-## The generator
-
-`fastcopier-gen` loads the package with `go/packages` and resolves `-types` or `-src` and `-dst` into pairs.
-`unsupportedReason` leaves a pair to the engine, with a warning, when generated code cannot match it.
-For each pair, `matchFields` (a copy of the engine's key rules in `fields.go`) picks fields, and `fieldLines` emits one statement block per field.
-`overlap.go` emits the same overlap checks as the slice guard.
-A function that needs the `Context` (cycles, engine fallback through `genrt.CopyInto`) makes its callers need it; `generate` repeats until that set stops growing.
-The template output goes through `format.Source`. `writeOutput` writes through a temp file, never overwrites a file without the generated header, and removes a stale file when nothing is left to generate.
-The generator mirrors the engine in `isFlatGoType`, `needsAggTrack` and the overlap rules; a change to one needs the other.
 
 ## Invariants
 
@@ -142,7 +125,6 @@ The generator mirrors the engine in `isFlatGoType`, `needsAggTrack` and the over
 
 Run the commands in [CONTRIBUTING.md](CONTRIBUTING.md#setup-and-commands).
 
-- Both builds matter: parity tests in `internal/gentest` compare generated copiers with the engine. Regenerate fixtures with `go generate ./internal/gentest`.
-- Fuzz targets compare against `internal/fuzzref`. Root: `FuzzDifferentialReflect`, `FuzzDifferentialFreshRoot`. In `internal/gentest`: `FuzzDifferentialGenerated`, `FuzzDifferentialGeneratedTagged`, `FuzzDifferentialGeneratedCycles`.
+- Fuzz targets `FuzzDifferentialReflect`, `FuzzDifferentialFreshRoot` compare against `internal/fuzzref`.
   Run one with `go test -run '^$' -fuzz FuzzDifferentialReflect -fuzztime 30s .`.
 - A change on a hot path needs benchmarks: see [CONTRIBUTING.md](CONTRIBUTING.md#performance).
