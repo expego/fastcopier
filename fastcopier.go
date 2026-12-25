@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 )
 
 // ctxPool reuses Context objects to reduce per-call allocations.
@@ -58,9 +57,6 @@ type Context struct {
 
 	// fieldMask, when non-nil, restricts copying to only the named fields (matched by key after tag resolution).
 	fieldMask map[string]struct{}
-
-	// acquired is set while a Context handed out by AcquireContext is held, so ReleaseContext is idempotent.
-	acquired atomic.Bool
 
 	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.
 	path     [maxPathDepth]pathKey
@@ -287,11 +283,6 @@ func Clone[T any](src T, options ...Option) (T, error) {
 			if p, ok := e.plan.(*registeredFuncPlan[T, T]); ok {
 				return cloneRegistered(p, src)
 			}
-			if p, ok := e.plan.(interface {
-				CtxFn() func(*T, *T, *Context) error
-			}); ok {
-				return cloneRegisteredCtx(p.CtxFn(), src)
-			}
 		}
 	}
 	box := &cloneBox[T]{src: src}
@@ -306,15 +297,6 @@ type cloneBox[T any] struct{ dst, src T }
 func cloneRegistered[T any](p *registeredFuncPlan[T, T], src T) (T, error) {
 	box := &cloneBox[T]{src: src}
 	err := p.fn(&box.dst, &box.src)
-	return box.dst, err
-}
-
-// cloneRegisteredCtx is cloneRegistered for a generated copier that takes the call's Context.
-func cloneRegisteredCtx[T any](fn func(*T, *T, *Context) error, src T) (T, error) {
-	box := &cloneBox[T]{src: src}
-	ctx := newCall(nil)
-	err := fn(&box.dst, &box.src, ctx)
-	ctx.release()
 	return box.dst, err
 }
 

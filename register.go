@@ -33,37 +33,20 @@ var customRegistry registry
 
 // RegisterCopier makes Copy call fn for every Dst←Src pair, at the root or nested; a later registration for the same pair replaces it.
 func RegisterCopier[Dst, Src any](fn func(dst *Dst, src *Src) error) {
-	registerCopier(fn, "")
-}
-
-// RegisterTaggedCopier is RegisterCopier for generated code: fn is bypassed when the tag key in effect is not tag.
-func RegisterTaggedCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
-	registerCopier(fn, tag)
-}
-
-func registerCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
 	if fn == nil {
 		panic("fastcopier: registering a nil copy function")
 	}
-	storePlan(reflect.TypeFor[Dst](), reflect.TypeFor[Src](), &registeredFuncPlan[Dst, Src]{fn: fn, tag: tag})
+	key := customKey{dstType: reflect.TypeFor[Dst](), srcType: reflect.TypeFor[Src]()}
+	customRegistry.Store(key, &registeredFuncPlan[Dst, Src]{fn: fn})
 }
 
 // registeredFuncPlan wraps a user-provided copy function as a plan.
 type registeredFuncPlan[Dst, Src any] struct {
-	fn  func(*Dst, *Src) error
-	tag string // generation-time tag key; empty for hand-written copiers
+	fn func(*Dst, *Src) error
 }
 
-// BoundTag, CtxFree and CtxFn are the optional hooks registeredPlanApplies, modeFor and Clone probe; exported so genrt's plan can satisfy them.
-func (p *registeredFuncPlan[Dst, Src]) BoundTag() string { return p.tag }
-
-func (p *registeredFuncPlan[Dst, Src]) CtxFree() bool { return true }
-
-// registeredPlanApplies reports whether a registered plan may serve ctx's tag key.
-func registeredPlanApplies(p plan, ctx *Context) bool {
-	b, ok := p.(interface{ BoundTag() string })
-	return !ok || b.BoundTag() == "" || b.BoundTag() == ctx.effectiveTagName()
-}
+// ctxFree lets modeFor run the plan without a Context.
+func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return true }
 
 // Copy implements plan; registered functions manage their own cycles.
 func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) error {

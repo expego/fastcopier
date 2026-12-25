@@ -218,11 +218,11 @@ func TestRegisterCopier_FlatTypesBelowRoot(t *testing.T) {
 		}
 	}
 	check(Money{1}, 1, 1) // caches plans without the copiers
-	RegisterTaggedCopier(func(d, s *Money) error { d.Amt = s.Amt * 100; return nil }, DefaultTagName)
-	RegisterTaggedCopier(func(d, s *Cents) error { *d = *s + 6; return nil }, DefaultTagName)
-	RegisterTaggedCopier(func(d *int, s *Cents) error { *d = int(*s) + 8; return nil }, DefaultTagName)
+	RegisterCopier(func(d, s *Money) error { d.Amt = s.Amt * 100; return nil })
+	RegisterCopier(func(d, s *Cents) error { *d = *s + 6; return nil })
+	RegisterCopier(func(d *int, s *Cents) error { *d = int(*s) + 8; return nil })
 	check(Money{100}, 7, 9)
-	for _, bypass := range []Option{WithSkipZeroFields(true), WithPreserveSharing(true), WithTagName("other")} {
+	for _, bypass := range []Option{WithSkipZeroFields(true), WithPreserveSharing(true)} {
 		check(Money{1}, 1, 1, bypass)
 	}
 }

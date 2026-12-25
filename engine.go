@@ -159,7 +159,7 @@ func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool)
 		return nil, false
 	}
 	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
-	if !ok || !registeredPlanApplies(p.(plan), ctx) {
+	if !ok {
 		return nil, false
 	}
 	return p.(plan), true

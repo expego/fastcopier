@@ -128,7 +128,7 @@ func (ctx *Context) leave(key pathKey) {
 // mark returns the path length, to unwind to.
 func (ctx *Context) mark() int { return ctx.depth + len(ctx.deepPath) }
 
-// unwind drops the entries added since mark after an error that does not end the call: generated code returns errors without leaving.
+// unwind drops the entries added since mark after an error that does not end the call.
 func (ctx *Context) unwind(mark int) {
 	ctx.depth = min(mark, maxPathDepth)
 	for key, i := range ctx.deepPath {
