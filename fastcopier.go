@@ -76,6 +76,9 @@ type Context struct {
 
 	guard sliceGuard
 
+	// copierRan is set once a registered copier ran in this call: it can repoint slice headers the guard checked.
+	copierRan bool
+
 	// detached is set while filling fresh memory not yet linked into dst, which src therefore cannot reach.
 	detached bool
 
@@ -84,6 +87,9 @@ type Context struct {
 	// defTag and planGen snapshot the plan table's default tag and generation at prepare.
 	defTag  string
 	planGen uint64
+
+	// spans is guardSlices scratch for dst and src; it holds addresses only, so reset skips it.
+	spans [2][guardSlicesMax]memSpan
 }
 
 func newContext() *Context {
@@ -219,6 +225,7 @@ func (ctx *Context) reset() {
 	ctx.UseGlobalCache = true
 	ctx.flags = 0
 	ctx.detached = false
+	ctx.copierRan = false
 	ctx.defTag = ""
 	ctx.building = false // only left set if a build panicked
 	if len(ctx.built) > 0 {

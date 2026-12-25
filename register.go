@@ -49,7 +49,10 @@ type registeredFuncPlan[Dst, Src any] struct {
 func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return true }
 
 // Copy implements plan; registered functions manage their own cycles.
-func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) error {
+func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *Context) error {
+	if ctx != nil {
+		ctx.copierRan = true
+	}
 	// dst is addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())
 

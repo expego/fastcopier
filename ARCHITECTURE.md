@@ -91,6 +91,9 @@ A plan is shared by all goroutines and must not hold per-call state. Per-call st
 
 A dst slice with enough capacity is resized in place, unless `reusable` says no: its array overlaps src's array, or `ctx.blocked` finds it shared.
 A struct with dst slices runs `guardSlices` once, at the outermost struct. It blocks every dst array that overlaps another dst slice, any src slice, or the dst or src struct itself (slices of an array field).
+It compares only pairs whose element types can share an array without `unsafe` (`canShare`): convertible slice types, or one type holding by value an array of the other (`[]int` into `Items[0].Arr`).
+`reusable` skips its own overlap check when both headers lie in the guarded dst and src structs, which must not overlap: the guard already compared them, and a header only keeps its array or gets a new one.
+A registered copier can repoint headers, so after one runs (`copierRan`) every check is made again.
 Blocked slices get their own array. Past 8 blocked arrays, all are blocked. A struct with slices in array fields and more than 64 slices in total gets copies of all its dst slices.
 If dst elements can hold src's list (`Kids []Node`, flag `nested`), dst always gets a new array, filled before it is linked.
 
