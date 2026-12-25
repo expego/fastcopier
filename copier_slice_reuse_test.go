@@ -367,3 +367,81 @@ func TestCopy_StructElementsUnderStructRootAreGuarded(t *testing.T) {
 		t.Run(tt.name, tt.check)
 	}
 }
+
+type reuseArrays struct {
+	F   []int
+	In  reuseInner
+	Arr [2]int
+	Mat [2]struct{ Row [2]int }
+	Two [2]reuseInner
+	R   [][]int
+	S   [][]int
+}
+
+func newReuseArrays() *reuseArrays {
+	v := &reuseArrays{F: []int{1, 2}, Arr: [2]int{3, 4}, In: reuseInner{A: []int{5}},
+		Two: [2]reuseInner{{A: []int{6}}, {A: []int{9}}}, R: [][]int{{10}}, S: [][]int{{11}}}
+	v.Mat[1].Row = [2]int{7, 8}
+	return v
+}
+
+func TestCopy_DstSlicesViewingArraysAndSliceRows(t *testing.T) {
+	intSlots := func(v *reuseArrays) []*[]int { return []*[]int{&v.F, &v.In.A, &v.Two[1].A} }
+	intViews := func(v *reuseArrays) [][]int {
+		return [][]int{v.Arr[:0], v.Mat[1].Row[:0], v.F[:0], v.Two[0].A[:0]}
+	}
+	rowViews := func(v *reuseArrays) [][][]int { return [][][]int{v.R[:0]} }
+	for from, name := range []string{"src", "dst"} {
+		for slot := range 3 {
+			for view := range 4 {
+				t.Run(fmt.Sprintf("slot %d views %s %d", slot, name, view), func(t *testing.T) {
+					src, dst := newReuseArrays(), newReuseArrays()
+					*intSlots(dst)[slot] = intViews([]*reuseArrays{src, dst}[from])[view]
+					mustCopy(t, dst, src)
+					if !reflect.DeepEqual(src, newReuseArrays()) || !reflect.DeepEqual(dst, src) {
+						t.Errorf("src %+v\ndst %+v", src, dst)
+					}
+				})
+			}
+		}
+		t.Run("rows view "+name+" rows", func(t *testing.T) {
+			src, dst := newReuseArrays(), newReuseArrays()
+			dst.S = rowViews([]*reuseArrays{src, dst}[from])[0]
+			mustCopy(t, dst, src)
+			if !reflect.DeepEqual(src, newReuseArrays()) || !reflect.DeepEqual(dst, src) {
+				t.Errorf("src %+v\ndst %+v", src, dst)
+			}
+		})
+	}
+}
+
+type reuseSkipIn struct {
+	G    []int
+	Keep []int `fastcopier:"-"`
+}
+
+type reuseSkipOut struct {
+	A, B, C, D []int
+	In         reuseSkipIn
+}
+
+func TestCopy_NestedSliceGuardWithManyOuterSlices(t *testing.T) {
+	src := func() *reuseSkipOut {
+		return &reuseSkipOut{A: []int{1}, B: []int{2}, C: []int{3}, D: []int{4}, In: reuseSkipIn{G: []int{5}}}
+	}
+	t.Run("skipped slice sharing an outer array keeps its value", func(t *testing.T) {
+		buf := []int{1, 2, 3, 4}
+		dst := reuseSkipOut{A: buf[:2], In: reuseSkipIn{Keep: buf[2:4]}}
+		mustCopy(t, &dst, src())
+		assertInts(t, "In.Keep", dst.In.Keep, 3, 4)
+		assertInts(t, "A", dst.A, 1)
+	})
+	t.Run("unshared nested slice is reused", func(t *testing.T) {
+		buf := make([]int, 0, 8)
+		dst := reuseSkipOut{In: reuseSkipIn{G: buf}}
+		mustCopy(t, &dst, src())
+		if !sameArray(dst.In.G, buf) {
+			t.Error("In.G was reallocated although it shares no array")
+		}
+	})
+}

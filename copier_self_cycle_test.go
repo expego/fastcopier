@@ -274,3 +274,95 @@ func TestCopy_SliceChangedWhileItIsCopied(t *testing.T) {
 		})
 	}
 }
+
+type overNode struct {
+	Val  int
+	Next *overNode
+}
+
+type overKid struct {
+	Val  int
+	Kids []overKid
+}
+
+type overTree struct {
+	Name string
+	Sub  map[string]overTree
+}
+
+type overBase struct {
+	F  []int
+	M  map[string]int
+	P  *overNode
+	Ns map[string]*overNode
+	In reuseInner
+}
+
+type overFull struct {
+	overBase
+	X int
+}
+
+type overTwin overBase
+
+// Val is 1 in every node: fields of dst are overwritten while src is read.
+func overChain(n int) (first *overNode) {
+	for range n {
+		first = &overNode{Val: 1, Next: first}
+	}
+	return first
+}
+
+func TestCopy_OverlappingDstAndSrc(t *testing.T) {
+	full := func() *overFull {
+		f := []int{1, 2}
+		return &overFull{X: 1, overBase: overBase{F: f, M: map[string]int{"a": 1}, P: &overNode{Val: 1},
+			Ns: map[string]*overNode{"n": {Val: 2}}, In: reuseInner{A: f[:1]}}}
+	}
+	kid := func(v int, kids ...overKid) overKid { return overKid{Val: v, Kids: kids} }
+	for name, tt := range map[string]struct {
+		build func() (dst, src, root any)
+		want  any // root after the copy
+	}{
+		"embedded from parent": {func() (_, _, _ any) { x := full(); return &x.overBase, x, x }, full()},
+		"parent from embedded": {func() (_, _, _ any) { x := full(); return x, &x.overBase, x }, full()},
+		"converted twin":       {func() (_, _, _ any) { x := full(); return (*overTwin)(&x.overBase), &x.overBase, x }, full()},
+		"next from node":       {func() (_, _, _ any) { n := overChain(2); return n.Next, n, n }, overChain(3)},
+		"node from next":       {func() (_, _, _ any) { n := overChain(3); return n, n.Next, n }, overChain(2)},
+		"element from parent": {func() (_, _, _ any) { k := kid(1, kid(1), kid(2)); return &k.Kids[0], &k, &k },
+			&overKid{1, []overKid{kid(1, kid(1), kid(2)), kid(2)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dst, src, root := tt.build()
+			mustCopy(t, dst, src)
+			if !reflect.DeepEqual(root, tt.want) {
+				t.Errorf("got  %+v\nwant %+v", root, tt.want)
+			}
+		})
+	}
+}
+
+// Recursion through slice and map values, into a fresh dst.
+func TestCopy_RecursiveStructValues(t *testing.T) {
+	kid := overKid{Val: 1, Kids: []overKid{{Val: 2}}}
+	kid.Kids[0].Kids = kid.Kids
+	tree := overTree{Name: "r", Sub: map[string]overTree{"a": {Name: "a"}}}
+	tree.Sub["a"] = overTree{Name: "a", Sub: tree.Sub}
+	for name, tt := range map[string]struct {
+		src  any
+		want error
+	}{
+		"cyclic slice":  {&kid, ErrCircularReference},
+		"cyclic map":    {&tree, ErrCircularReference},
+		"acyclic slice": {&overKid{1, []overKid{{2, []overKid{{Val: 3}}}}}, nil},
+		"acyclic map":   {&overTree{"r", map[string]overTree{"a": {"a", map[string]overTree{"b": {Name: "b"}}}}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dst := reflect.New(reflect.TypeOf(tt.src).Elem()).Interface()
+			err := Copy(dst, tt.src)
+			if !errors.Is(err, tt.want) || (tt.want == nil && !reflect.DeepEqual(dst, tt.src)) {
+				t.Errorf("err = %v, want %v; dst = %+v", err, tt.want, dst)
+			}
+		})
+	}
+}

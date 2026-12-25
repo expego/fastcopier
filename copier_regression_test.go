@@ -3,8 +3,10 @@ package fastcopier
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"testing"
+	"time"
 )
 
 type regCycHolder struct{ M map[string]any }
@@ -556,4 +558,51 @@ func TestRegressionMergeSliceCapacity(t *testing.T) {
 			return mergeInto([]regAB{{1, 2}}, src)
 		}, want: []regAB{{9, 0}, {8, 0}}},
 	})
+}
+
+func TestRegressionPointerKindsAreDeepCopied(t *testing.T) {
+	type kinds struct {
+		T *time.Time
+		U *url.URL
+		M *map[string]*regAB
+		S *[]regAB
+		A *[2]regAB
+		K map[[2]*int]string
+	}
+	now, x := time.Unix(1700000000, 5), 7
+	src := kinds{T: &now, U: &url.URL{Scheme: "https", Host: "x"}, M: &map[string]*regAB{"a": {A: 1}},
+		S: &[]regAB{{A: 2}}, A: &[2]regAB{{A: 3}}, K: map[[2]*int]string{{&x, nil}: "a"}}
+	dst, err := copyOf(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dst.T == src.T || dst.U == src.U || dst.M == src.M || dst.S == src.S || dst.A == src.A || (*dst.M)["a"] == (*src.M)["a"] {
+		t.Error("dst shares a pointer with src")
+	}
+	if !dst.T.Equal(now) || *dst.U != *src.U || !reflect.DeepEqual(dst.M, src.M) || !reflect.DeepEqual(dst.S, src.S) || *dst.A != *src.A {
+		t.Errorf("dst = %+v", dst)
+	}
+	for k, v := range dst.K {
+		if k[0] == &x || *k[0] != x || v != "a" {
+			t.Errorf("key = %v, value %q; want a copied pointer to 7", k, v)
+		}
+	}
+	if len(dst.K) != 1 {
+		t.Errorf("len(K) = %d", len(dst.K))
+	}
+}
+
+// Skip-tagged fields survive in reused slice elements and stay zero in a clone, with and without sharing.
+func TestRegressionSkipTagWithPreserveSharing(t *testing.T) {
+	src := []regFlatTagged{{A: 1, B: 2}}
+	for name, opts := range map[string][]Option{"default": nil, "sharing": {WithPreserveSharing(true)}} {
+		t.Run(name, func(t *testing.T) {
+			dst := []regFlatTagged{{A: 9, B: 9}}
+			mustCopy(t, &dst, &src, opts...)
+			c, err := Clone(src, opts...)
+			if err != nil || dst[0] != (regFlatTagged{1, 9}) || c[0] != (regFlatTagged{A: 1}) {
+				t.Errorf("dst = %+v, clone = %+v, err = %v", dst, c, err)
+			}
+		})
+	}
 }
