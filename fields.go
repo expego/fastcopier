@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-var strType = reflect.TypeFor[string]()
-
 // fieldMeta holds copying configuration for a single struct field.
 type fieldMeta struct {
 	field     *reflect.StructField
@@ -66,24 +64,23 @@ func applyTag(m *fieldMeta, tagName string) {
 		return
 	}
 
-	parts := strings.Split(tagValue, ",")
+	name, opts, _ := strings.Cut(tagValue, ",")
 	switch {
-	case parts[0] == "-":
+	case name == "-":
 		m.ignored = true
-	case parts[0] != "":
-		m.key = parts[0]
+	case name != "":
+		m.key = name
 		m.renamed = true
 	}
 
-	for _, opt := range parts[1:] {
+	for opt := range strings.SplitSeq(opts, ",") {
 		switch opt {
 		case "required":
 			if !m.ignored {
 				m.required = true
 			}
 		case "nilonzero":
-			k := m.field.Type.Kind()
-			if k == reflect.Pointer || k == reflect.Interface || k == reflect.Slice || k == reflect.Map {
+			if nillableKinds&(1<<m.field.Type.Kind()) != 0 {
 				m.nilOnZero = true
 			}
 		}
@@ -243,12 +240,12 @@ func nilOnZeroValue(val reflect.Value) {
 		case reflect.Pointer, reflect.Interface:
 			inner = inner.Elem()
 			if !inner.IsValid() || inner.IsZero() {
-				val.Set(reflect.Zero(val.Type()))
+				val.SetZero()
 				return
 			}
 		case reflect.Slice, reflect.Map:
 			if inner.Len() == 0 {
-				val.Set(reflect.Zero(val.Type()))
+				val.SetZero()
 			}
 			return
 		default:

@@ -114,6 +114,22 @@ func assertCompiles(t *testing.T, src string, code []byte) {
 // genCross generates the cross-type pairs (src, dst) given as name pairs and returns code and warnings.
 func genCross(t *testing.T, src string, names ...string) (code []byte, warnings string) {
 	t.Helper()
+	return genPairs(t, src, func(pkg *pkgInfo) []typePair {
+		var pairs []typePair
+		for i := 0; i+1 < len(names); i += 2 {
+			s, d := lookupStruct(pkg.scope, names[i]), lookupStruct(pkg.scope, names[i+1])
+			if s == nil || d == nil {
+				t.Fatalf("types %q/%q not found", names[i], names[i+1])
+			}
+			pairs = append(pairs, typePair{Dst: d, Src: s})
+		}
+		return pairs
+	})
+}
+
+// genPairs generates the pairs pick selects from src and returns code and warnings.
+func genPairs(t *testing.T, src string, pick func(*pkgInfo) []typePair) (code []byte, warnings string) {
+	t.Helper()
 	pkg, err := loadPackage(makeTmpPkg(t, src))
 	if err != nil {
 		t.Fatalf("loadPackage: %v", err)
@@ -122,15 +138,7 @@ func genCross(t *testing.T, src string, names ...string) (code []byte, warnings 
 	prev := warnOut
 	warnOut = &buf
 	defer func() { warnOut = prev }()
-	var pairs []typePair
-	for i := 0; i+1 < len(names); i += 2 {
-		s, d := lookupStruct(pkg.scope, names[i]), lookupStruct(pkg.scope, names[i+1])
-		if s == nil || d == nil {
-			t.Fatalf("types %q/%q not found", names[i], names[i+1])
-		}
-		pairs = append(pairs, typePair{Dst: d, Src: s})
-	}
-	out, err := generate(pkg, pairs)
+	out, err := generate(pkg, pick(pkg))
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}

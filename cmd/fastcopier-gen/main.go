@@ -12,11 +12,7 @@
 //
 //	//go:generate go tool fastcopier-gen -src=UserEntity -dst=UserDTO -out=copy_gen.go
 //
-// The generated file registers copy functions with fastcopier.RegisterCopier in
-// its init() so that fastcopier.Copy automatically routes to them.  Users who
-// do not want generated code simply skip go generate; the reflection engine
-// handles everything.  To exclude a generated file from a specific build, pass
-// -tags fastcopier_no_gen.
+// The generated file registers its copiers in init(), so fastcopier.Copy routes to them; -tags fastcopier_no_gen leaves them out.
 package main
 
 import (
@@ -29,6 +25,7 @@ import (
 	"go/types"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -177,8 +174,6 @@ func writeOutput(path string, out []byte) error {
 	return nil
 }
 
-// ── Package loading ───────────────────────────────────────────────────────────
-
 type pkgInfo struct {
 	name  string
 	path  string // as returned by types.Package.Path()
@@ -219,8 +214,6 @@ func lookupStruct(scope *types.Scope, name string) *types.Named {
 	return named
 }
 
-// ── Type model ────────────────────────────────────────────────────────────────
-
 type typePair struct {
 	Dst *types.Named
 	Src *types.Named
@@ -233,12 +226,6 @@ var tagName = defaultTag
 
 // warnOut receives skip warnings.
 var warnOut io.Writer = os.Stderr
-
-// fieldKey resolves the matching key of a field; ignored is true for `-` tags.
-func fieldKey(f *types.Var, tag string) (key string, ignored bool) {
-	key, _, ignored = tagKey(f, tag)
-	return key, ignored
-}
 
 // embeddedStruct returns the struct behind an embedded (possibly pointer) field, or nil.
 func embeddedStruct(f *types.Var) *types.Struct {
@@ -257,18 +244,12 @@ func structBehind(t types.Type) *types.Struct {
 	return st
 }
 
-// ── Type classification ───────────────────────────────────────────────────────
-
-// isFlatGoType mirrors the runtime isFlatType but operates on go/types.Type.
-// A type is flat when it contains no heap-allocated fields (no slices, maps,
-// pointers, interfaces, channels) — meaning direct assignment is a deep copy.
+// isFlatGoType mirrors the engine's isFlatType: plain assignment is a deep copy, and tagged fields are not flat.
 func isFlatGoType(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		// All basic types (bool, int*, uint*, float*, complex*, string) are flat.
 		return true
-	case *types.Signature:
-		// Function values are reference types but are treated as flat (same as reflect engine).
+	case *types.Signature: // shared, as in the engine
 		return true
 	case *types.Array:
 		return isFlatGoType(u.Elem())
@@ -284,12 +265,9 @@ func isFlatGoType(t types.Type) bool {
 		}
 		return true
 	default:
-		// Slice, Map, Pointer, Interface, Chan → not flat.
 		return false
 	}
 }
-
-// ── Code generation ───────────────────────────────────────────────────────────
 
 type genData struct {
 	PkgName string
@@ -343,10 +321,13 @@ type copierSet map[[2]types.Type]string
 func newCopierSet(pairs []typePair) copierSet {
 	set := make(copierSet, len(pairs))
 	for _, p := range pairs {
-		set[[2]types.Type{p.Src, p.Dst}] = "Copy" + p.Src.Obj().Name() + "To" + p.Dst.Obj().Name()
+		set[[2]types.Type{p.Src, p.Dst}] = copierName(p)
 	}
 	return set
 }
+
+// copierName is the public name of the copier generated for p.
+func copierName(p typePair) string { return "Copy" + p.Src.Obj().Name() + "To" + p.Dst.Obj().Name() }
 
 // ctxName is the Context-taking implementation behind a public copier.
 func ctxName(fn string) string { return "ctx" + fn }
@@ -381,7 +362,7 @@ func (g *generator) typeStr(t types.Type) string {
 // qualifier returns the name p is imported under, numbered when its own name is taken.
 func (g *generator) qualifier(p *types.Package) string {
 	if p.Path() == g.pkg.path {
-		return "" // same package — no qualifier needed
+		return ""
 	}
 	if i := strings.LastIndex("/"+p.Path()+"/", "/internal/"); i >= 0 && !strings.HasPrefix(g.pkg.path+"/", p.Path()[:i]) {
 		return p.Path() // not importable here: typeStr cannot evaluate a path
@@ -399,11 +380,7 @@ func (g *generator) qualifier(p *types.Package) string {
 
 // importSpecs renders import lines sorted by path, aliasing a package whose name differs from its path's last element.
 func importSpecs(imports map[string]string) []string {
-	paths := make([]string, 0, len(imports))
-	for p := range imports {
-		paths = append(paths, p)
-	}
-	slices.Sort(paths)
+	paths := slices.Sorted(maps.Keys(imports))
 	specs := make([]string, len(paths))
 	for i, p := range paths {
 		if path.Base(p) == imports[p] {
@@ -453,7 +430,6 @@ func generate(pkg *pkgInfo, pairs []typePair) ([]byte, error) {
 
 	formatted, err := format.Source(buf.Bytes())
 	if err != nil {
-		// Return the unformatted source to help debug template issues.
 		return buf.Bytes(), fmt.Errorf("formatting generated code: %w\n--- unformatted ---\n%s", err, buf.String())
 	}
 	return formatted, nil
@@ -476,9 +452,7 @@ func (g *generator) genFuncs(pairs []typePair) (funcs []genFunc, kept []typePair
 // nextCtxFuncs adds every func that used the Context to prev.
 func nextCtxFuncs(prev map[string]bool, funcs []genFunc) map[string]bool {
 	next := make(map[string]bool, len(prev)+len(funcs))
-	for k := range prev {
-		next[k] = true
-	}
+	maps.Copy(next, prev)
 	for _, f := range funcs {
 		if f.Ctx {
 			next[f.FuncName] = true
@@ -493,7 +467,7 @@ func (g *generator) genFunc(pair typePair) genFunc {
 	srcName := pair.Src.Obj().Name()
 
 	fn := genFunc{
-		FuncName: "Copy" + srcName + "To" + dstName,
+		FuncName: copierName(pair),
 		DstType:  dstName,
 		SrcType:  srcName,
 		Skip: types.Identical(pair.Dst, pair.Src) && isFlatGoType(pair.Dst) &&
@@ -598,8 +572,6 @@ func needsAggTrack(t types.Type) bool {
 	return false
 }
 
-// ── Templates ─────────────────────────────────────────────────────────────────
-
 var fileTmpl = template.Must(template.New("file").Funcs(template.FuncMap{
 	"ctxName": ctxName,
 }).Parse(generatedHeader + ` DO NOT EDIT.
@@ -645,8 +617,6 @@ func {{ctxName .FuncName}}(dst *{{.DstType}}, src *{{.SrcType}}, c *fastcopier.C
 	return nil
 }
 {{end}}`))
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
 
 func splitComma(s string) []string {
 	var out []string

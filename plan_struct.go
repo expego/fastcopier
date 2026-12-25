@@ -8,8 +8,6 @@ import (
 	"sync"
 )
 
-// ── Struct → Struct ───────────────────────────────────────────────────────────
-
 // structPlan copies one struct to another field by field, or whole with its reference fields fixed up.
 // The parsed fields stay for Inspect; they are read-only after init.
 type structPlan struct {
@@ -91,16 +89,13 @@ func (p *structPlan) fixup(dst, src reflect.Value, ctx *Context) error {
 
 func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 	if p.assignWhole {
-		// Copying a value onto itself is already complete. Clearing deep fields
-		// below would otherwise also clear the source.
+		// A self-copy is complete; clearing deep fields would clear src too.
 		if sameAddr(dst, src) {
 			return nil
 		}
 
 		dst.Set(src)
-		// The whole-struct assignment aliases slices, maps, pointers, and
-		// interfaces. Clear all of them before running their deep-copy plans so
-		// no plan can accidentally reuse source-owned storage.
+		// The Set aliased every reference field: clear them so no plan reuses src storage.
 		for _, fp := range p.deepFields {
 			fieldSetZero(dst, fp.dstIndex)
 		}
@@ -339,8 +334,10 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, seen map[reflect.Typ
 	}
 
 	for field := range t.Fields() {
-		if v, ok := field.Tag.Lookup(tagName); ok && (!skipOnly || strings.Split(v, ",")[0] == "-") {
-			return true
+		if v, ok := field.Tag.Lookup(tagName); ok {
+			if name, _, _ := strings.Cut(v, ","); !skipOnly || name == "-" {
+				return true
+			}
 		}
 		if findTag(field.Type, tagName, skipOnly, seen) {
 			return true
@@ -353,10 +350,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	df, sf := dm.field, sm.field
 
 	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
-	if sf.Type == df.Type &&
-		ctx.plainFlat(sf.Type) &&
-		!ctx.zeroCheckNeeded(sf.Type) &&
-		!typeHasTag(sf.Type, p.tagName) {
+	if sf.Type == df.Type && ctx.plainCopy(sf.Type, p.tagName) {
 		return makeFieldPlan(dm, sm, nil), nil
 	}
 
@@ -381,7 +375,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	return fp, nil
 }
 
-// mayCallCopier reports whether p may hand its own dst struct, or one in its dst array, to a registered copier; a structPlan's fields decide for themselves.
+// mayCallCopier reports whether p may pass its dst struct, or one in its dst array, to a registered copier.
 func mayCallCopier(p plan) bool {
 	switch q := realPlan(p).(type) {
 	case *derefPlan:
@@ -408,16 +402,13 @@ func makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 
 // fieldPlan copies a single src field to a dst field within their parent structs.
 type fieldPlan struct {
-	elem         plan
-	nested       *structPlan // by-value struct field a whole Set already copied; only its references need fixing
-	dstIndex     []int
-	dstNilOnZero bool
-	byValue      bool // dst is a struct or array field
-	srcIndex     []int
-	// srcKey and dstKey are the tag-resolved field keys stored at plan-build time,
-	// used by Inspect to avoid re-parsing struct tags.
-	srcKey string
-	dstKey string
+	elem           plan
+	nested         *structPlan // by-value struct field a whole Set already copied; only its references need fixing
+	dstIndex       []int
+	dstNilOnZero   bool
+	byValue        bool // dst is a struct or array field
+	srcIndex       []int
+	srcKey, dstKey string // tag-resolved keys, for Inspect
 }
 
 func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
@@ -438,7 +429,6 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 
 // store copies the field value src into its field of the struct dst.
 func (p *fieldPlan) store(dst, src reflect.Value, ctx *Context) error {
-	// SkipZeroFields: skip this field if the source value is the zero value.
 	if ctx.SkipZeroFields && src.IsZero() {
 		return nil
 	}

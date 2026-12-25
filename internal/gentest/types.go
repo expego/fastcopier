@@ -34,8 +34,7 @@ import (
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -src=PBase -dst=PTwin -out=copy_ptwin_gen.go
 //go:generate go run -C ../../cmd/fastcopier-gen . -pkg=../../internal/gentest -types=KeepElem,KeepNode,KeepBox -out=copy_keep_gen.go
 
-// Simple is a flat struct (all scalar fields) — the generator should emit
-// a direct-assignment function with zero heap allocations.
+// Simple is a flat struct.
 type Simple struct {
 	Name   string
 	Age    int
@@ -44,8 +43,7 @@ type Simple struct {
 	Active bool
 }
 
-// Nested contains a flat struct field, slices, and a pointer — exercises the
-// generator's slice-flat, struct, and pointer code paths.
+// Nested covers flat struct and slice fields.
 type Nested struct {
 	ID      int
 	Profile Simple
@@ -53,8 +51,7 @@ type Nested struct {
 	Scores  []int
 }
 
-// Complex exercises the full range of code paths: nested struct, struct slice,
-// flat map, and scalar fields.
+// Complex covers a nested struct, a struct slice and a flat map.
 type Complex struct {
 	ID       int
 	Name     string

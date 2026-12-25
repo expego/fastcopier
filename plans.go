@@ -10,8 +10,6 @@ type plan interface {
 	Copy(dst, src reflect.Value, ctx *Context) error
 }
 
-// ── Leaf plans ────────────────────────────────────────────────────────────────
-
 // skipPlan is a no-op that silently ignores non-copyable fields.
 type skipPlan struct{}
 
@@ -68,8 +66,6 @@ type chanPlan struct{}
 func (chanPlan) Copy(dst, src reflect.Value, _ *Context) error { dst.Set(src); return nil }
 
 var defaultChanPlan = chanPlan{}
-
-// ── Circular reference helper ─────────────────────────────────────────────────
 
 // maxPathDepth is how many in-progress values a Context tracks linearly before spilling to a map.
 const maxPathDepth = 16
@@ -176,8 +172,6 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 	}
 	ctx.memo[key] = dst
 }
-
-// ── Pointer plans ─────────────────────────────────────────────────────────────
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
@@ -350,18 +344,21 @@ func (ctx *Context) copyDetached(p plan, dst, src reflect.Value) error {
 	return err
 }
 
-// ── Interface plans ───────────────────────────────────────────────────────────
+// unwrapIface follows interfaces down to the concrete value, which is invalid when one is nil.
+func unwrapIface(v reflect.Value) reflect.Value {
+	for v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+	return v
+}
 
 // ifaceSrcPlan copies from an interface src to a concrete dst.
 type ifaceSrcPlan struct{}
 
 func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	for src.Kind() == reflect.Interface {
-		src = src.Elem()
-		if !src.IsValid() {
-			dst.Set(reflect.Zero(dst.Type()))
-			return nil
-		}
+	if src = unwrapIface(src); !src.IsValid() {
+		dst.SetZero()
+		return nil
 	}
 	plan, err := resolvePlan(ctx, dst.Type(), src.Type())
 	if err != nil {
@@ -379,12 +376,9 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
 		return nil // copying an interface onto itself; replacing its value would break sharing with sibling fields
 	}
-	for src.Kind() == reflect.Interface {
-		src = src.Elem()
-		if !src.IsValid() {
-			dst.Set(reflect.Zero(dst.Type()))
-			return nil
-		}
+	if src = unwrapIface(src); !src.IsValid() {
+		dst.SetZero()
+		return nil
 	}
 	srcType := src.Type()
 	if p.check && !srcType.AssignableTo(dst.Type()) {

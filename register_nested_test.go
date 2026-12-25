@@ -20,7 +20,7 @@ func TestRegisterCopier_AfterOuterPlanCachedAffectsNestedField(t *testing.T) {
 	if err := Copy(&warm, &rvOuterN{I: rvInnerN{V: 1}, M: map[string]int{"a": 1}}); err != nil {
 		t.Fatal(err)
 	}
-	key := customKey{dstType: reflectTypeOf[rvInnerN](), srcType: reflectTypeOf[rvInnerN]()}
+	key := customKey{dstType: reflect.TypeFor[rvInnerN](), srcType: reflect.TypeFor[rvInnerN]()}
 	RegisterCopier(func(dst *rvInnerN, src *rvInnerN) error { dst.V = src.V + 100; return nil })
 	defer customRegistry.Delete(key)
 
@@ -67,7 +67,7 @@ func copyRnIn(dst, src *rnIn) error {
 
 func TestRegisterCopier_NestedSharedSlices(t *testing.T) {
 	RegisterCopier(copyRnIn)
-	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[rnIn](), srcType: reflectTypeOf[rnIn]()})
+	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[rnIn](), srcType: reflect.TypeFor[rnIn]()})
 	in := rnIn{G: []int{7, 8}, Rows: []rnRow{{S: []int{9}}}}
 	for name, share := range map[string]func(d, s *rnOut){
 		"src slice":    func(d, s *rnOut) { d.In.G = s.F[:0] },
@@ -178,7 +178,7 @@ func TestCopy_SharedSlicesInArrayFields(t *testing.T) {
 		t.Errorf("large array: src = %v\ndst = %v\nwant  %s", big, bigDst, want)
 	}
 	RegisterCopier(copyRnIn)
-	defer customRegistry.Delete(customKey{dstType: reflectTypeOf[rnIn](), srcType: reflectTypeOf[rnIn]()})
+	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[rnIn](), srcType: reflect.TypeFor[rnIn]()})
 	t.Run("registered copier", check)
 }
 

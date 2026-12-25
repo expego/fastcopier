@@ -1,7 +1,5 @@
-// Package genbridge lets genrt reach the root package's unexported engine without an import cycle.
-//
-// The root package stores each hook in its init; genrt asserts them to concrete func types at var
-// initialisation, because this package cannot name *fastcopier.Context.
+// Package genbridge lets genrt reach the root package's engine without an import cycle. The root stores each hook in init
+// and genrt asserts its func type at var initialisation, as this package cannot name *fastcopier.Context.
 package genbridge
 
 // Hooks set by package fastcopier; the expected func type is listed per hook.

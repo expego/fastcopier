@@ -18,7 +18,7 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil // copying a map onto itself; the fresh dst map would empty src too
 	}
 	if src.IsNil() {
-		dst.Set(reflect.Zero(dst.Type()))
+		dst.SetZero()
 		return nil
 	}
 	if p.track && src.Len() > 0 {

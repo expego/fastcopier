@@ -529,7 +529,7 @@ func TestRegressionMergeNestedSameType(t *testing.T) {
 	})
 }
 
-// WithFields masks keys at every depth, so nested same-type values under the mask are still copied whole, as in v0.2.0.
+// WithFields masks keys at every depth, so nested same-type values under the mask are still copied whole.
 func TestRegressionMergeWithFieldsNested(t *testing.T) {
 	type items struct{ Items []regAB }
 	runRegCases(t, []regCase{

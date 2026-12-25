@@ -20,18 +20,7 @@ var (
 	ErrCircularReference = errors.New("circular reference detected")
 )
 
-// CopyError is a structured error that carries field-level context about a copy failure.
-// It wraps one of the sentinel errors (ErrTypeNonCopyable, ErrTypeInvalid, etc.) so that
-// errors.Is continues to work, while giving callers precise diagnostic information.
-//
-// Example:
-//
-//	err := fastcopier.Copy(&dst, &src)
-//	var ce *fastcopier.CopyError
-//	if errors.As(err, &ce) {
-//	    fmt.Printf("failed copying %s → %s (field %s): %v\n",
-//	        ce.SrcType, ce.DstType, ce.SrcField, ce.Err)
-//	}
+// CopyError carries the types and field of a failed copy and wraps a sentinel error, so errors.Is still works.
 type CopyError struct {
 	// SrcType is the fully-qualified type name of the source value involved in the failure.
 	SrcType string
@@ -61,7 +50,7 @@ func (e *CopyError) Unwrap() error { return e.Err }
 
 // newCopyError constructs a CopyError for a type-level failure (no field context).
 func newCopyError(err error, srcType, dstType reflect.Type) *CopyError {
-	return &CopyError{Err: err, SrcType: srcType.String(), DstType: dstType.String()}
+	return newFieldCopyError(err, srcType, dstType, "", "")
 }
 
 // newFieldCopyError constructs a CopyError with field-level context.

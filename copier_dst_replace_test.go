@@ -5,51 +5,51 @@ import (
 	"testing"
 )
 
-type revUbase struct {
+type uBase struct {
 	S []int
 	n int
 }
 
-type revEUP struct {
-	*revUbase
+type eUP struct {
+	*uBase
 	X int
 }
 
-func TestReviewUnexportedEmbeddedPointer(t *testing.T) {
-	mk := func() revEUP { return revEUP{&revUbase{[]int{1}, 2}, 3} }
+func TestUnexportedEmbeddedPointer(t *testing.T) {
+	mk := func() eUP { return eUP{&uBase{[]int{1}, 2}, 3} }
 	t.Run("struct", func(t *testing.T) {
-		var dst revEUP
+		var dst eUP
 		src := mk()
 		if err := Copy(&dst, &src); err != nil {
 			t.Fatal(err)
 		}
-		if dst.X != 3 || dst.revUbase != src.revUbase {
+		if dst.X != 3 || dst.uBase != src.uBase {
 			t.Fatalf("dst = %+v, want X 3 and the unexported pointer shared", dst)
 		}
 	})
 	t.Run("nil pointer", func(t *testing.T) {
-		var dst revEUP
-		if err := Copy(&dst, &revEUP{X: 3}); err != nil || dst.X != 3 || dst.revUbase != nil {
+		var dst eUP
+		if err := Copy(&dst, &eUP{X: 3}); err != nil || dst.X != 3 || dst.uBase != nil {
 			t.Fatalf("dst = %+v, err = %v", dst, err)
 		}
 	})
 	t.Run("slice", func(t *testing.T) {
-		var dst []revEUP
-		src := []revEUP{mk()}
+		var dst []eUP
+		src := []eUP{mk()}
 		if err := Copy(&dst, &src); err != nil {
 			t.Fatal(err)
 		}
-		if len(dst) != 1 || dst[0].X != 3 || dst[0].revUbase != src[0].revUbase {
+		if len(dst) != 1 || dst[0].X != 3 || dst[0].uBase != src[0].uBase {
 			t.Fatalf("dst = %+v, want X 3 and the unexported pointer shared", dst)
 		}
 	})
 	t.Run("map to struct", func(t *testing.T) {
-		var dst revEUP
+		var dst eUP
 		src := map[string]any{"X": 3, "S": []int{1}}
 		if err := Copy(&dst, &src); err != nil {
 			t.Fatal(err)
 		}
-		if dst.X != 3 || dst.revUbase != nil {
+		if dst.X != 3 || dst.uBase != nil {
 			t.Fatalf("dst = %+v", dst)
 		}
 	})
@@ -65,21 +65,21 @@ func TestReviewUnexportedEmbeddedPointer(t *testing.T) {
 	})
 }
 
-type revReuseWhole struct {
+type dstReuseWhole struct {
 	M map[string]int
 	S []int
 	P *int
 }
 
 // The tagged field forces the field-by-field path.
-type revReuseTagged struct {
+type dstReuseTagged struct {
 	M map[string]int
 	S []int
 	P *int
 	T int `fastcopier:"-"`
 }
 
-func TestReviewDstReuse(t *testing.T) {
+func TestDstReuse(t *testing.T) {
 	cases := []struct {
 		name       string
 		run        func(m map[string]int, s []int, p *int, srcP *int) (map[string]int, []int, *int, error)
@@ -90,8 +90,8 @@ func TestReviewDstReuse(t *testing.T) {
 		{
 			name: "assignWhole",
 			run: func(m map[string]int, s []int, p, srcP *int) (map[string]int, []int, *int, error) {
-				dst := revReuseWhole{M: m, S: s, P: p}
-				src := revReuseWhole{M: map[string]int{"new": 1}, S: []int{1}, P: srcP}
+				dst := dstReuseWhole{M: m, S: s, P: p}
+				src := dstReuseWhole{M: map[string]int{"new": 1}, S: []int{1}, P: srcP}
 				err := Copy(&dst, &src)
 				return dst.M, dst.S, dst.P, err
 			},
@@ -102,8 +102,8 @@ func TestReviewDstReuse(t *testing.T) {
 		{
 			name: "field-by-field",
 			run: func(m map[string]int, s []int, p, srcP *int) (map[string]int, []int, *int, error) {
-				dst := revReuseTagged{M: m, S: s, P: p}
-				src := revReuseTagged{M: map[string]int{"new": 1}, S: []int{1}, P: srcP}
+				dst := dstReuseTagged{M: m, S: s, P: p}
+				src := dstReuseTagged{M: map[string]int{"new": 1}, S: []int{1}, P: srcP}
 				err := Copy(&dst, &src)
 				return dst.M, dst.S, dst.P, err
 			},
@@ -136,7 +136,7 @@ func TestReviewDstReuse(t *testing.T) {
 	}
 }
 
-type revReuseDeep struct {
+type dstReuseDeep struct {
 	PS []*int
 	MP map[string]*int
 	T  int `fastcopier:"-"`
@@ -144,8 +144,8 @@ type revReuseDeep struct {
 
 func TestCopyReplacesNestedDstPointers(t *testing.T) {
 	oldA, oldB, one := 5, 6, 1
-	dst := revReuseDeep{PS: []*int{&oldA}, MP: map[string]*int{"old": &oldB}}
-	src := revReuseDeep{PS: []*int{&one}, MP: map[string]*int{"new": &one}}
+	dst := dstReuseDeep{PS: []*int{&oldA}, MP: map[string]*int{"old": &oldB}}
+	src := dstReuseDeep{PS: []*int{&one}, MP: map[string]*int{"new": &one}}
 	if err := Copy(&dst, &src); err != nil {
 		t.Fatal(err)
 	}
@@ -204,9 +204,9 @@ func TestCopyTopLevelReplacesDst(t *testing.T) {
 
 func TestMergeKeepsDstMapAndPointee(t *testing.T) {
 	old := 2
-	dst := revReuseTagged{M: map[string]int{"old": 9}, P: &old}
+	dst := dstReuseTagged{M: map[string]int{"old": 9}, P: &old}
 	one := 1
-	src := revReuseTagged{M: map[string]int{"new": 1}, P: &one}
+	src := dstReuseTagged{M: map[string]int{"new": 1}, P: &one}
 	if err := Merge(&dst, &src); err != nil {
 		t.Fatal(err)
 	}

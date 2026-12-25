@@ -31,28 +31,12 @@ func (r *registry) Store(k customKey, v any) {
 // customRegistry maps (dstType, srcType) pairs to user-registered Plans.
 var customRegistry registry
 
-// RegisterCopier registers a zero-reflection copy function for Dst←Src copies.
-//
-// When fastcopier.Copy(&dst, &src) is called and the concrete types of dst
-// and src match Dst and Src exactly, fn is called directly — the reflection
-// engine is bypassed entirely. The engine also calls fn for every such pair
-// it meets inside a larger value.
-//
-// Typical usage is in an init() function inside a file produced by
-// fastcopier-gen:
-//
-//	func init() {
-//	    fastcopier.RegisterCopier(CopyUserEntityToUserDTO)
-//	}
-//
-// RegisterCopier is safe for concurrent use. Registering the same type pair
-// twice overwrites the previous entry.
+// RegisterCopier makes Copy call fn for every Dst←Src pair, at the root or nested; a later registration for the same pair replaces it.
 func RegisterCopier[Dst, Src any](fn func(dst *Dst, src *Src) error) {
 	registerCopier(fn, "")
 }
 
-// RegisterTaggedCopier is RegisterCopier for generated code: fn is bypassed
-// whenever the struct tag key in effect differs from tag.
+// RegisterTaggedCopier is RegisterCopier for generated code: fn is bypassed when the tag key in effect is not tag.
 func RegisterTaggedCopier[Dst, Src any](fn func(dst *Dst, src *Src) error, tag string) {
 	registerCopier(fn, tag)
 }
@@ -83,17 +67,14 @@ func registeredPlanApplies(p plan, ctx *Context) bool {
 
 // Copy implements plan; registered functions manage their own cycles.
 func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, _ *Context) error {
-	// dst is always addressable: it comes from reflect.ValueOf(dstPtr).Elem().
+	// dst is addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())
 
-	// src is addressable when the caller passed a pointer (the common case,
-	// because Copy() dereferences the src pointer upfront in fastcopier.go).
 	if src.CanAddr() {
 		return p.fn(dstPtr, (*Src)(src.Addr().UnsafePointer()))
 	}
 
-	// Rare: src was passed as a bare value (not a pointer).
-	// Box it once to get an addressable copy, then call fn.
+	// A bare src value is boxed once.
 	v := src.Interface().(Src)
 	return p.fn(dstPtr, &v)
 }

@@ -26,6 +26,8 @@ var (
 	loopKinds = kindsOf(reflect.Interface, reflect.Map, reflect.Slice)
 	intKinds  = kindsOf(reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr)
+	// nillableKinds are those the nilonzero tag option applies to.
+	nillableKinds = kindsOf(reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map)
 
 	kindsCache sync.Map // reflect.Type -> kindSet
 )
@@ -56,15 +58,11 @@ func isFlatType(t reflect.Type) bool { return kindsIn(t)&^flatKinds == 0 }
 func needsAggTrack(t reflect.Type) bool { return kindsIn(t)&loopKinds != 0 }
 
 const (
-	// flagBit* are bit positions in Context.flags, which is part of every plan key; bits 0, 2, 4 and 6 are free.
+	// flagBit* are bit positions in Context.flags, which is part of every plan key.
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
-	// flagBitSkipZeroFields separates cached plans for Merge/SkipZeroFields from
-	// regular Copy plans.  Flat shortcuts must not assign structs whole when this
-	// flag is set, so that per-field zero checks are evaluated at runtime.
-	flagBitSkipZeroFields = 5
-	// flagBitPreserveSharing keeps sharing plans, which bypass registered copiers, apart from plain ones.
-	flagBitPreserveSharing = 7
+	flagBitSkipZeroFields         = 5 // flat shortcuts must not assign structs whole: zero checks are per field
+	flagBitPreserveSharing        = 7 // sharing plans bypass registered copiers
 )
 
 // defaultFlags is ctx.flags of an option-free call.
@@ -170,8 +168,8 @@ func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool)
 // plainFlat reports whether one Set copies a t-to-t pair: t is flat and no registered copier applies to it or inside it.
 // It is checked at every plan build and not remembered by type, as a copier can be registered at any time.
 func (ctx *Context) plainFlat(t reflect.Type) bool {
-	if !isFlatType(t) || !customRegistry.flat.Load() {
-		return isFlatType(t)
+	if flat := isFlatType(t); !flat || !customRegistry.flat.Load() {
+		return flat
 	}
 	if _, ok := registeredPlanFor(ctx, t, t); ok {
 		return false
@@ -193,6 +191,11 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 // Not under WithFields: its mask applies at every depth and would skip t's inner fields.
 func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
 	return ctx.SkipZeroFields && ctx.fieldMask == nil && kindsIn(t)&kindsOf(reflect.Struct) != 0
+}
+
+// plainCopy reports whether one Set is all it takes to copy a t-to-t pair under tag.
+func (ctx *Context) plainCopy(t reflect.Type, tag string) bool {
+	return ctx.plainFlat(t) && !ctx.zeroCheckNeeded(t) && !typeHasTag(t, tag)
 }
 
 // newPlan builds the plan for one type pair.
@@ -293,12 +296,9 @@ func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType && isOpaqueStruct(srcType) {
 		return defaultOpaquePlan, nil
 	}
-	// A flat type has no heap-allocated fields, so one Set is a correct deep copy.
-	// Merge, WithFields and tags decide per field, so they cannot use it.
-	if dstType == srcType && ctx.plainFlat(srcType) &&
-		ctx.flags&(1<<flagBitSkipZeroFields) == 0 &&
-		ctx.fieldMask == nil &&
-		!typeHasTag(srcType, ctx.effectiveTagName()) {
+	// One Set deep-copies a flat type; Merge, WithFields and tags decide per field.
+	tag := ctx.effectiveTagName()
+	if canAssignWholeStruct(ctx, dstType, srcType, tag) && ctx.plainFlat(srcType) && !typeHasTag(srcType, tag) {
 		return defaultAssignPlan, nil
 	}
 

@@ -4,7 +4,7 @@ import "reflect"
 
 // SlicesOverlap reports whether the arrays behind a and b, up to capacity, share memory.
 func SlicesOverlap[E any](a, b []E) bool {
-	// Not a call to MixedSlicesOverlap: that measured over 10% slower per check.
+	// Separate from MixedSlicesOverlap: one size check measured >10% faster.
 	if cap(a) == 0 || cap(b) == 0 {
 		return false
 	}

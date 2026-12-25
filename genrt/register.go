@@ -34,7 +34,7 @@ func (p *ctxPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *fastcopier.Context
 	if src.CanAddr() {
 		return p.fn(dstPtr, (*Src)(src.Addr().UnsafePointer()), ctx)
 	}
-	// A bare (non-pointer) src is boxed once to get an addressable copy.
+	// A bare src value is boxed once.
 	v := src.Interface().(Src)
 	return p.fn(dstPtr, &v, ctx)
 }

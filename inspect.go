@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+// Values of FieldMapping.Action.
+const (
+	actionAssign   = "assign"
+	actionConvert  = "convert"
+	actionDeepCopy = "deep-copy"
+	actionSkip     = "skip"
+)
+
 // FieldMapping describes how a single field will be copied from source to destination.
 type FieldMapping struct {
 	// SrcField is the source struct field name (after tag resolution).
@@ -20,14 +28,7 @@ type FieldMapping struct {
 	Action string
 }
 
-// InspectPlan is a human-readable description of what Copy will do for a given
-// (dst, src) type pair. It lists every field that will be copied, how it will be
-// copied, and which source fields have no matching destination (and will be silently
-// skipped).
-//
-// Use Inspect at program startup to audit field mappings and catch mismatches early.
-// This is especially useful for AI coding agents that need to reason about the
-// mapping before executing it.
+// InspectPlan describes what Copy does for a (dst, src) type pair: the fields it copies and the src fields it skips.
 type InspectPlan struct {
 	// SrcType is the fully-qualified type name of the source.
 	SrcType string
@@ -56,23 +57,7 @@ func (p *InspectPlan) String() string {
 	return b.String()
 }
 
-// Inspect builds and returns the copy plan for the given (dst, src) pair without
-// executing any copy. dst must be a non-nil pointer; src may be a value or pointer.
-//
-// The returned InspectPlan describes every field mapping, the action that will be
-// taken (assign / convert / deep-copy / skip), and which source fields have no
-// matching destination.
-//
-// Inspect is safe to call concurrently and uses the global plan cache, so repeated
-// calls for the same type pair are cheap.
-//
-// Example:
-//
-//	plan, err := fastcopier.Inspect(&UserDTO{}, &UserEntity{})
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
-//	fmt.Print(plan)
+// Inspect returns the copy plan for (dst, src) without copying; it uses the global plan cache and is safe for concurrent use.
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	_, srcVal, dstType, err := validateAndDeref(dst, src)
 	if err != nil {
@@ -100,13 +85,13 @@ func inspectPlan(pl plan, ip *InspectPlan, srcType, dstType reflect.Type) {
 	case *structPlan:
 		inspectStructPlan(p, ip, srcType, dstType)
 	case assignPlan, opaquePlan:
-		ip.addWhole(srcType, dstType, "assign")
+		ip.addWhole(srcType, dstType, actionAssign)
 	case convertPlan:
-		ip.addWhole(srcType, dstType, "convert")
+		ip.addWhole(srcType, dstType, actionConvert)
 	case *slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
-		ip.addWhole(srcType, dstType, "deep-copy")
+		ip.addWhole(srcType, dstType, actionDeepCopy)
 	case skipPlan:
-		ip.addWhole(srcType, dstType, "skip")
+		ip.addWhole(srcType, dstType, actionSkip)
 	case *ptrPlan:
 		inspectPlan(p.elem, ip, srcType.Elem(), dstType.Elem())
 	case *derefPlan:
@@ -125,7 +110,6 @@ func (p *InspectPlan) addWhole(srcType, dstType reflect.Type, action string) {
 // inspectStructPlan walks a structPlan's field list and classifies each fieldPlan.
 func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect.Type) {
 	for _, fp := range sp.fields {
-		// Resolve types via index (needed for Action classification).
 		srcField := srcType.FieldByIndex(fp.srcIndex)
 		dstField := dstType.FieldByIndex(fp.dstIndex)
 
@@ -148,23 +132,20 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 // classifyPlan returns a human-readable action string for a field-level plan.
 func classifyPlan(p plan, srcType reflect.Type) string {
 	if p == nil {
-		// nil elem in fieldPlan means a direct Set (same type, flat).
-		// Struct fields report "deep-copy" even when implemented as a single Set,
-		// because conceptually copying a struct is a deep copy operation.
+		// A nil elem is a direct Set; a struct field still reports deep-copy.
 		if srcType.Kind() == reflect.Struct {
-			return "deep-copy"
+			return actionDeepCopy
 		}
-		return "assign"
+		return actionAssign
 	}
 	switch p.(type) {
 	case assignPlan:
-		return "assign"
+		return actionAssign
 	case convertPlan:
-		return "convert"
+		return actionConvert
 	case skipPlan:
-		return "skip"
+		return actionSkip
 	default:
-		// Pointer plans, slice plans, struct plans, map plans — all are deep-copy.
-		return "deep-copy"
+		return actionDeepCopy
 	}
 }
