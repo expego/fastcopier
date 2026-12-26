@@ -105,6 +105,13 @@ func newGuardArrHolder() *guardArrHolder {
 	return &guardArrHolder{Items: []guardArrElem{{Arr: [4]int{1, 2, 3, 4}}}, Ints: []int{5, 6}}
 }
 
+type guardRepoint struct{ P *[]int }
+
+type guardRepointHolder struct {
+	X guardRepoint // copied before S
+	S []int
+}
+
 // Pins which shared arrays the slice guard and reusable catch, across element types, paths and src kinds.
 func TestGuard_DetectionMatrix(t *testing.T) {
 	tests := []struct {
@@ -200,6 +207,19 @@ func TestGuard_DetectionMatrix(t *testing.T) {
 			if sameArray(o.A, o.Inner.A) {
 				t.Error("o.Inner.A still shares o.A")
 			}
+		}},
+		{"copier repoints a dst slice into src after the guard", func(t *testing.T) {
+			RegisterCopier(func(dst, src *guardRepoint) error { *dst.P = (*src.P)[1:1]; return nil })
+			t.Cleanup(func() {
+				customRegistry.Delete(customKey{reflect.TypeFor[guardRepoint](), reflect.TypeFor[guardRepoint]()})
+			})
+			src := guardRepointHolder{S: append(make([]int, 0, 8), 1, 2, 3)}
+			src.X.P = &src.S
+			dst := guardRepointHolder{}
+			dst.X.P = &dst.S
+			mustCopy(t, &dst, &src)
+			assertInts(t, "src.S", src.S, 1, 2, 3)
+			assertInts(t, "dst.S", dst.S, 1, 2, 3)
 		}},
 	}
 	for _, tt := range tests {
