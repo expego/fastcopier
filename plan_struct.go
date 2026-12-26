@@ -16,6 +16,10 @@ type structPlan struct {
 	deepFields  []*fieldPlan
 	dstSlices   []sliceField
 	srcSlices   []sliceField
+	peers       []slicePeers // per dst slice; nil when the guard compares every pair
+	srcNeeded   uint16       // src slices some dst slice can share an array with
+	dstSize     uintptr
+	srcSize     uintptr
 	hasArrays   bool // dst has slices in array fields
 	holdsArray  bool // dst or src has array fields, whose memory a dst slice can point into
 	detachAll   bool // array fields hold too many slices to look for shared ones
@@ -121,17 +125,8 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.src = parseStructFields(srcType, p.tagName, false)
 
 	p.fields = make([]*fieldPlan, 0, len(p.dst.list))
-	p.dstSlices = collectSlices(dstType, nil, false, nil, &p.holdsArray)
-	p.srcSlices = collectSlices(srcType, nil, false, nil, &p.holdsArray)
-	inArray, outside := func(f sliceField) bool { return f.inArray }, func(f sliceField) bool { return !f.inArray }
-	p.hasArrays = slices.ContainsFunc(p.dstSlices, inArray)
-	p.detachAll = p.hasArrays && len(p.dstSlices) > arraySlicesMax ||
-		len(p.srcSlices) > arraySlicesMax && slices.ContainsFunc(p.srcSlices, inArray)
-	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
 	whole := canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
-	if whole && !slices.ContainsFunc(p.dstSlices, outside) {
-		p.dstSlices = nil // slices in arrays alone are not worth losing the whole Set, after which none is reused
-	}
+	p.initSlices(dstType, srcType, whole)
 	p.assignWhole = whole && (len(p.dstSlices) == 0 || hasUnexported(dstType))
 	// Tagged types and slices in arrays stay field by field: key shadowing and array-element reuse are not modelled.
 	p.freshOK = p.assignWhole || (whole &&
@@ -160,6 +155,24 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 		}
 	}
 	return nil
+}
+
+// initSlices lists the slices the guard compares and which pairs of them can share an array.
+func (p *structPlan) initSlices(dstType, srcType reflect.Type, whole bool) {
+	p.dstSize, p.srcSize = dstType.Size(), srcType.Size()
+	p.dstSlices = collectSlices(dstType, nil, false, nil, &p.holdsArray)
+	p.srcSlices = collectSlices(srcType, nil, false, nil, &p.holdsArray)
+	inArray, outside := func(f sliceField) bool { return f.inArray }, func(f sliceField) bool { return !f.inArray }
+	p.hasArrays = slices.ContainsFunc(p.dstSlices, inArray)
+	p.detachAll = p.hasArrays && len(p.dstSlices) > arraySlicesMax ||
+		len(p.srcSlices) > arraySlicesMax && slices.ContainsFunc(p.srcSlices, inArray)
+	// Slice fields copied field by field keep dst's arrays for reuse; a whole Set would replace them.
+	if whole && !slices.ContainsFunc(p.dstSlices, outside) {
+		p.dstSlices = nil // slices in arrays alone are not worth losing the whole Set, after which none is reused
+	}
+	if n := len(p.dstSlices); n > 0 && n <= guardSlicesMax && len(p.srcSlices) <= guardSlicesMax {
+		p.peers, p.srcNeeded = peersOf(p.dstSlices, p.srcSlices)
+	}
 }
 
 // initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
