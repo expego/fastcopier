@@ -16,7 +16,7 @@ Reasons to switch:
 Stay with jinzhu/copier if you rely on any of these, which fastcopier does not have:
 
 - copying from methods, or into setter methods;
-- `Converters` chosen per call, or `FieldNameMapping` for types you cannot tag;
+- `Converters` chosen per call;
 - case-insensitive field matching;
 - `sql.Scanner` / `driver.Valuer` conversion, such as `sql.NullString` to `string`;
 - appending a single struct to a slice;
@@ -67,7 +67,7 @@ err := fastcopier.Copy(&dst, &src)
 | `Option{IgnoreEmpty: true}` | `fastcopier.Merge(&dst, &src)` or `WithSkipZeroFields(true)` |
 | `Option{CaseSensitive: true}` | always case-sensitive |
 | `Option{Converters: ...}` | `fastcopier.RegisterCopier` (global, per type pair) (`converter`) |
-| `Option{FieldNameMapping: ...}` | struct tags (`field_name_mapping`) |
+| `Option{FieldNameMapping: ...}` | struct tags, or [`WithFieldTags`](#types-you-cannot-tag) (`field_name_mapping`) |
 | `copier:"Name"` | `fastcopier:"Name"`, or `copier:"Name"` with the tag key set |
 | `copier:"-"` | `fastcopier:"-"` (works on `src` too) |
 | `copier:"must"` | `fastcopier:",required"` (checks the mapping, not the value) |
@@ -110,6 +110,12 @@ A registered copier applies to that pair everywhere in the process. `Merge` and 
 
 Top-level zero fields are skipped by both. (`zero_skipped`)
 
+A nil element of a `[]*T` stays nil in `dst`. To drop nil elements, do it after the copy:
+
+```go
+dst.Items = slices.DeleteFunc(dst.Items, func(p *Item) bool { return p == nil })
+```
+
 ### Matching fields
 
 - **Case.** jinzhu matches `UserID` to `UserId` unless `CaseSensitive` is set; fastcopier does not. Add a tag. (`case_folded`, `case_sensitive`)
@@ -137,6 +143,28 @@ Values and pointers convert both ways in both libraries. (`value_to_pointer`, `p
 - **Do not add `,required` to a `copier` tag that jinzhu still reads.** `copier:",required"` panics there, and `copier:"Name,required"` returns an error. (`required_missing`, `required_named`)
 - jinzhu v0.4.0 has no `override` tag; it returns an error for it. (`override`)
 
+### Types you cannot tag
+
+Generated models and other types you do not own take their tags from code:
+
+```go
+// Build once and reuse: a new value rebuilds its plans.
+var userTags = fastcopier.WithFieldTags(
+	fastcopier.TagsFor[gql.User, domain.User](map[string]string{
+		"ID":  "UserID",    // gql.User.ID is filled from domain.User.UserID
+		"Age": ",keepzero", // keep a pointer to 0
+	}),
+)
+
+err := fastcopier.Copy(&out, &user, userTags, fastcopier.WithNilOnZero(true))
+```
+
+- The keys are Go field names declared directly in the `dst` type, and the tags apply only to copies from that `src` type.
+- `WithNilOnZero(true)` sets `dst` pointer, interface, slice and map fields to nil when the copied value is zero or empty, also a pointer to `0`, `false` or `""`.
+- `,keepzero` excludes one field from `WithNilOnZero`.
+
+The limits are in [Struct tags](../README.md#struct-tags).
+
 ### Cycles
 
 On a self-referencing value, jinzhu's default copy returns a `dst` that points back into `src`; fastcopier returns `ErrCircularReference`. (`cycle`) To keep the shape instead, use `WithPreserveSharing(true)`, or `WithCircularReferencePolicy(CircularRefSkip)` to cut the back-reference.
@@ -148,7 +176,8 @@ With `DeepCopy: true`, jinzhu overflows the stack on a cycle, which cannot be re
 - [ ] Go 1.27 or later.
 - [ ] `SetDefaultTagName("copier")` runs before the first copy, or tags are renamed to `fastcopier`.
 - [ ] No `must` or `nopanic` left in tags that fastcopier reads.
-- [ ] No reliance on method or setter copying, case folding, or `FieldNameMapping`.
+- [ ] No reliance on method or setter copying, or case folding.
+- [ ] Each `FieldNameMapping` is replaced by struct tags or `WithFieldTags`.
 - [ ] Converters and `Valuer`/`Scanner` pairs have a `RegisterCopier`.
 - [ ] No caller depends on `dst` sharing data with `src`, on old map keys or slice elements surviving, or on writes through an existing pointer.
 - [ ] Each mapping is checked at startup, and its skipped fields reviewed:
