@@ -55,6 +55,9 @@ type Context struct {
 	// TagName overrides the struct tag key for this call; empty means the package default.
 	TagName string
 
+	// fieldTags, when non-nil, holds the virtual tags of WithFieldTags and the plans built with them.
+	fieldTags *fieldTagSet
+
 	// nilOnZero tags every nillable dst field ",nilonzero".
 	nilOnZero bool
 
@@ -226,6 +229,7 @@ func (ctx *Context) reset() {
 	}
 	ctx.fieldMask = nil
 	ctx.nilOnZero = false
+	ctx.fieldTags = nil
 	ctx.TagName = ""
 	ctx.SkipZeroFields = false
 	ctx.PreserveSharing = false

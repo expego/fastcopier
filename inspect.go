@@ -57,7 +57,7 @@ func (p *InspectPlan) String() string {
 	return b.String()
 }
 
-// Inspect returns the copy plan for (dst, src) without copying; it uses the global plan cache and is safe for concurrent use.
+// Inspect returns the copy plan for (dst, src) without copying; it uses the plan cache like Copy and is safe for concurrent use.
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	_, srcVal, dstType, err := validateAndDeref(dst, src)
 	if err != nil {

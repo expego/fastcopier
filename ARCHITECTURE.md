@@ -30,6 +30,7 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 - `plan_typed.go`: native copiers for a few common flat slice and map types.
 - `plan_map.go`, `plan_struct_to_map.go`, `plan_map_to_struct.go`: map plans.
 - `fields.go`: field keys, tags, embedded promotion (`parseStructFields`).
+- `field_tags.go`: `TagsFor`, `WithFieldTags` and the option's plan table.
 - `inspect.go`: `Inspect`, which walks a built plan.
 - `register.go`: `RegisterCopier` and its registry.
 - `errors.go`: sentinel errors and `CopyError`.
@@ -66,6 +67,11 @@ How a build publishes:
 What invalidates plans: `resetPlans` starts a new, empty table with the next generation. Outer plans hold their nested plans, so no plan is kept.
 It runs on every registered copier (`customRegistry.Store`) and on `ClearCache`; `SetDefaultTagName` does the same and also changes the default tag.
 A copy that already runs keeps its old plans.
+
+Each `WithFieldTags` value has its own table, because its tags are not in the key. Calls with it read and publish that table only; masked and private calls behave as above.
+The value is shared by goroutines, so `publishPlans` writes it under `plansMu` too. It is stamped with the global generation and default tag, is read only while the global table is still in the call's generation,
+and is replaced at the first publish of a newer one. So everything that resets `plans` invalidates it.
+Virtual tags reach only the dst fields of a listed struct pair. `TagsFor` requires two different types, and every whole-value shortcut requires identical ones.
 
 ## Plan kinds
 
@@ -115,6 +121,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 
 - `RegisterCopier` stores a `registeredFuncPlan` for a type pair. `newPlan` tries it first, at every depth.
   It is skipped for `Merge`, `WithPreserveSharing` and, down to the outermost struct, `WithFields`.
+- A pair listed in `WithFieldTags` skips its copier.
 - A registered pair of a flat type makes `plainFlat` look inside types that hold it, so the whole-`Set` shortcut is not taken over a copier.
 
 ## Invariants

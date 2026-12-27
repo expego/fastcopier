@@ -100,16 +100,20 @@ func (t *planTable) grown() *planTable {
 	return next
 }
 
-// publishPlans adds built to the plans of generation gen and reports false if that generation has ended.
+// publishPlans adds built to ref's plans of generation gen and reports false if that generation has ended.
 // Copies may see only some of the plans, so every plan must be complete before the first one is added.
-func publishPlans(gen uint64, built map[planKey]builtPlan) bool {
+func publishPlans(ref *atomic.Pointer[planTable], gen uint64, built map[planKey]builtPlan) bool {
 	plansMu.Lock()
 	defer plansMu.Unlock()
-	old := plans.Load()
-	if old.gen != gen {
+	global := plans.Load()
+	if global.gen != gen {
 		return false
 	}
+	old := ref.Load()
 	t := old
+	if t == nil || t.gen != gen { // only a WithFieldTags table can lag behind the global one
+		t = newPlanTable(global.tag, gen, minTableSize)
+	}
 	for key, b := range built {
 		// A masked plan's key does not say which fields; a taken key means another call built the plan first.
 		if key.flags&(1<<flagBitFieldMask) != 0 || t.get(key) != nil {
@@ -121,7 +125,7 @@ func publishPlans(gen uint64, built map[planKey]builtPlan) bool {
 		t.put(&tableEntry{key: key, mode: modeFor(b.plan), plan: b.plan})
 	}
 	if t != old {
-		plans.Store(t)
+		ref.Store(t)
 	}
 	return true
 }

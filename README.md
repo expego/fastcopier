@@ -156,6 +156,7 @@ func main() {
 | `WithSkipZeroFields(true)` | Skip zero-value source fields (what `Merge` does) |
 | `WithPreserveSharing(true)` | Keep shared pointers shared and rebuild pointer cycles |
 | `WithNilOnZero(true)` | Treat every `dst` pointer, interface, slice and map field as tagged `,nilonzero` |
+| `WithFieldTags(TagsFor[Dst, Src](tags))` | Tag the fields of `Dst` from code, for types you cannot tag; build it once and reuse it |
 | `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
@@ -179,6 +180,26 @@ Add `,required` to fail when a field cannot be copied. Add `,nilonzero` to a `ds
 `WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves. A pointer to a meaningful zero (`0`, `false`, `""`) also becomes nil. With `WithPreserveSharing`, tag and option can also nil a back-reference to a struct that is not filled yet.
 
 The default tag key is `fastcopier`, so it does not clash with `jinzhu/copier` tags. To reuse those, call `fastcopier.SetDefaultTagName("copier")` once at startup; see [Migrating from jinzhu/copier](docs/MIGRATING_FROM_JINZHU.md).
+
+**Types you cannot tag**, such as generated models, take their tags from code:
+
+```go
+// Build once and reuse: a new value rebuilds its plans.
+var userTags = fastcopier.WithFieldTags(
+	fastcopier.TagsFor[gql.User, domain.User](map[string]string{
+		"ID":       "UserID",    // Go field name of gql.User -> tag value
+		"Internal": "-",
+		"Age":      ",nilonzero",
+	}),
+)
+
+err := fastcopier.Copy(&out, &user, userTags, fastcopier.WithNilOnZero(true))
+```
+
+- The tags apply to copies from that `Src` struct to that `Dst` struct, at every depth, and replace the struct tags of the listed fields.
+- Only fields declared directly in `Dst` can be listed, not promoted ones. A pair of embedded structs applies only where the two are copied as one field, not where their fields are promoted.
+- The last `WithFieldTags` of a call wins, so pass all pairs to one. Struct↔map copies ignore it, and a listed pair bypasses its registered copier.
+- `TagsFor` panics on non-struct or identical types, an unknown field and an unknown tag option; `WithFieldTags` panics on a repeated pair.
 
 ### Embedded structs
 

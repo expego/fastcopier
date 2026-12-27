@@ -121,8 +121,8 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 
 func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
-	p.dst = parseStructFields(dstType, p.tagName, false)
-	p.src = parseStructFields(srcType, p.tagName, false)
+	p.dst = parseStructFields(dstType, p.tagName, false, ctx.virtualTags(dstType, srcType))
+	p.src = parseStructFields(srcType, p.tagName, false, nil)
 
 	p.fields = make([]*fieldPlan, 0, len(p.dst.list))
 	whole := canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
@@ -212,8 +212,8 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	if p.freshOK && fp.elem != nil {
 		p.deepFields = append(p.deepFields, fp)
 	}
-	dm.setCopied(sm.field.Type, p.tagName)
-	sm.setCopied(dm.field.Type, p.tagName)
+	dm.setCopied(sm.field.Type, p.tagName, nil)
+	sm.setCopied(dm.field.Type, p.tagName, ctx.virtualTags(derefType(dm.field.Type), derefType(sm.field.Type)))
 	return nil
 }
 
@@ -226,7 +226,7 @@ func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int)
 		case p.assignWhole && ctx.plainFlat(sf.Type) || slices.ContainsFunc(p.fields, planned):
 		case sf.IsExported():
 			m := &fieldMeta{field: &sf, index: index}
-			applyTag(m, p.tagName)
+			applyTag(m, p.tagName, nil)
 			fp, err := p.buildFieldPlan(ctx, t, t, m, m)
 			if err != nil {
 				return err
