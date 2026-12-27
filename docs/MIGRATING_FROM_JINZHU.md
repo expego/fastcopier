@@ -90,7 +90,7 @@ func init() {
 }
 ```
 
-A registered copier applies to that pair everywhere in the process. `Merge`, `WithFields` and `WithPreserveSharing` bypass it ([Copy semantics](../README.md#copy-semantics)).
+A registered copier applies to that pair everywhere in the process. `Merge` and `WithPreserveSharing` bypass it, and `WithFields` does down to the outermost struct ([Copy semantics](../README.md#copy-semantics)).
 
 ## Behaviour differences
 

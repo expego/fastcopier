@@ -40,8 +40,10 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 
 The table `plans` is an atomic pointer to an open-addressing table of immutable entries.
 A key is `planKey`: the address of each type descriptor plus `flags`.
-Flags hold `CopyBetweenPtrAndValue`, `IgnoreNonCopyableTypes`, `SkipZeroFields` and `PreserveSharing`.
-Options that change a plan but are not in the key (`WithTagName`, `WithFields`, `WithGlobalCache(false)`) make the call private: it neither reads nor publishes the table.
+Flags hold `CopyBetweenPtrAndValue`, `IgnoreNonCopyableTypes`, `SkipZeroFields`, `PreserveSharing` and whether a field mask applies.
+Options that change a plan but are not in the key (`WithTagName`, `WithGlobalCache(false)`) make the call private: it neither reads nor publishes the table.
+`WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays. The plans down to it carry the mask bit and are never published.
+The bit and the mask are dropped for that struct's fields, for plans through a map, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
 
 ```
 resolvePlan(key)
@@ -105,14 +107,14 @@ A registered copier cannot see the guard, so `detachShared` first gives shared d
 
 When src and dst are the same type and nothing is skipped by tags, `Merge` or `WithFields`, `structPlan` copies whole (`assignWhole`) if the struct has unexported fields or no slices to reuse:
 `Set` carries the unexported fields over, then every reference field of dst is cleared and deep-copied.
-Under `Merge`, nested struct fields and slice or array elements that hold a struct are not assigned or bulk-copied either (`zeroCheckNeeded`), except under `WithFields`, whose mask applies at every depth.
+Under `Merge`, and above the outermost struct of a `WithFields` call, values that hold a struct are not assigned or bulk-copied either (`zeroCheckNeeded`).
 `freshOK` and `dynFresh` mark a struct that may also be copied whole when dst owns no arrays to reuse. Then `wholeFixup` sets dst to src and deep-copies only the reference fields, with no guard.
 `ctx.detached` says dst is new memory that src cannot reach, so slices and maps skip the link-after-fill step.
 
 ## Registered copiers
 
 - `RegisterCopier` stores a `registeredFuncPlan` for a type pair. `newPlan` tries it first, at every depth.
-  It is skipped for `Merge`, `WithFields` and `WithPreserveSharing`.
+  It is skipped for `Merge`, `WithPreserveSharing` and, down to the outermost struct, `WithFields`.
 - A registered pair of a flat type makes `plainFlat` look inside types that hold it, so the whole-`Set` shortcut is not taken over a copier.
 
 ## Invariants
