@@ -74,7 +74,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	p.track = needsAggTrack(srcType.Elem())
-	dst := parseStructFields(dstType, ctx.effectiveTagName(), true)
+	dst := parseStructFields(dstType, ctx.effectiveTagName(), true, nil)
 	for _, dm := range dst.list {
 		if !dm.field.IsExported() {
 			continue

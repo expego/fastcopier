@@ -13,6 +13,7 @@ type fieldMeta struct {
 	ignored   bool
 	required  bool
 	nilOnZero bool
+	keepZero  bool // WithNilOnZero leaves this field alone
 	renamed   bool // true when key came from an explicit tag rename
 
 	parent    *fieldMeta // embedded field that promotes this one; nil for a direct field
@@ -20,6 +21,7 @@ type fieldMeta struct {
 	ambiguous bool
 	copied    bool                  // has a plan of its own
 	peerKeys  map[string]*fieldMeta // for a copied embedded struct: the keys of the struct on the other side; nil means all
+	ownKeys   map[string]*fieldMeta // for a copied embedded dst struct with virtual tags: its keys under them
 }
 
 // isCopied reports whether m has a plan of its own or lies in an embedded struct that was copied whole.
@@ -32,8 +34,24 @@ func (m *fieldMeta) isCopied() bool {
 	return m.copied
 }
 
-// isMatched is isCopied, but a whole copy counts only if the struct on the other side has m's key.
+// isRetagged reports whether virtual tags took m's key from it inside an embedded struct that was copied whole.
+func (m *fieldMeta) isRetagged() bool {
+	for e := m.parent; e != nil; e = e.parent {
+		if e.ownKeys == nil {
+			continue
+		}
+		if own := e.ownKeys[m.key]; own == nil || !slices.Equal(own.index, m.index[len(e.index):]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMatched is isCopied, but a whole copy counts only if the struct on the other side has m's key or m was retagged.
 func (m *fieldMeta) isMatched() bool {
+	if m.isRetagged() {
+		return true // the whole copy decided it, as it would with struct tags
+	}
 	for e := m.parent; e != nil; e = e.parent {
 		if peer := e.peerKeys[m.key]; e.copied && (e.peerKeys == nil || peer != nil && peer.field.IsExported()) {
 			return true
@@ -42,29 +60,47 @@ func (m *fieldMeta) isMatched() bool {
 	return m.copied
 }
 
-// setCopied marks m as planned with a field of type peer on the other side.
-func (m *fieldMeta) setCopied(peer reflect.Type, tagName string) {
+// setCopied marks m as planned with a field of type peer on the other side; virtual holds peer's tags, if it is a dst.
+func (m *fieldMeta) setCopied(peer reflect.Type, tagName string, virtual map[string]string) {
 	m.copied = true
 	if !m.field.Anonymous || peer == m.field.Type {
 		return
 	}
-	if peer.Kind() == reflect.Pointer {
-		peer = peer.Elem()
-	}
-	if peer.Kind() == reflect.Struct {
-		m.peerKeys = parseStructFields(peer, tagName, false).byKey
+	if peer = derefType(peer); peer.Kind() == reflect.Struct {
+		m.peerKeys = parseStructFields(peer, tagName, false, virtual).byKey
 	}
 }
 
-// applyTag parses the struct tag on m and fills in its configuration.
-func applyTag(m *fieldMeta, tagName string) {
-	tagValue, ok := m.field.Tag.Lookup(tagName)
-	m.key = m.field.Name
-	if !ok {
-		return
+// keepOwnKeys records the keys virtual tags give an embedded dst struct, as its promoted fields were parsed without them.
+func (m *fieldMeta) keepOwnKeys(virtual map[string]string, tagName string) {
+	if virtual != nil && m.field.Anonymous {
+		m.ownKeys = parseStructFields(derefType(m.field.Type), tagName, false, virtual).byKey
 	}
+}
 
-	name, opts, _ := strings.Cut(tagValue, ",")
+// derefType strips one pointer from t.
+func derefType(t reflect.Type) reflect.Type {
+	if t.Kind() == reflect.Pointer {
+		return t.Elem()
+	}
+	return t
+}
+
+// applyTag configures m from its virtual tag if it has one, else from its struct tag.
+func applyTag(m *fieldMeta, tagName string, virtual map[string]string) {
+	value, ok := virtual[m.field.Name]
+	if !ok {
+		value, ok = m.field.Tag.Lookup(tagName)
+	}
+	m.key = m.field.Name
+	if ok {
+		applyTagValue(m, value)
+	}
+}
+
+// applyTagValue parses one tag value into m and returns an option it does not know, if any.
+func applyTagValue(m *fieldMeta, value string) (unknown string) {
+	name, opts, _ := strings.Cut(value, ",")
 	switch {
 	case name == "-":
 		m.ignored = true
@@ -75,16 +111,18 @@ func applyTag(m *fieldMeta, tagName string) {
 
 	for opt := range strings.SplitSeq(opts, ",") {
 		switch opt {
+		case "":
 		case "required":
-			if !m.ignored {
-				m.required = true
-			}
+			m.required = !m.ignored
 		case "nilonzero":
-			if nillableKinds&(1<<m.field.Type.Kind()) != 0 {
-				m.nilOnZero = true
-			}
+			m.nilOnZero = nillableKinds&(1<<m.field.Type.Kind()) != 0
+		case "keepzero":
+			m.keepZero = true
+		default:
+			unknown = opt
 		}
 	}
+	return unknown
 }
 
 // structFields holds the fields of a struct that a key reaches, shallowest first and in declaration order.
@@ -103,8 +141,8 @@ type embeddedStruct struct {
 }
 
 // parseStructFields resolves keys like Go resolves selectors: the shallowest field wins, a tie promotes nothing.
-// With flatten, as for maps, embedded fields are no keys themselves.
-func parseStructFields(typ reflect.Type, tagName string, flatten bool) structFields {
+// With flatten, as for maps, embedded fields are no keys themselves. virtual replaces tags of typ's own fields.
+func parseStructFields(typ reflect.Type, tagName string, flatten bool, virtual map[string]string) structFields {
 	n := typ.NumField()
 	fs := structFields{list: make([]*fieldMeta, 0, n), byKey: make(map[string]*fieldMeta, n)}
 	seen := map[reflect.Type]bool{}
@@ -117,7 +155,7 @@ func parseStructFields(typ reflect.Type, tagName string, flatten bool) structFie
 			}
 			seen[e.typ] = true
 			for i := range e.typ.NumField() {
-				m := newFieldMeta(e, i, tagName)
+				m := newFieldMeta(e, i, tagName, virtual)
 				if m.ignored {
 					continue
 				}
@@ -135,13 +173,14 @@ func parseStructFields(typ reflect.Type, tagName string, flatten bool) structFie
 	return fs
 }
 
-func newFieldMeta(e embeddedStruct, i int, tagName string) *fieldMeta {
+func newFieldMeta(e embeddedStruct, i int, tagName string, virtual map[string]string) *fieldMeta {
 	sf := e.typ.Field(i)
 	m := &fieldMeta{field: &sf, parent: e.field, index: sf.Index, ambiguous: e.repeated}
 	if e.field != nil {
 		m.index = append(slices.Clone(e.field.index), i)
+		virtual = nil // promoted fields belong to another struct
 	}
-	applyTag(m, tagName)
+	applyTag(m, tagName, virtual)
 	return m
 }
 

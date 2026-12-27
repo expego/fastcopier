@@ -111,10 +111,8 @@ func (ctx *Context) dropMask() {
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	key := keyFor(dstType, srcType, ctx.flags)
 	if !ctx.private {
-		if t := plans.Load(); t.gen == ctx.planGen {
-			if e := t.get(key); e != nil {
-				return e.plan, nil
-			}
+		if e := ctx.cachedPlan(key); e != nil {
+			return e.plan, nil
 		}
 	}
 	if b, ok := ctx.built[key]; ok {
@@ -159,7 +157,7 @@ func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan,
 				sp.finish()
 			}
 		}
-		if err == nil && !ctx.private && publishPlans(ctx.planGen, ctx.built) {
+		if err == nil && !ctx.private && publishPlans(ctx.planRef(), ctx.planGen, ctx.built) {
 			clear(ctx.built)
 		}
 	}
@@ -167,9 +165,12 @@ func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan,
 }
 
 // registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
-// Merge, WithFields and sharing cannot be honoured by registered functions, so they skip it.
+// Merge, WithFields, sharing and field tags cannot be honoured by registered functions, so they skip it.
 func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool) {
 	if ctx.SkipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
+		return nil, false
+	}
+	if ctx.virtualTags(dstType, srcType) != nil {
 		return nil, false
 	}
 	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})

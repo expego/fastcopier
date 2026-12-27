@@ -50,7 +50,7 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		return fmt.Errorf("%w: copying struct '%v' to 'map[%v]%v' requires string key",
 			ErrTypeNonCopyable, srcType, keyType, valType)
 	}
-	for _, sm := range parseStructFields(srcType, ctx.effectiveTagName(), true).list {
+	for _, sm := range parseStructFields(srcType, ctx.effectiveTagName(), true, nil).list {
 		if !sm.field.IsExported() {
 			continue
 		}

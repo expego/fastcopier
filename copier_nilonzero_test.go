@@ -184,3 +184,40 @@ func TestNilOnZeroValue_EndsOnPointerLoop(t *testing.T) {
 		t.Errorf("option: %v, %v", b, err)
 	}
 }
+
+func TestKeepZero(t *testing.T) {
+	type in struct{ P *int }
+	type colors struct {
+		R    *int `fastcopier:",keepzero"`
+		G    *int `fastcopier:"Green,required,keepzero"`
+		Both *int `fastcopier:",keepzero,nilonzero"`
+		In   *in  `fastcopier:",keepzero"`
+		B    *int
+	}
+	type plain struct {
+		R, G, Both *int
+		In         *in
+		B          *int
+	}
+	type src struct {
+		R, Green, Both *int
+		In             *in
+		B              *int
+	}
+	z := new(int)
+	full := src{z, z, z, &in{z}, z}
+	on := WithNilOnZero(true)
+	want := colors{R: z, G: z, In: &in{}}
+	asMap := map[string]any{"R": z, "Green": z, "Both": z, "In": &in{z}, "B": z}
+	virtual := WithFieldTags(TagsFor[plain, src](map[string]string{
+		"R": ",keepzero", "G": "Green,keepzero", "Both": ",keepzero,nilonzero", "In": ",keepzero",
+	}))
+	runRegCases(t, []regCase{
+		{"tag", func() (any, error) { return copyOnto(colors{}, full, on) }, want, nil},
+		{"map to struct", func() (any, error) { return copyOnto(colors{}, asMap, on) }, want, nil},
+		{"TagsFor", func() (any, error) { return copyOnto(plain{}, full, on, virtual) }, plain(want), nil},
+		{"no option, no effect", func() (any, error) {
+			return copyOnto(colors{}, full)
+		}, colors{R: z, G: z, In: &in{z}, B: z}, nil},
+	})
+}
