@@ -130,7 +130,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 - Every flat shortcut respects tags: `typeHasTag` for `Set` and `reflect.Copy`, `typeHasSkipTag` for `assignWhole`, and registered copiers through `plainFlat`.
 - Dst is linked only after it is filled, because src may reach dst. See `ptrPlan`, `mapPlan`, `copyThenLink`.
 - Every plan of a build is complete before the first is published, and a stale generation publishes nothing.
-- A new option that changes a plan gets a flag bit in `Context.flags` or makes the call private. A new Context field is cleared in `reset`.
+- A new option that changes a plan gets a flag bit in `Context.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new Context field is cleared in `reset`.
 - Plans are immutable once published and hold no per-call state.
 - The root module has no dependencies.
 

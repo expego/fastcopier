@@ -164,6 +164,8 @@ func main() {
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
 | `WithGlobalCache(false)` | Do not use the plan cache |
 
+With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
+
 `WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type.
 
 ### Struct tags
@@ -323,6 +325,16 @@ Library versions: tiendc/go-deepcopy v1.7.2, huandu/go-clone v1.8.0, jinzhu/copi
 See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety matrix.
 
 <!-- BENCHMARK_RESULTS_END -->
+
+## Upgrading from v0.2
+
+- Delete the `*_gen.go` files and the `//go:generate fastcopier-gen` lines, then remove the tool: `go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@none`.
+- `Copy` calls need no change. They now use reflection, which is slower than the generated code on nested structs; for a hot type pair, register a hand-written function with `RegisterCopier`.
+- Replace `RegisterTaggedCopier` with `RegisterCopier`, which takes no tag argument.
+- Check `WithFields` calls: names now select fields of the outermost struct only, and nested values are copied whole.
+- Drop `-tags fastcopier_no_gen`; it does nothing.
+
+The [CHANGELOG](CHANGELOG.md) lists every change.
 
 ## Stability
 
