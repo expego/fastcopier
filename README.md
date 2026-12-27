@@ -197,9 +197,9 @@ err := fastcopier.Copy(&out, &user, userTags, fastcopier.WithNilOnZero(true))
 ```
 
 - The tags apply to copies from that `Src` struct to that `Dst` struct, at every depth, and replace the struct tags of the listed fields.
-- Only fields declared directly in `Dst` can be listed, not promoted ones. A pair of embedded structs applies only where the two are copied as one field, not where their fields are promoted.
-- The last `WithFieldTags` of a call wins, so pass all pairs to one. Struct↔map copies ignore it, and a listed pair bypasses its registered copier.
-- `TagsFor` panics on non-struct or identical types, an unknown field and an unknown tag option; `WithFieldTags` panics on a repeated pair.
+- Only fields declared directly in `Dst` can be listed, not promoted ones. A pair of embedded structs applies only where the two are copied as one field, not where their fields are promoted. So a rename listed for them cannot take a key that only the outer `Src` has.
+- The last `WithFieldTags` of a call wins, so pass all pairs to one. Struct↔map copies ignore it, and a listed pair bypasses the copier registered for that exact struct pair, though not one registered for its pointers or slices.
+- `TagsFor` panics on non-struct or identical types, an unknown or unexported field and an unknown tag option; `WithFieldTags` panics on a zero `FieldTags` and on a repeated pair.
 
 ### Embedded structs
 
