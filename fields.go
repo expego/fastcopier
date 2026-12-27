@@ -232,10 +232,13 @@ func fieldSetZero(v reflect.Value, index []int) {
 	}
 }
 
+// maxNilChain bounds the pointers nilOnZeroValue follows, as a chain can lead back to itself (type P *P).
+const maxNilChain = 64
+
 // nilOnZeroValue sets a nillable value to nil when its inner value is zero/empty.
 func nilOnZeroValue(val reflect.Value) {
 	inner := val
-	for {
+	for range maxNilChain {
 		switch inner.Kind() { //nolint:exhaustive
 		case reflect.Pointer, reflect.Interface:
 			inner = inner.Elem()

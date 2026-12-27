@@ -159,3 +159,28 @@ func TestWithNilOnZero(t *testing.T) {
 		}, true, nil},
 	})
 }
+
+type nzLoop *nzLoop
+
+func TestNilOnZeroValue_EndsOnPointerLoop(t *testing.T) {
+	var p nzLoop
+	p = &p
+	var x any
+	x = &x
+	type tagged struct {
+		P nzLoop `fastcopier:",nilonzero"`
+		X any    `fastcopier:",nilonzero"`
+	}
+	type plain struct {
+		P nzLoop
+		X any
+	}
+	a, err := Clone(tagged{p, x}, WithPreserveSharing(true))
+	if err != nil || a.P == nil || a.X == nil {
+		t.Errorf("tag: %v, %v", a, err)
+	}
+	b, err := Clone(plain{p, x}, WithPreserveSharing(true), WithNilOnZero(true))
+	if err != nil || b.P == nil || b.X == nil {
+		t.Errorf("option: %v, %v", b, err)
+	}
+}
