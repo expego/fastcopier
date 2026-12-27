@@ -368,7 +368,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 
 	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
 	if sf.Type == df.Type && ctx.plainCopy(sf.Type, p.tagName) {
-		return makeFieldPlan(dm, sm, nil), nil
+		return ctx.makeFieldPlan(dm, sm, nil), nil
 	}
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)
@@ -387,7 +387,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 			return nil, newRequiredFieldError(srcStructType, sm.field.Name)
 		}
 	}
-	fp := makeFieldPlan(dm, sm, cp)
+	fp := ctx.makeFieldPlan(dm, sm, cp)
 	fp.byValue = df.Type.Kind() == reflect.Struct || df.Type.Kind() == reflect.Array
 	return fp, nil
 }
@@ -406,15 +406,20 @@ func mayCallCopier(p plan) bool {
 }
 
 // makeFieldPlan builds the copy step for one field pair; callers have already applied the skip and required tags.
-func makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
+func (ctx *Context) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 	return &fieldPlan{
 		elem:         cp,
 		dstIndex:     dm.index,
-		dstNilOnZero: dm.nilOnZero,
+		dstNilOnZero: ctx.nilsOnZero(dm),
 		srcIndex:     sm.index,
 		srcKey:       sm.key,
 		dstKey:       dm.key,
 	}
+}
+
+// nilsOnZero reports whether dm's field becomes nil when its copied value is zero or empty.
+func (ctx *Context) nilsOnZero(dm *fieldMeta) bool {
+	return dm.nilOnZero || ctx.nilOnZero && nillableKinds&(1<<dm.field.Type.Kind()) != 0
 }
 
 // fieldPlan copies a single src field to a dst field within their parent structs.

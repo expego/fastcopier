@@ -80,7 +80,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 			continue
 		}
 		f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
-		f.fieldPlan = fieldPlan{dstIndex: dm.index, dstNilOnZero: dm.nilOnZero, dstKey: dm.key}
+		f.fieldPlan = fieldPlan{dstIndex: dm.index, dstNilOnZero: ctx.nilsOnZero(dm), dstKey: dm.key}
 		f.elem, f.err = resolvePlan(ctx, dm.field.Type, srcType.Elem())
 		switch {
 		case f.err == nil && dm.required && f.elem == plan(defaultSkipPlan):

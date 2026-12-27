@@ -55,6 +55,9 @@ type Context struct {
 	// TagName overrides the struct tag key for this call; empty means the package default.
 	TagName string
 
+	// nilOnZero tags every nillable dst field ",nilonzero".
+	nilOnZero bool
+
 	// fieldMask, when non-nil, names the keys (after tag resolution) copied in the outermost struct.
 	fieldMask map[string]struct{}
 
@@ -119,6 +122,11 @@ func WithGlobalCache(flag bool) Option {
 // WithPreserveSharing makes pointers shared in src stay shared in dst and rebuilds pointer cycles.
 func WithPreserveSharing(flag bool) Option {
 	return func(ctx *Context) { ctx.PreserveSharing = flag }
+}
+
+// WithNilOnZero treats every nillable dst struct field as tagged ",nilonzero", so a pointer to a meaningful zero also becomes nil.
+func WithNilOnZero(flag bool) Option {
+	return func(ctx *Context) { ctx.nilOnZero = flag }
 }
 
 // Copy deep-copies src, a value or pointer, into dst, a non-nil pointer.
@@ -217,6 +225,7 @@ func (ctx *Context) reset() {
 		ctx.guard = sliceGuard{} // only left set if a copy panicked
 	}
 	ctx.fieldMask = nil
+	ctx.nilOnZero = false
 	ctx.TagName = ""
 	ctx.SkipZeroFields = false
 	ctx.PreserveSharing = false

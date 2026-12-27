@@ -61,6 +61,7 @@ const (
 	// flagBit* are bit positions in Context.flags, which is part of every plan key.
 	flagBitFieldMask              = 0 // plans above the outermost struct of a masked call; never published
 	flagBitCopyBetweenPtrAndValue = 1
+	flagBitNilOnZero              = 2
 	flagBitIgnoreNonCopyableTypes = 3
 	flagBitSkipZeroFields         = 5 // flat shortcuts must not assign structs whole: zero checks are per field
 	flagBitPreserveSharing        = 7 // sharing plans bypass registered copiers
@@ -79,6 +80,9 @@ func (ctx *Context) prepare() {
 	var f uint8
 	if ctx.fieldMask != nil {
 		f |= 1 << flagBitFieldMask
+	}
+	if ctx.nilOnZero {
+		f |= 1 << flagBitNilOnZero
 	}
 	if ctx.CopyBetweenPtrAndValue {
 		f |= 1 << flagBitCopyBetweenPtrAndValue
