@@ -55,7 +55,7 @@ type Context struct {
 	// TagName overrides the struct tag key for this call; empty means the package default.
 	TagName string
 
-	// fieldMask, when non-nil, restricts copying to only the named fields (matched by key after tag resolution).
+	// fieldMask, when non-nil, names the keys (after tag resolution) copied in the outermost struct.
 	fieldMask map[string]struct{}
 
 	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.
@@ -151,6 +151,7 @@ func copyRoot(dst, src any, options []Option, fresh bool) error {
 	}
 	if p == nil {
 		p, err = resolvePlan(ctx, dstType, srcVal.Type())
+		ctx.dropMask() // plans resolved at run time are below the outermost struct
 	}
 	switch {
 	case err != nil:
@@ -260,7 +261,7 @@ func WithTagName(tag string) Option {
 	}
 }
 
-// WithFields restricts copying to the named keys at every depth; it bypasses the plan cache, so keep it out of hot loops.
+// WithFields restricts the outermost struct to the named keys and rebuilds its plan on every call, so keep it out of hot loops.
 func WithFields(fields ...string) Option {
 	return func(ctx *Context) {
 		if len(fields) == 0 {
@@ -270,7 +271,6 @@ func WithFields(fields ...string) Option {
 		for _, f := range fields {
 			ctx.fieldMask[f] = struct{}{}
 		}
-		ctx.UseGlobalCache = false
 	}
 }
 
@@ -338,7 +338,7 @@ func MustRegister(dst, src any, options ...Option) {
 	mustRegister("MustRegister", dst, src, options...)
 }
 
-// MustRegisterWithFields is MustRegister with WithFields: the plan is validated but never cached.
+// MustRegisterWithFields is MustRegister with WithFields: only the plans below the outermost struct are cached.
 func MustRegisterWithFields(dst, src any, fields ...string) {
 	mustRegister("MustRegisterWithFields", dst, src, WithFields(fields...))
 }

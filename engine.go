@@ -59,6 +59,7 @@ func needsAggTrack(t reflect.Type) bool { return kindsIn(t)&loopKinds != 0 }
 
 const (
 	// flagBit* are bit positions in Context.flags, which is part of every plan key.
+	flagBitFieldMask              = 0 // plans above the outermost struct of a masked call; never published
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitIgnoreNonCopyableTypes = 3
 	flagBitSkipZeroFields         = 5 // flat shortcuts must not assign structs whole: zero checks are per field
@@ -71,11 +72,14 @@ const defaultFlags uint8 = 1 << flagBitCopyBetweenPtrAndValue
 func (ctx *Context) prepare() {
 	t := plans.Load()
 	ctx.defTag, ctx.planGen = t.tag, t.gen
-	// Plans built under a per-call tag key or field mask must not be published, as their key holds neither.
-	ctx.private = !ctx.UseGlobalCache || ctx.TagName != "" || ctx.fieldMask != nil
+	// Plans built under a per-call tag key must not be published, as their key does not hold it.
+	ctx.private = !ctx.UseGlobalCache || ctx.TagName != ""
 
 	// Built in a local and stored once: prepare must stay within the inlining budget.
 	var f uint8
+	if ctx.fieldMask != nil {
+		f |= 1 << flagBitFieldMask
+	}
 	if ctx.CopyBetweenPtrAndValue {
 		f |= 1 << flagBitCopyBetweenPtrAndValue
 	}
@@ -92,6 +96,12 @@ func (ctx *Context) prepare() {
 
 // sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
 func (ctx *Context) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
+
+// dropMask ends the field mask: plans resolved from here on copy in full and have the usual keys.
+func (ctx *Context) dropMask() {
+	ctx.fieldMask = nil
+	ctx.flags &^= 1 << flagBitFieldMask
+}
 
 // resolvePlan returns the plan for (dstType, srcType), building it on first use.
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
@@ -187,10 +197,9 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 	return true
 }
 
-// zeroCheckNeeded reports whether Merge must walk into t, as one Set would copy a struct's zero fields too.
-// Not under WithFields: its mask applies at every depth and would skip t's inner fields.
+// zeroCheckNeeded reports whether t must be walked, as one Set would copy a struct's zero or masked fields too.
 func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
-	return ctx.SkipZeroFields && ctx.fieldMask == nil && kindsIn(t)&kindsOf(reflect.Struct) != 0
+	return (ctx.SkipZeroFields || ctx.fieldMask != nil) && kindsIn(t)&kindsOf(reflect.Struct) != 0
 }
 
 // plainCopy reports whether one Set is all it takes to copy a t-to-t pair under tag.
@@ -220,11 +229,11 @@ func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	case srcKind == reflect.Struct && dstKind == reflect.Struct:
 		return newStructPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Struct && dstKind == reflect.Map:
-		return initPlan(ctx, dstType, srcType, &structToMapPlan{})
+		return initMapPlan(ctx, dstType, srcType, &structToMapPlan{})
 	case srcKind == reflect.Map && dstKind == reflect.Map:
-		return initPlan(ctx, dstType, srcType, &mapPlan{})
+		return initMapPlan(ctx, dstType, srcType, &mapPlan{})
 	case srcKind == reflect.Map && dstKind == reflect.Struct:
-		return initPlan(ctx, dstType, srcType, &mapToStructPlan{})
+		return initMapPlan(ctx, dstType, srcType, &mapToStructPlan{})
 	case isList(srcKind) && isList(dstKind):
 		return initPlan(ctx, dstType, srcType, &slicePlan{})
 	}
@@ -244,6 +253,14 @@ func initPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (pla
 		return nil, err
 	}
 	return p, nil
+}
+
+// initMapPlan is initPlan for a plan through a map, where the field mask ends.
+func initMapPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (plan, error) {
+	mask, flags := ctx.fieldMask, ctx.flags
+	ctx.dropMask()
+	defer func() { ctx.fieldMask, ctx.flags = mask, flags }()
+	return initPlan(ctx, dstType, srcType, p)
 }
 
 // newScalarPlan handles scalar and func source types.

@@ -111,8 +111,9 @@ func publishPlans(gen uint64, built map[planKey]builtPlan) bool {
 	}
 	t := old
 	for key, b := range built {
-		if t.get(key) != nil {
-			continue // another call built the same plan first
+		// A masked plan's key does not say which fields; a taken key means another call built the plan first.
+		if key.flags&(1<<flagBitFieldMask) != 0 || t.get(key) != nil {
+			continue
 		}
 		if (t.n+1)*2 > len(t.slots) {
 			t = t.grown()

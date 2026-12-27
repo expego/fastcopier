@@ -531,20 +531,110 @@ func TestRegressionMergeNestedSameType(t *testing.T) {
 	})
 }
 
-// WithFields masks keys at every depth, so nested same-type values under the mask are still copied whole.
+// WithFields masks only the outermost struct, so Merge zero-checks everything below it.
 func TestRegressionMergeWithFieldsNested(t *testing.T) {
 	type items struct{ Items []regAB }
 	runRegCases(t, []regCase{
 		{name: "nested struct", run: func() (any, error) {
 			return mergeInto(regNest{regAB{5, 5}}, regNest{regAB{A: 1}}, WithFields("X"))
-		}, want: regNest{regAB{1, 0}}},
+		}, want: regNest{regAB{1, 5}}},
 		{name: "slice of structs", run: func() (any, error) {
 			return mergeInto(items{[]regAB{{5, 5}}}, items{[]regAB{{A: 1}}}, WithFields("Items"))
-		}, want: items{[]regAB{{1, 0}}}},
+		}, want: items{[]regAB{{1, 5}}}},
 		{name: "unmasked field kept", run: func() (any, error) {
 			return mergeInto(struct{ X, Y regAB }{regAB{5, 5}, regAB{6, 6}}, struct{ X, Y regAB }{regAB{A: 1}, regAB{A: 2}}, WithFields("X"))
-		}, want: struct{ X, Y regAB }{regAB{1, 0}, regAB{6, 6}}},
+		}, want: struct{ X, Y regAB }{regAB{1, 5}, regAB{6, 6}}},
+		{name: "root slice", run: func() (any, error) {
+			return mergeInto([]regAB{{5, 5}}, []regAB{{A: 1, B: 2}}, WithFields("A"))
+		}, want: []regAB{{1, 5}}},
 	})
+}
+
+type wfIn struct {
+	A    int
+	Tags []string
+}
+
+type wfOut struct {
+	Name string
+	In   wfIn
+	List []wfIn
+}
+
+type wfNode struct {
+	Name string
+	Kids []wfNode
+}
+
+func wfSrc() wfOut { return wfOut{"n", wfIn{1, []string{"t"}}, []wfIn{{A: 2}}} }
+
+// The mask selects fields of the outermost struct reached through pointers, slices and arrays.
+func TestRegressionWithFieldsDepth(t *testing.T) {
+	RegisterCopier(func(dst, _ *regABReg) error { *dst = regABReg{99, 99}; return nil })
+	t.Cleanup(ClearCache)
+	name, in := WithFields("Name"), wfIn{1, []string{"t"}}
+	runRegCases(t, []regCase{
+		{name: "nested struct", run: func() (any, error) { return copyOnto(wfOut{}, wfSrc(), WithFields("In")) }, want: wfOut{In: in}},
+		{name: "nested flat struct", run: func() (any, error) {
+			return copyOnto(struct{ X, Y regAB }{}, struct{ X, Y regAB }{regAB{1, 2}, regAB{3, 4}}, WithFields("X"))
+		}, want: struct{ X, Y regAB }{X: regAB{1, 2}}},
+		{name: "nested other type", run: func() (any, error) {
+			return copyOnto(struct{ X regABDTO }{}, regNest{regAB{1, 2}}, WithFields("X"))
+		}, want: struct{ X regABDTO }{regABDTO{1, 2}}},
+		{name: "slice of structs", run: func() (any, error) { return copyOnto(wfOut{}, wfSrc(), WithFields("List")) }, want: wfOut{List: []wfIn{{A: 2}}}},
+		{name: "pointer root", run: func() (any, error) { return copyOnto((*wfOut)(nil), new(wfSrc()), name) }, want: &wfOut{Name: "n"}},
+		{name: "Map root", run: func() (any, error) { return Map[wfOut, wfOut]([]wfOut{wfSrc(), wfSrc()}, name) }, want: []wfOut{{Name: "n"}, {Name: "n"}}},
+		{name: "root slice of flat structs", run: func() (any, error) {
+			return copyOnto([]regAB(nil), []regAB{{1, 2}}, WithFields("A"))
+		}, want: []regAB{{A: 1}}},
+		{name: "root array of arrays", run: func() (any, error) {
+			return copyOnto([1][1]regAB{}, [1][1]regAB{{{1, 2}}}, WithFields("A"))
+		}, want: [1][1]regAB{{{A: 1}}}},
+		{name: "map root", run: func() (any, error) {
+			return copyOnto(map[string]wfIn(nil), map[string]wfIn{"k": in}, WithFields("A"))
+		}, want: map[string]wfIn{"k": in}},
+		{name: "map to struct", run: func() (any, error) {
+			return copyOnto(wfOut{}, map[string]wfIn{"In": in}, WithFields("A"))
+		}, want: wfOut{In: in}},
+		{name: "struct to map", run: func() (any, error) {
+			return copyOnto(map[string]any(nil), struct{ In wfIn }{in}, WithFields("A"))
+		}, want: map[string]any{"In": in}},
+		{name: "interface element", run: func() (any, error) {
+			return copyOnto([]any(nil), []any{in}, WithFields("A"))
+		}, want: []any{in}},
+		{name: "recursive type", run: func() (any, error) {
+			return copyOnto(wfNode{}, wfNode{"root", []wfNode{{Name: "kid", Kids: []wfNode{{Name: "leaf"}}}}}, WithFields("Kids"))
+		}, want: wfNode{Kids: []wfNode{{Name: "kid", Kids: []wfNode{{Name: "leaf"}}}}}},
+		{name: "nested registered copier", run: func() (any, error) {
+			return copyOnto(struct{ X regABReg }{}, struct{ X regABReg }{regABReg{1, 2}}, WithFields("X"))
+		}, want: struct{ X regABReg }{regABReg{99, 99}}},
+		{name: "masks do not share plans", run: func() (any, error) {
+			a, errA := copyOf(wfSrc(), name)
+			b, errB := copyOf(wfSrc(), WithFields("In"))
+			return []wfOut{a, b}, errors.Join(errA, errB)
+		}, want: []wfOut{{Name: "n"}, {In: in}}},
+	})
+}
+
+func TestRegressionWithFieldsPlanCache(t *testing.T) {
+	ClearCache()
+	if _, err := copyOf(wfSrc(), WithFields("In")); err != nil {
+		t.Fatal(err)
+	}
+	table := plans.Load()
+	for i := range table.slots {
+		if e := table.slots[i].Load(); e != nil && e.key.flags != defaultFlags {
+			t.Errorf("masked plan published: %+v", e.key)
+		}
+	}
+	in := reflect.TypeFor[wfIn]()
+	if table.get(keyFor(in, in, defaultFlags)) == nil {
+		t.Error("nested plan not published")
+	}
+	ip, err := Inspect(&wfOut{}, &wfOut{}, WithFields("In"))
+	if err != nil || len(ip.Fields) != 1 || ip.Fields[0].DstField != "In" {
+		t.Errorf("Inspect: %v, %v", ip, err)
+	}
 }
 
 // Merge keeps dst's slice elements only when dst's array is large enough to be reused.
