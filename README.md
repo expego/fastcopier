@@ -155,7 +155,7 @@ func main() {
 |--------|--------|
 | `WithSkipZeroFields(true)` | Skip zero-value source fields (what `Merge` does) |
 | `WithPreserveSharing(true)` | Keep shared pointers shared and rebuild pointer cycles |
-| `WithNilOnZero(true)` | Treat every `dst` pointer, interface, slice and map field as tagged `,nilonzero` |
+| `WithNilOnZero(true)` | Treat every `dst` pointer, interface, slice and map field as tagged `,nilonzero`, except those tagged `,keepzero` |
 | `WithFieldTags(TagsFor[Dst, Src](tags))` | Tag the fields of `Dst` from code, for types you cannot tag; build it once and reuse it |
 | `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
@@ -177,7 +177,7 @@ type Source struct {
 
 Add `,required` to fail when a field cannot be copied. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
 
-`WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves. A pointer to a meaningful zero (`0`, `false`, `""`) also becomes nil. With `WithPreserveSharing`, tag and option can also nil a back-reference to a struct that is not filled yet.
+`WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves. A pointer to a meaningful zero (`0`, `false`, `""`) also becomes nil; tag that field `,keepzero` to keep it. `,keepzero` covers that field only, not fields of a struct below it, does not cancel an explicit `,nilonzero`, and does nothing without the option. With `WithPreserveSharing`, tag and option can also nil a back-reference to a struct that is not filled yet.
 
 The default tag key is `fastcopier`, so it does not clash with `jinzhu/copier` tags. To reuse those, call `fastcopier.SetDefaultTagName("copier")` once at startup; see [Migrating from jinzhu/copier](docs/MIGRATING_FROM_JINZHU.md).
 
@@ -189,7 +189,7 @@ var userTags = fastcopier.WithFieldTags(
 	fastcopier.TagsFor[gql.User, domain.User](map[string]string{
 		"ID":       "UserID",    // Go field name of gql.User -> tag value
 		"Internal": "-",
-		"Age":      ",nilonzero",
+		"Age":      ",keepzero",
 	}),
 )
 

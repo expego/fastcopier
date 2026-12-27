@@ -419,7 +419,7 @@ func (ctx *Context) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 
 // nilsOnZero reports whether dm's field becomes nil when its copied value is zero or empty.
 func (ctx *Context) nilsOnZero(dm *fieldMeta) bool {
-	return dm.nilOnZero || ctx.nilOnZero && nillableKinds&(1<<dm.field.Type.Kind()) != 0
+	return dm.nilOnZero || ctx.nilOnZero && !dm.keepZero && nillableKinds&(1<<dm.field.Type.Kind()) != 0
 }
 
 // fieldPlan copies a single src field to a dst field within their parent structs.

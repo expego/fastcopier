@@ -127,7 +127,7 @@ func WithPreserveSharing(flag bool) Option {
 	return func(ctx *Context) { ctx.PreserveSharing = flag }
 }
 
-// WithNilOnZero treats every nillable dst struct field as tagged ",nilonzero", so a pointer to a meaningful zero also becomes nil.
+// WithNilOnZero treats every nillable dst struct field as tagged ",nilonzero", so a pointer to a meaningful zero also becomes nil, unless the field is tagged ",keepzero".
 func WithNilOnZero(flag bool) Option {
 	return func(ctx *Context) { ctx.nilOnZero = flag }
 }

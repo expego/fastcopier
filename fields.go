@@ -13,6 +13,7 @@ type fieldMeta struct {
 	ignored   bool
 	required  bool
 	nilOnZero bool
+	keepZero  bool // WithNilOnZero leaves this field alone
 	renamed   bool // true when key came from an explicit tag rename
 
 	parent    *fieldMeta // embedded field that promotes this one; nil for a direct field
@@ -91,6 +92,8 @@ func applyTagValue(m *fieldMeta, value string) (unknown string) {
 			m.required = !m.ignored
 		case "nilonzero":
 			m.nilOnZero = nillableKinds&(1<<m.field.Type.Kind()) != 0
+		case "keepzero":
+			m.keepZero = true
 		default:
 			unknown = opt
 		}

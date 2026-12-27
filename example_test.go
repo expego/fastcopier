@@ -259,3 +259,30 @@ func ExampleWithNilOnZero() {
 	fmt.Println(dst.Nickname == nil, dst.Tags == nil)
 	// Output: true true
 }
+
+func ExampleWithFieldTags() {
+	// Item stands for a generated model, which cannot carry tags.
+	type Item struct {
+		ID    string
+		Price *int
+		Stock *int
+	}
+	type Product struct {
+		SKU          string
+		Price, Stock *int
+	}
+	// Build the option once and reuse it.
+	itemTags := fastcopier.WithFieldTags(fastcopier.TagsFor[Item, Product](map[string]string{
+		"ID":    "SKU",
+		"Price": ",keepzero", // a price of 0 is meaningful
+	}))
+
+	var dst Item
+	src := Product{SKU: "a-1", Price: new(int), Stock: new(int)}
+	if err := fastcopier.Copy(&dst, &src, fastcopier.WithNilOnZero(true), itemTags); err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println(dst.ID, *dst.Price, dst.Stock == nil)
+	// Output: a-1 0 true
+}
