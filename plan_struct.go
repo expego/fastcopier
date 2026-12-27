@@ -213,7 +213,9 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 		p.deepFields = append(p.deepFields, fp)
 	}
 	dm.setCopied(sm.field.Type, p.tagName, nil)
-	sm.setCopied(dm.field.Type, p.tagName, ctx.virtualTags(derefType(dm.field.Type), derefType(sm.field.Type)))
+	virtual := ctx.virtualTags(derefType(dm.field.Type), derefType(sm.field.Type))
+	sm.setCopied(dm.field.Type, p.tagName, virtual)
+	dm.keepOwnKeys(virtual, p.tagName)
 	return nil
 }
 

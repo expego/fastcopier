@@ -34,6 +34,9 @@ func checkTag(dst reflect.Type, name, value string) {
 		if sf.Name != name {
 			continue
 		}
+		if !sf.IsExported() {
+			panic(fmt.Sprintf("fastcopier.TagsFor: field %v.%s is unexported", dst, name))
+		}
 		if opt := applyTagValue(&fieldMeta{field: &sf}, value); opt != "" {
 			panic(fmt.Sprintf("fastcopier.TagsFor: unknown tag option %q on field %v.%s", opt, dst, name))
 		}
@@ -49,10 +52,14 @@ type fieldTagSet struct {
 }
 
 // WithFieldTags applies the given tags as if written on Dst's fields when copying from Src; build it once and reuse it, as a new value rebuilds its plans.
-// The last one in a call wins, struct↔map copies ignore it, a listed pair bypasses its registered copier, and a repeated pair panics.
+// The last one in a call wins, struct↔map copies ignore it, a listed pair bypasses its registered copier, and a zero or repeated pair panics.
+// Fields promoted from an embedded struct keep their struct tags, so a rename in it cannot take a key that only the outer src has.
 func WithFieldTags(pairs ...FieldTags) Option {
 	set := &fieldTagSet{pairs: make(map[customKey]map[string]string, len(pairs))}
 	for _, p := range pairs {
+		if p.dst == nil {
+			panic("fastcopier.WithFieldTags: zero FieldTags; build each one with TagsFor")
+		}
 		key := customKey{dstType: p.dst, srcType: p.src}
 		if _, ok := set.pairs[key]; ok {
 			panic(fmt.Sprintf("fastcopier.WithFieldTags: pair (%v, %v) listed twice", p.dst, p.src))

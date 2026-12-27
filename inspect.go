@@ -118,7 +118,7 @@ func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect
 	}
 
 	for _, sm := range sp.src.list {
-		if sp.dst.byKey[sm.key] == nil && !sm.isMatched() {
+		if dm := sp.dst.byKey[sm.key]; (dm == nil || dm.isRetagged()) && !sm.isMatched() {
 			ip.Skipped = append(ip.Skipped, sm.key)
 		}
 	}

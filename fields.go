@@ -21,6 +21,7 @@ type fieldMeta struct {
 	ambiguous bool
 	copied    bool                  // has a plan of its own
 	peerKeys  map[string]*fieldMeta // for a copied embedded struct: the keys of the struct on the other side; nil means all
+	ownKeys   map[string]*fieldMeta // for a copied embedded dst struct with virtual tags: its keys under them
 }
 
 // isCopied reports whether m has a plan of its own or lies in an embedded struct that was copied whole.
@@ -33,8 +34,24 @@ func (m *fieldMeta) isCopied() bool {
 	return m.copied
 }
 
-// isMatched is isCopied, but a whole copy counts only if the struct on the other side has m's key.
+// isRetagged reports whether virtual tags took m's key from it inside an embedded struct that was copied whole.
+func (m *fieldMeta) isRetagged() bool {
+	for e := m.parent; e != nil; e = e.parent {
+		if e.ownKeys == nil {
+			continue
+		}
+		if own := e.ownKeys[m.key]; own == nil || !slices.Equal(own.index, m.index[len(e.index):]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMatched is isCopied, but a whole copy counts only if the struct on the other side has m's key or m was retagged.
 func (m *fieldMeta) isMatched() bool {
+	if m.isRetagged() {
+		return true // the whole copy decided it, as it would with struct tags
+	}
 	for e := m.parent; e != nil; e = e.parent {
 		if peer := e.peerKeys[m.key]; e.copied && (e.peerKeys == nil || peer != nil && peer.field.IsExported()) {
 			return true
@@ -51,6 +68,13 @@ func (m *fieldMeta) setCopied(peer reflect.Type, tagName string, virtual map[str
 	}
 	if peer = derefType(peer); peer.Kind() == reflect.Struct {
 		m.peerKeys = parseStructFields(peer, tagName, false, virtual).byKey
+	}
+}
+
+// keepOwnKeys records the keys virtual tags give an embedded dst struct, as its promoted fields were parsed without them.
+func (m *fieldMeta) keepOwnKeys(virtual map[string]string, tagName string) {
+	if virtual != nil && m.field.Anonymous {
+		m.ownKeys = parseStructFields(derefType(m.field.Type), tagName, false, virtual).byKey
 	}
 }
 

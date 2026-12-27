@@ -58,6 +58,9 @@ func TestWithFieldTags(t *testing.T) {
 		{"replaces the struct tag, whatever the key", func() (any, error) {
 			return copyOnto(tagged{}, ftSrc(), WithTagName("x"), WithFieldTags(TagsFor[tagged, ftIn](map[string]string{"ID": "UserID"})))
 		}, tagged{"u"}, nil},
+		{"replaces the struct tag in effect", func() (any, error) {
+			return copyOnto(tagged{}, ftSrc(), WithFieldTags(TagsFor[tagged, ftIn](map[string]string{"ID": "UserID"})))
+		}, tagged{"u"}, nil},
 		{"required", func() (any, error) {
 			_, err := copyOnto(ftOut{}, src, WithFieldTags(TagsFor[ftOut, ftIn](map[string]string{"ID": ",required"})))
 			return nil, err
@@ -110,6 +113,8 @@ func TestWithFieldTags_Panics(t *testing.T) {
 		"promoted field":   func() { TagsFor[ftEmbOut, ftEmbIn](map[string]string{"Y": "X"}) },
 		"unknown option":   func() { TagsFor[ftOut, ftIn](map[string]string{"Note": ",nilonezro"}) },
 		"duplicate pair":   func() { WithFieldTags(pair, pair) },
+		"unexported field": func() { TagsFor[struct{ ID, id string }, ftIn](map[string]string{"id": "ID"}) },
+		"zero FieldTags":   func() { WithFieldTags(FieldTags{}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -197,4 +202,79 @@ func TestWithFieldTags_BypassesCopierAndIsConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// FtZB is paired with FtZA as one embedded field; FtZBReal and FtZBKept are its twins with real struct tags.
+type (
+	FtZA     struct{ UID, Sec, Name string }
+	FtZB     struct{ ID, Extra, Name string }
+	FtZBReal struct {
+		ID    string `fastcopier:"UID"`
+		Extra string `fastcopier:"-"`
+		Name  string
+	}
+	FtZBKept struct {
+		ID    string `fastcopier:"UID"`
+		Extra string `fastcopier:",keepzero"`
+		Name  string
+	}
+	ftZSrc struct {
+		FtZA
+		ID, Extra string
+	}
+	ftZPtrSrc struct {
+		*FtZA
+		ID, Extra string
+	}
+	ftZDst struct {
+		FtZB `fastcopier:"FtZA"`
+	}
+	ftZPtrDst struct {
+		*FtZB `fastcopier:"FtZA"`
+	}
+	ftZPlain struct{ FtZB }
+)
+
+func ftCopy[D, S any](t *testing.T, src S, opts ...Option) (dst D) {
+	t.Helper()
+	mustCopy(t, &dst, &src, opts...)
+	return dst
+}
+
+func TestWithFieldTags_EmbeddedPairMatchesStructTags(t *testing.T) {
+	za := FtZA{UID: "inner", Sec: "sec", Name: "n"}
+	src, ptr := ftZSrc{za, "outer", "extra"}, ftZPtrSrc{&za, "outer", "extra"}
+	pair := WithFieldTags(TagsFor[FtZB, FtZA](map[string]string{"ID": "UID", "Extra": "-"}))
+	outer := WithFieldTags(TagsFor[FtZB, FtZA](map[string]string{"ID": "UID", "Extra": "-"}),
+		TagsFor[ftZPlain, ftZSrc](map[string]string{"FtZB": "FtZA"}))
+	kept := WithFieldTags(TagsFor[FtZB, FtZA](map[string]string{"ID": "UID", "Extra": ",keepzero"}))
+	want := FtZB(ftCopy[struct {
+		FtZBReal `fastcopier:"FtZA"`
+	}](t, src).FtZBReal)
+	wantKept := FtZB(ftCopy[struct {
+		FtZBKept `fastcopier:"FtZA"`
+	}](t, src).FtZBKept)
+	for name, c := range map[string]struct{ got, want FtZB }{
+		"value":        {ftCopy[ftZDst](t, src, pair).FtZB, want},
+		"pointer":      {*ftCopy[ftZPtrDst](t, ptr, pair).FtZB, want},
+		"outer listed": {ftCopy[ftZPlain](t, src, outer).FtZB, want},
+		"key kept":     {ftCopy[ftZDst](t, src, kept).FtZB, wantKept},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %+v, struct tags give %+v", name, c.got, c.want)
+		}
+	}
+}
+
+func TestWithFieldTags_EmbeddedPairInspectSkipped(t *testing.T) {
+	type FtYA struct{ Name, Secret string }
+	type FtYB struct{ Name, Secret string }
+	type src struct{ FtYA }
+	type dst struct {
+		FtYB `fastcopier:"FtYA"`
+	}
+	ip, err := Inspect(&dst{}, &src{}, WithFieldTags(TagsFor[FtYB, FtYA](map[string]string{"Secret": "-"})))
+	if err != nil || !slices.Equal(ip.Skipped, []string{"Secret"}) {
+		t.Errorf("Skipped = %v, %v", ip, err)
+	}
 }
