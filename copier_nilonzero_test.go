@@ -1,0 +1,186 @@
+package fastcopier
+
+import (
+	"reflect"
+	"testing"
+)
+
+// nzTagged and nzPlain are twins: the tag on one must equal the option on the other.
+type nzTagged[T any] struct {
+	F T `fastcopier:",nilonzero"`
+	N int
+}
+
+type nzPlain[T any] struct {
+	F T
+	N int
+}
+
+type nzWrap[S any] struct {
+	In S
+	K  []int
+}
+
+// nzPaths copies src along every route the engine has and returns the resulting structs.
+func nzPaths[S, T any](t *testing.T, src S, f T, opts ...Option) map[string]S {
+	t.Helper()
+	res := map[string]S{}
+	copyTo := func(name string, from any, extra ...Option) {
+		var d S
+		mustCopy(t, &d, from, append(extra, opts...)...)
+		res[name] = d
+	}
+	copyTo("copy", &src)
+	copyTo("other src type", &struct {
+		F    T
+		N, X int
+	}{F: f, N: 1})
+	copyTo("sharing", &src, WithPreserveSharing(true))
+	copyTo("fields", &src, WithFields("F", "N"))
+	copyTo("merge", &src, WithSkipZeroFields(true))
+
+	reused := src
+	mustCopy(t, &reused, &src, opts...)
+	res["onto same values"] = reused
+
+	clone, err1 := Clone(src, opts...)
+	ptr, err2 := Clone(&src, opts...)
+	list, err3 := Map[S, S]([]S{src}, opts...)
+	wrap, err4 := Clone(nzWrap[S]{In: src}, opts...)
+	iface, err5 := Clone(struct{ V any }{src}, opts...)
+	byKey, err6 := Clone(map[int]S{0: src}, opts...)
+	for _, err := range []error{err1, err2, err3, err4, err5, err6} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	res["clone"], res["pointer"], res["slice element"] = clone, *ptr, list[0]
+	res["by-value field"], res["interface"], res["map value"] = wrap.In, iface.V.(S), byKey[0]
+	return res
+}
+
+func nzParity[T any](zero, full T) func(*testing.T) {
+	return func(t *testing.T) {
+		for name, f := range map[string]T{"zero": zero, "full": full} {
+			want := nzPaths(t, nzTagged[T]{F: f, N: 1}, f)
+			got := nzPaths(t, nzPlain[T]{F: f, N: 1}, f, WithNilOnZero(true))
+			for path, w := range want {
+				if !reflect.DeepEqual(got[path], nzPlain[T](w)) {
+					t.Errorf("%s, %s: option %#v, tag %#v", name, path, got[path], w)
+				}
+			}
+			copied := got["copy"].F
+			if reflect.ValueOf(&copied).Elem().IsNil() != (name == "zero") {
+				t.Errorf("%s: F = %#v", name, copied)
+			}
+		}
+	}
+}
+
+func TestWithNilOnZero_MatchesTag(t *testing.T) {
+	type in struct{ P *int }
+	zero, one := 0, 1
+	t.Run("pointer", nzParity(&zero, &one))
+	t.Run("pointer to struct", nzParity(&in{}, &in{&one}))
+	t.Run("interface", nzParity[any](0, 1))
+	t.Run("slice", nzParity([]int{}, []int{1}))
+	t.Run("slice of pointers", nzParity([]*int{}, []*int{&zero}))
+	t.Run("map", nzParity(map[string]int{}, map[string]int{"a": 1}))
+}
+
+type nzCopied struct{ V int }
+
+type nzKinds struct {
+	P *int
+	S []int
+	M map[int]int
+	A any
+}
+
+func TestWithNilOnZero(t *testing.T) {
+	RegisterCopier(func(dst **nzCopied, _ **nzCopied) error { *dst = &nzCopied{}; return nil })
+	on, zero := WithNilOnZero(true), 0
+	empty := nzKinds{P: &zero, S: []int{}, M: map[int]int{}, A: ""}
+	type scalars struct {
+		I  int
+		A  [1]int
+		St struct{ S string }
+		C  chan int
+		Fn func()
+	}
+	type in struct{ P *int }
+	type outer struct{ O *in }
+	type holder struct {
+		Deep  []*nzKinds
+		Items [1]nzKinds
+		u     int
+	}
+	full := func() nzKinds { return nzKinds{P: &zero, S: []int{1}} }
+	runRegCases(t, []regCase{
+		{"non-nillable fields untouched", func() (any, error) {
+			got, err := copyOnto(scalars{I: 1}, scalars{}, on)
+			return got, err
+		}, scalars{}, nil},
+		{"fields at depth, elements left alone", func() (any, error) {
+			got, err := Clone(holder{Deep: []*nzKinds{&empty, nil}, Items: [1]nzKinds{empty}, u: 2}, on)
+			return got, err
+		}, holder{Deep: []*nzKinds{{}, nil}, u: 2}, nil},
+		{"nil fields leave a zero struct, which nils its pointer", func() (any, error) {
+			return copyOnto(outer{}, outer{&in{&zero}}, on)
+		}, outer{}, nil},
+		{"onto a dst with arrays to reuse", func() (any, error) {
+			return copyOnto(full(), empty, on)
+		}, nzKinds{}, nil},
+		{"Merge keeps dst for a zero src", func() (any, error) {
+			return mergeInto(full(), nzKinds{S: []int{}}, on)
+		}, nzKinds{P: &zero}, nil},
+		{"after a registered copier", func() (any, error) {
+			return copyOnto(struct{ P *nzCopied }{}, struct{ P *nzCopied }{&nzCopied{1}}, on)
+		}, struct{ P *nzCopied }{}, nil},
+		{"map to struct", func() (any, error) {
+			return copyOnto(full(), map[string]any{"P": &zero, "S": []int{}, "A": 0}, on)
+		}, nzKinds{}, nil},
+		{"false is a no-op", func() (any, error) {
+			return copyOnto(nzKinds{}, empty, WithNilOnZero(false))
+		}, empty, nil},
+		{"option-free call is not affected", func() (any, error) {
+			if _, err := copyOnto(nzKinds{}, empty, on); err != nil {
+				return nil, err
+			}
+			return copyOnto(nzKinds{}, empty)
+		}, empty, nil},
+		{"plans are cached", func() (any, error) {
+			_, err := copyOnto(nzKinds{}, empty, on)
+			n := plans.Load().n
+			if err == nil {
+				_, err = copyOnto(nzKinds{}, empty, on)
+			}
+			return n > 0 && plans.Load().n == n, err
+		}, true, nil},
+	})
+}
+
+type nzLoop *nzLoop
+
+func TestNilOnZeroValue_EndsOnPointerLoop(t *testing.T) {
+	var p nzLoop
+	p = &p
+	var x any
+	x = &x
+	type tagged struct {
+		P nzLoop `fastcopier:",nilonzero"`
+		X any    `fastcopier:",nilonzero"`
+	}
+	type plain struct {
+		P nzLoop
+		X any
+	}
+	a, err := Clone(tagged{p, x}, WithPreserveSharing(true))
+	if err != nil || a.P == nil || a.X == nil {
+		t.Errorf("tag: %v, %v", a, err)
+	}
+	b, err := Clone(plain{p, x}, WithPreserveSharing(true), WithNilOnZero(true))
+	if err != nil || b.P == nil || b.X == nil {
+		t.Errorf("option: %v, %v", b, err)
+	}
+}

@@ -155,6 +155,7 @@ func main() {
 |--------|--------|
 | `WithSkipZeroFields(true)` | Skip zero-value source fields (what `Merge` does) |
 | `WithPreserveSharing(true)` | Keep shared pointers shared and rebuild pointer cycles |
+| `WithNilOnZero(true)` | Treat every `dst` pointer, interface, slice and map field as tagged `,nilonzero` |
 | `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
@@ -174,6 +175,8 @@ type Source struct {
 ```
 
 Add `,required` to fail when a field cannot be copied. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
+
+`WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves. A pointer to a meaningful zero (`0`, `false`, `""`) also becomes nil. With `WithPreserveSharing`, tag and option can also nil a back-reference to a struct that is not filled yet.
 
 The default tag key is `fastcopier`, so it does not clash with `jinzhu/copier` tags. To reuse those, call `fastcopier.SetDefaultTagName("copier")` once at startup; see [Migrating from jinzhu/copier](docs/MIGRATING_FROM_JINZHU.md).
 

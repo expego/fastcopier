@@ -243,3 +243,19 @@ func ExampleCopyError() {
 	}
 	// Output: true
 }
+
+func ExampleWithNilOnZero() {
+	type User struct {
+		Nickname *string
+		Tags     []string
+	}
+
+	empty := ""
+	var dst User
+	if err := fastcopier.Copy(&dst, &User{Nickname: &empty, Tags: []string{}}, fastcopier.WithNilOnZero(true)); err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println(dst.Nickname == nil, dst.Tags == nil)
+	// Output: true true
+}
