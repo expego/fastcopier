@@ -99,7 +99,7 @@ func main() {
 **Unexported fields** never panic.
 
 - `Copy` between two values of one struct type carries them over, but unexported pointers, slices and maps stay **shared** with `src`.
-- `Merge`, `WithFields`, copies between different types, and structs with a `fastcopier:"-"` tag (also in a nested struct) leave them untouched in `dst`.
+- `Merge`, `WithFields` (in the outermost struct), copies between different types, and structs with a `fastcopier:"-"` tag (also in a nested struct) leave them untouched in `dst`.
 - A struct with only unexported fields (`time.Time`, `netip.Addr`) is copied as one value. `Merge` keeps `dst` when `src` is zero.
 
 **Shared pointers and cycles**
@@ -118,13 +118,12 @@ func main() {
 **Registered copiers**
 
 - The engine calls a copier wherever it meets its type pair: root, exported fields, elements, map keys and values, pointees and interface contents, also for scalars such as `type Cents int`.
-- `Merge`, `WithFields` and `WithPreserveSharing` bypass copiers.
+- `Merge` and `WithPreserveSharing` bypass copiers; `WithFields` bypasses them only down to the outermost struct.
 - A copier handles its own cycles.
 
 **Known limits**
 
 - **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions below.
-- `WithFields` matches names at every depth: a nested struct gets only the inner fields that are named too. One exception is copied whole: a struct held by value (a field, slice element or array element), of the same type on both sides, with no tags, slices, maps, pointers, interfaces or channels.
 - `Merge` between overlapping cyclic graphs can overflow the stack; a `map[*K]V` to `map[K]V` copy can panic for one unusual key shape. See [SECURITY.md](SECURITY.md).
 
 **`unsafe`** is imported in one place, to key the plan cache; see [SECURITY.md](SECURITY.md#scope).
@@ -159,7 +158,7 @@ func main() {
 | `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
-| `WithFields("Name", "Email")` | Copy only these fields; rebuilds the plan on every call |
+| `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
 | `WithGlobalCache(false)` | Do not use the plan cache |
 

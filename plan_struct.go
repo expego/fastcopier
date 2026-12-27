@@ -132,8 +132,12 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	p.freshOK = p.assignWhole || (whole &&
 		!typeHasTag(dstType, p.tagName) && !p.hasArrays)
 
+	// The mask selects this struct's fields only, so their plans are built without it.
+	mask, flags := ctx.fieldMask, ctx.flags
+	ctx.dropMask()
+	defer func() { ctx.fieldMask, ctx.flags = mask, flags }()
 	for _, sm := range p.src.list {
-		if err := p.initField(ctx, dstType, srcType, sm.key); err != nil {
+		if err := p.initField(ctx, dstType, srcType, sm.key, mask); err != nil {
 			return err
 		}
 	}
@@ -176,9 +180,9 @@ func (p *structPlan) initSlices(dstType, srcType reflect.Type, whole bool) {
 }
 
 // initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
-func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key string) error {
-	if ctx.fieldMask != nil {
-		if _, ok := ctx.fieldMask[key]; !ok {
+func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key string, mask map[string]struct{}) error {
+	if mask != nil {
+		if _, ok := mask[key]; !ok {
 			return nil
 		}
 	}
@@ -189,7 +193,7 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 	}
 	if dm != nil && dm.parent != nil {
 		// Copied whole, the embedded struct would overwrite its promoted fields, so it goes first.
-		if err := p.initField(ctx, dstType, srcType, dm.parent.key); err != nil {
+		if err := p.initField(ctx, dstType, srcType, dm.parent.key, mask); err != nil {
 			return err
 		}
 	}
