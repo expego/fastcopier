@@ -4,7 +4,7 @@ All notable changes to FastCopier are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-28
 
 This is the first supported release.
 v0.1.0 to v0.2.1 are retracted; the changes below are relative to v0.2.1.
