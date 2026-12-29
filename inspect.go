@@ -71,7 +71,7 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	}
 
 	ctx := newCall(options)
-	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
+	plan, err := resolveRoot(ctx, dstType, srcVal.Type())
 	masked := ctx.fieldMask != nil
 	ctx.release()
 	if err != nil {

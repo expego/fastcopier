@@ -61,6 +61,9 @@ type Context struct {
 	// fieldMask, when non-nil, names the keys (after tag resolution) copied in the outermost struct.
 	fieldMask map[string]struct{}
 
+	// maskUsed is set once the build has applied fieldMask to a struct pair or a struct and map pair.
+	maskUsed bool
+
 	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.
 	path     [maxPathDepth]pathKey
 	depth    int
@@ -161,7 +164,7 @@ func copyRoot(dst, src any, options []Option, fresh bool) error {
 		ctx.remember(memoKey{ptr: srcVal.UnsafeAddr(), srcType: srcVal.Type(), dstType: dstType}, dstVal.Addr())
 	}
 	if p == nil {
-		p, err = resolvePlan(ctx, dstType, srcVal.Type())
+		p, err = resolveRoot(ctx, dstType, srcVal.Type())
 		ctx.dropMask() // plans resolved at run time are below the outermost struct
 	}
 	if ctx.skipZeroFields {
@@ -237,6 +240,7 @@ func (ctx *Context) reset() {
 		*w = mergeWatch{maxSteps: watchSteps, maxDepth: watchDepth, made: w.made[:0]}
 	}
 	ctx.fieldMask = nil
+	ctx.maskUsed = false
 	ctx.nilOnZero = false
 	ctx.fieldTags = nil
 	ctx.tagName = ""
@@ -284,6 +288,7 @@ func WithTagName(tag string) Option {
 }
 
 // WithFields restricts the outermost struct to the named keys and rebuilds its plan on every call, so keep it out of hot loops.
+// It fails with ErrValueInvalid if the types lead to no struct, as from an interface or a map to a map.
 func WithFields(fields ...string) Option {
 	return func(ctx *Context) {
 		if len(fields) == 0 {

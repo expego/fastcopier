@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"sync"
@@ -110,6 +111,7 @@ func (ctx *Context) dropMask() {
 // suspendMask drops the mask for the plans below one struct and returns it; restore brings it back.
 func (ctx *Context) suspendMask() (mask map[string]struct{}, restore func()) {
 	mask, flags := ctx.fieldMask, ctx.flags
+	ctx.maskUsed = ctx.maskUsed || mask != nil
 	ctx.dropMask()
 	return mask, func() { ctx.fieldMask, ctx.flags = mask, flags }
 }
@@ -118,6 +120,15 @@ func (ctx *Context) suspendMask() (mask map[string]struct{}, restore func()) {
 func selected(mask map[string]struct{}, key string) bool {
 	_, ok := mask[key]
 	return ok || mask == nil
+}
+
+// resolveRoot is resolvePlan for the root pair; it fails if WithFields met no struct, as everything would be copied.
+func resolveRoot(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	p, err := resolvePlan(ctx, dstType, srcType)
+	if err == nil && ctx.fieldMask != nil && !ctx.maskUsed {
+		return nil, fmt.Errorf("%w: WithFields: no struct with fields to select in %v → %v", ErrValueInvalid, srcType, dstType)
+	}
+	return p, err
 }
 
 // resolvePlan returns the plan for (dstType, srcType), building it on first use.
@@ -275,7 +286,9 @@ func initPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (pla
 
 // initMapPlan builds a map to map plan, whose values have no outermost struct to mask.
 func initMapPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	used := ctx.maskUsed
 	_, restore := ctx.suspendMask()
+	ctx.maskUsed = used
 	defer restore()
 	return initPlan(ctx, dstType, srcType, &mapPlan{})
 }

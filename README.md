@@ -166,6 +166,8 @@ func main() {
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value, also when the other side is a map; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
 
+`WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. In fields it selects, values behind an `any` or in a map are copied whole.
+
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
 `WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type, or a pointer to a zero value if `src` is a pointer to the `any`. A struct field that it drops writes no map entry.
@@ -381,6 +383,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - `Merge` can now return `ErrCircularReference` under `CircularRefSkip` too, when `src` reaches `dst` and grows while it is read; before, such a call ran until the stack or memory was used up.
 - Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
+- `WithFields` now returns `ErrValueInvalid` where it finds no struct to select from, such as an `any`, `[]any` or a map copied to a map; before, it copied every field, also those you left out. Pass the struct itself, or drop the option to copy everything.
 - A nil map no longer passes a `,required` field: it fails like an empty map.
 - With `WithIgnoreNonCopyableTypes`, a dropped struct field no longer writes a zero map entry; read a missing key as dropped.
 

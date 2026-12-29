@@ -46,6 +46,7 @@ Flags hold `copyBetweenPtrAndValue`, `ignoreNonCopyableTypes`, `skipZeroFields`,
 A tag name is not in the key, so `WithTagName` makes the call private: it neither reads nor publishes the table.
 `WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays, also when the other side is a map. The plans down to it carry the mask bit and are never published.
 The bit and the mask are dropped for that struct's fields, for map → map values, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
+A build that applied the mask nowhere (`maskUsed`) is an error in `resolveRoot`, as the copy would take every field.
 
 ```
 resolvePlan(key)
