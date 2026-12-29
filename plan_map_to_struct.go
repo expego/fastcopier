@@ -45,18 +45,27 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 			}
 			continue
 		}
-		err := f.err
+		err := ctx.own(f.err) // a build error, met only now that the map has the key
 		if err == nil {
 			err = f.store(dst, val, ctx)
 		}
 		if err != nil && (f.required || !skippable(err)) {
-			return err
+			return atKey(ctx, err, dst, src, f)
 		}
 		if err != nil {
 			ctx.unwind(mark)
 		}
 	}
 	return missing
+}
+
+// atKey adds the map key and its field to the path of an engine error.
+func atKey(ctx *Context, err error, dst, src reflect.Value, f *mapField) error {
+	if !ctx.owns(err) {
+		return err
+	}
+	dstType := dst.Type()
+	return ctx.own(fieldError(err, src.Type(), dstType, f.dstKey, dstType.FieldByIndex(f.dstIndex).Name))
 }
 
 // skippable reports whether err says that a value does not fit its field; other errors come from cycles and registered copiers.

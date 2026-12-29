@@ -4,6 +4,12 @@ All notable changes to FastCopier are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Changed
+
+- `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too.
+
 ## [0.3.0] - 2026-12-28
 
 This is the first supported release.

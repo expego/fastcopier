@@ -231,7 +231,7 @@ A type pair with a registered copier lists no fields.
 
 ## Errors
 
-Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved:
+Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved. The field is a dotted path from those types, such as `Items.Leaf.Note`; slices, arrays, map values and pointers add no segment:
 
 ```go
 if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {

@@ -20,15 +20,15 @@ var (
 	ErrCircularReference = errors.New("circular reference detected")
 )
 
-// CopyError carries the types and field of a failed copy and wraps a sentinel error, so errors.Is still works.
+// CopyError carries the types and field path of a failed copy and wraps a sentinel error, so errors.Is still works.
 type CopyError struct {
 	// SrcType is the fully-qualified type name of the source value involved in the failure.
 	SrcType string
 	// DstType is the fully-qualified type name of the destination value involved in the failure.
 	DstType string
-	// SrcField is the source struct field name, or empty for top-level errors.
+	// SrcField is the dotted source field path from SrcType (e.g. "Items.Leaf.Note"), or empty for top-level errors.
 	SrcField string
-	// DstField is the destination struct field name, or empty for top-level errors.
+	// DstField is the dotted destination field path from DstType, or empty for top-level errors.
 	DstField string
 	// Err is the underlying sentinel error (e.g. ErrTypeNonCopyable).
 	Err error
@@ -56,6 +56,45 @@ func newCopyError(err error, srcType, dstType reflect.Type) *CopyError {
 // newFieldCopyError constructs a CopyError with field-level context.
 func newFieldCopyError(err error, srcType, dstType reflect.Type, srcField, dstField string) *CopyError {
 	return &CopyError{Err: err, SrcType: srcType.String(), DstType: dstType.String(), SrcField: srcField, DstField: dstField}
+}
+
+// fieldError returns a new error for err at a field pair of two enclosing types, ahead of any path err already has.
+func fieldError(err error, srcType, dstType reflect.Type, srcField, dstField string) *CopyError {
+	if ce, ok := errors.AsType[*CopyError](err); ok {
+		err = ce.Err
+		srcField, dstField = joinPath(srcField, ce.SrcField), joinPath(dstField, ce.DstField)
+	}
+	return newFieldCopyError(err, srcType, dstType, srcField, dstField)
+}
+
+func joinPath(field, rest string) string {
+	if rest == "" {
+		return field
+	}
+	return field + "." + rest
+}
+
+// own marks a CopyError as the engine's, so enclosing fields may extend its path; a copier's error is never marked.
+func (ctx *Context) own(err error) error {
+	if ce, ok := err.(*CopyError); ok { //nolint:errorlint // a wrapped error is passed through as it is
+		ctx.pathErr = ce
+	}
+	return err
+}
+
+// owns reports whether err is the error last marked by own.
+func (ctx *Context) owns(err error) bool {
+	ce, ok := err.(*CopyError) //nolint:errorlint // only the marked value itself
+	return ok && ce == ctx.pathErr
+}
+
+// atField adds the field pair to the path of an engine error met during a copy.
+func (ctx *Context) atField(err error, dst, src reflect.Value, fp *fieldPlan) error {
+	if !ctx.owns(err) {
+		return err
+	}
+	dstType, srcType := dst.Type(), src.Type()
+	return ctx.own(fieldError(err, srcType, dstType, srcType.FieldByIndex(fp.srcIndex).Name, dstType.FieldByIndex(fp.dstIndex).Name))
 }
 
 // newRequiredFieldError reports that a field tagged required cannot be copied.

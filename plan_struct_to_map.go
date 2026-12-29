@@ -1,6 +1,7 @@
 package fastcopier
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 )
@@ -32,13 +33,23 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		}
 		if e.val != nil {
 			if val, err = e.val.copy(val, ctx); err != nil {
-				return err
+				return atEntry(ctx, err, dst, src, e)
 			}
 		}
 		m.SetMapIndex(e.key, val)
 	}
 	dst.Set(m) // only now: src may reach dst
 	return nil
+}
+
+// atEntry adds the src field and its map key to the path of an engine error.
+func atEntry(ctx *Context, err error, dst, src reflect.Value, e *mapEntry) error {
+	if !ctx.owns(err) {
+		return err
+	}
+	srcType := src.Type()
+	name := srcType.FieldByIndex(e.srcIndex).Name
+	return ctx.own(fieldError(err, srcType, dst.Type(), name, e.key.String()))
 }
 
 func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
@@ -56,6 +67,9 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		}
 		val, err := newMapEntryPlan(ctx, valType, sm.field.Type)
 		if err != nil {
+			if _, ok := errors.AsType[*CopyError](err); ok {
+				err = fieldError(err, srcType, dstType, sm.field.Name, sm.key)
+			}
 			return err
 		}
 		if sm.required && val != nil && val.elem == plan(defaultSkipPlan) {
