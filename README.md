@@ -168,7 +168,7 @@ func main() {
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
-`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type. A struct field that it drops writes no map entry.
+`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type, or a pointer to a zero value if `src` is a pointer to the `any`. A struct field that it drops writes no map entry.
 
 ### Struct tags
 
@@ -266,7 +266,7 @@ Copy main.Order → main.OrderDTO
   skipped (not copied): [Lines.Note]
 ```
 
-- `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`.
+- `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`; for elements that cannot be copied (`[]S` to `[]int`), only the slice is listed, not the fields of `S`.
 - A struct pair is expanded only at its first place, so a later or recursive one is a single entry. An embedded pair does not count as that place if its promoted fields are also copied elsewhere.
 - Nested pairs of one type are single entries, but `Skipped` lists what they leave out. Struct↔map pairs and registered copiers are single entries too. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
 - A registered copier for the root pair lists no fields.

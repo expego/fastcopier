@@ -301,15 +301,25 @@ func newPointerPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	toPointer, fromPointer := dstType.Kind() == reflect.Pointer, srcType.Kind() == reflect.Pointer
 	switch {
 	case toPointer && fromPointer:
-		return initPlan(ctx, dstType, srcType, &ptrPlan{})
+		p := &ptrPlan{}
+		err := p.init(ctx, dstType, srcType)
+		return unlessSkipped(p, p.elem, err)
 	case !ctx.copyBetweenPtrAndValue || toPointer && onlyPointers(dstType):
 		return nonCopyable(ctx, dstType, srcType)
 	case fromPointer:
-		return initPlan(ctx, dstType, srcType, &derefPlan{})
+		p := &derefPlan{}
+		err := p.init(ctx, dstType, srcType)
+		return unlessSkipped(p, p.elem, err)
 	}
 	p := &addrPlan{}
-	if err := p.init(ctx, dstType, srcType); err != nil || p.elem == plan(defaultSkipPlan) {
-		return p.elem, err // a skipped value must not leave a pointer to nothing
+	err := p.init(ctx, dstType, srcType)
+	return unlessSkipped(p, p.elem, err)
+}
+
+// unlessSkipped returns p, or the skip plan of its pointee, as a skipped value must not leave a pointer to nothing.
+func unlessSkipped(p, elem plan, err error) (plan, error) {
+	if err != nil || elem == plan(defaultSkipPlan) {
+		return elem, err
 	}
 	return p, nil
 }

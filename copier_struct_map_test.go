@@ -309,6 +309,10 @@ func TestStructMapRules(t *testing.T) {
 			P    *string
 			A, B any
 		}{new(string), "x", 1}, &map[string]int{"B": 1}, nil, []Option{ignore}},
+		{"dropped pointer pointees", &map[string]*int{}, struct {
+			C *chan int
+			A *any
+		}{new(chan int), ptrTo[any]("x")}, &map[string]*int{}, nil, []Option{ignore}},
 		{"merge writes present entries", &ruleEmb{ruleBase{1, 2}, "k", u}, m{"ID": 0, "Age": nil, "nick": ""}, &ruleEmb{ruleBase{0, 2}, "", u}, nil, []Option{merge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

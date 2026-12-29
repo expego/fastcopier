@@ -57,6 +57,11 @@ func drops(ctx *Context, el plan, dstType reflect.Type, src reflect.Value) bool 
 				return false
 			}
 			el, src = p.elem, src.Elem()
+		case *ptrPlan:
+			if src.IsNil() {
+				return false
+			}
+			el, src, dstType = p.elem, src.Elem(), dstType.Elem()
 		case *ifaceDstPlan:
 			v := unwrapIface(src)
 			return p.check && v.IsValid() && !v.Type().AssignableTo(dstType)

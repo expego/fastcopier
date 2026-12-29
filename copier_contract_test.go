@@ -541,6 +541,19 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 	if err := Copy(&dst, &Src{make(chan int), 4}, WithIgnoreNonCopyableTypes(true)); err != nil || dst.Ch != "keep" || dst.N != 4 {
 		t.Fatalf("got %+v, %v", dst, err)
 	}
+	n, ch := 7, make(chan int)
+	type ptr struct{ P *chan int }
+	toPtr, toVal := struct{ P *int }{&n}, struct{ P int }{7}
+	for _, src := range []ptr{{&ch}, {}} {
+		mustCopy(t, &toPtr, src, WithIgnoreNonCopyableTypes(true))
+		mustCopy(t, &toVal, src, WithIgnoreNonCopyableTypes(true))
+		if toPtr.P != &n || toVal.P != 7 {
+			t.Errorf("a dropped pointer changed dst: %v, %v", toPtr, toVal)
+		}
+	}
+	if ip, err := Inspect(&toPtr, ptr{}, WithIgnoreNonCopyableTypes(true)); err != nil || ip.Fields[0].Action != "skip" {
+		t.Errorf("Inspect: %v, %v", ip, err)
+	}
 	if err := Copy(&dst, &Src{}); !errors.Is(err, ErrTypeNonCopyable) {
 		t.Fatalf("option leaked into the next default call: %v", err)
 	}

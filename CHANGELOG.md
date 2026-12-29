@@ -29,7 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A copy or `Merge` from a map to a struct whose `dst` slices share an array, with each other, with an array field or with a value of the map, no longer writes wrong values: like for struct to struct, each such slice gets a new array.
 - A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.
 - A nil map now fails a `,required` field like an empty map does.
-- A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry.
+- A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry, also when the value is behind a pointer.
+- With `WithIgnoreNonCopyableTypes`, a pointer to a non-copyable type (`*chan int` to `*int` or `int`) leaves a `dst` field alone; before, it became a pointer to zero, or zero if `src` was nil. `Inspect` lists it as `skip`.
 - Copying `map[*K]V` to `map[K]V` no longer panics when an interface in the key holds an empty array of an unhashable type: it returns `ErrTypeNonCopyable`, or skips the entry with `WithIgnoreNonCopyableTypes`. An unhashable key made by a registered copier is treated the same.
 
 ## [0.3.0] - 2026-12-28
