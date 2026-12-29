@@ -325,7 +325,18 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 
 <!-- BENCHMARK_RESULTS_END -->
 
-## Upgrading from v0.2
+## Upgrading
+
+### From v0.3
+
+- Write `Map[UserDTO](users)`: the type parameters are now `[Dst, Src]`, not `[Src, Dst]`.
+- Rename `MustRegister` to `MustPrepare`, and replace `MustRegisterWithFields(dst, src, "Name")` with `MustPrepare(dst, src, WithFields("Name"))`.
+- Drop `WithGlobalCache`.
+- Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
+
+### From v0.2
+
+Apply the list above too.
 
 - Delete the `*_gen.go` files and the `//go:generate fastcopier-gen` lines, then remove the tool: `go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@none`.
 - `Copy` calls need no change. They now use reflection, which is slower than the generated code on nested structs; for a hot type pair, register a hand-written function with `RegisterCopier`.
