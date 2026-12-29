@@ -87,7 +87,7 @@ func TestCopy_ErrorContract(t *testing.T) {
 		}, ErrFieldRequireCopying},
 		{"required src without a dst field", func() error { return Copy(&struct{}{}, &ReqSrc{}) }, ErrFieldRequireCopying},
 		{"Merge honours options", func() error { return Merge(&ChanDst{}, &FnSrc{func() {}}, WithIgnoreNonCopyableTypes(true)) }, nil},
-		{"MustRegisterWithFields checks only those fields", func() error { MustRegisterWithFields(&ChanDst{}, &FnSrc{}, "Y"); return nil }, nil},
+		{"MustPrepare checks only the WithFields fields", func() error { MustPrepare(&ChanDst{}, &FnSrc{}, WithFields("Y")); return nil }, nil},
 		{"cycle through interface", func() error {
 			return Copy(&struct{ V any }{}, &struct{ V any }{cycle})
 		}, ErrCircularReference},
@@ -257,11 +257,11 @@ func TestCopyError_PathFromPlanBuild(t *testing.T) {
 		t.Errorf("Inspect: got %v, want %s", err, want)
 	}
 	defer func() {
-		if r := recover(); r != "fastcopier.MustRegister: "+want {
-			t.Errorf("MustRegister: got %v", r)
+		if r := recover(); r != "fastcopier.MustPrepare: "+want {
+			t.Errorf("MustPrepare: got %v", r)
 		}
 	}()
-	MustRegister(&dst{}, &pathTop{})
+	MustPrepare(&dst{}, &pathTop{})
 }
 
 func TestCopyError_FromCopierIsUnchanged(t *testing.T) {

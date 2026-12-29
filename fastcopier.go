@@ -350,19 +350,10 @@ func SetDefaultTagName(tag string) {
 	resetPlansForTag(tag)
 }
 
-// MustRegister builds and caches the plan for (dst, src), panicking if it fails; options that bypass the cache only validate it.
-func MustRegister(dst, src any, options ...Option) {
-	mustRegister("MustRegister", dst, src, options...)
-}
-
-// MustRegisterWithFields is MustRegister with WithFields: only the plans below the outermost struct are cached.
-func MustRegisterWithFields(dst, src any, fields ...string) {
-	mustRegister("MustRegisterWithFields", dst, src, WithFields(fields...))
-}
-
-func mustRegister(name string, dst, src any, options ...Option) {
+// MustPrepare builds and caches the plan for (dst, src), panicking if it fails; WithFields caches only the plans below the outermost struct, WithTagName none.
+func MustPrepare(dst, src any, options ...Option) {
 	if _, err := Inspect(dst, src, options...); err != nil {
-		panic(fmt.Sprintf("fastcopier.%s: %v", name, err))
+		panic(fmt.Sprintf("fastcopier.MustPrepare: %v", err))
 	}
 }
 

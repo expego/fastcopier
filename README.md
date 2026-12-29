@@ -10,7 +10,7 @@ FastCopier is a deep-copy library for Go: copy into an existing value, clone, ma
 - **Deep by default:** slices, maps and pointers in exported fields are not shared with the source ([rules and exceptions](#copy-semantics)).
 - **Few allocations:** none on repeated copies into a reused `dst` for structs and slices without pointers, maps or interfaces, when the `dst` slices [can be reused](#copy-semantics); pointers and maps are allocated on every call.
 - **Cycle-safe:** return an error, cut the cycle, or rebuild it.
-- **Checkable mappings:** `Inspect` and `MustRegister` catch problems at startup.
+- **Checkable mappings:** `Inspect` and `MustPrepare` catch problems at startup.
 - **No dependencies:** the root module needs only the standard library.
 
 ## Install
@@ -211,11 +211,11 @@ An embedded struct is also a key itself. If both sides have that key, it is copi
 
 ## Check mappings at startup
 
-`MustRegister` builds the plan and panics if field types do not fit or a `required` field has no match. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
+`MustPrepare` builds the plan and panics if field types do not fit or a `required` field has no match. It takes the options of the later copy, such as `WithFields`. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
 
 ```go
 func init() {
-	fastcopier.MustRegister(&UserDTO{}, &User{})
+	fastcopier.MustPrepare(&UserDTO{}, &User{})
 }
 
 func audit() {
