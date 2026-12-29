@@ -238,6 +238,7 @@ func TestCopyError_Path(t *testing.T) {
 		"recursive":         {&ringV{}, &ring{Next: &ring{Next: &ring{V: 1.5}}}, nil, "Next.Next.V", "Next.Next.V"},
 		"struct to map":     {&struct{ In map[string]string }{}, &struct{ In ch }{}, nil, "In.C", "In.C"},
 		"struct to map run": {&struct{ In map[string]*string }{}, &struct{ In anyElem }{anyElem{1.5}}, nil, "In.V", "In.V"},
+		"any map key":       {&struct{ In map[any]int }{}, &struct{ In anyElem }{anyElem{[]int{1}}}, nil, "In.V", "In.V"},
 		"map to struct":     {&struct{ In req }{}, &struct{ In map[string]chan int }{map[string]chan int{"X": nil}}, nil, "In.X", "In.X"},
 		"map to struct run": {&struct{ In req }{}, &struct{ In map[string]any }{map[string]any{"X": 1.5}}, nil, "In.X", "In.X"},
 	} {
@@ -539,6 +540,19 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 	dst := Dst{Ch: "keep"}
 	if err := Copy(&dst, &Src{make(chan int), 4}, WithIgnoreNonCopyableTypes(true)); err != nil || dst.Ch != "keep" || dst.N != 4 {
 		t.Fatalf("got %+v, %v", dst, err)
+	}
+	n, ch := 7, make(chan int)
+	type ptr struct{ P *chan int }
+	toPtr, toVal := struct{ P *int }{&n}, struct{ P int }{7}
+	for _, src := range []ptr{{&ch}, {}} {
+		mustCopy(t, &toPtr, src, WithIgnoreNonCopyableTypes(true))
+		mustCopy(t, &toVal, src, WithIgnoreNonCopyableTypes(true))
+		if toPtr.P != &n || toVal.P != 7 {
+			t.Errorf("a dropped pointer changed dst: %v, %v", toPtr, toVal)
+		}
+	}
+	if ip, err := Inspect(&toPtr, ptr{}, WithIgnoreNonCopyableTypes(true)); err != nil || ip.Fields[0].Action != "skip" {
+		t.Errorf("Inspect: %v, %v", ip, err)
 	}
 	if err := Copy(&dst, &Src{}); !errors.Is(err, ErrTypeNonCopyable) {
 		t.Fatalf("option leaked into the next default call: %v", err)

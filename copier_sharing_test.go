@@ -241,6 +241,21 @@ func TestPreserveSharing_FailedCopyIsNotShared(t *testing.T) {
 	}
 }
 
+// Copies made inside a failed one lead back to it, so they go too; those made before it stay shared.
+func TestPreserveSharing_FailedCycleIsForgotten(t *testing.T) {
+	type dstNode struct {
+		Next *dstNode
+		Any  int
+	}
+	a, ok := &shNode{Any: "x"}, &shNode{Any: 5}
+	a.Next = &shNode{Any: 1, Next: a}
+	var dst struct{ A, B, C, D *dstNode }
+	mustCopy(t, &dst, map[string]any{"A": ok, "B": a, "C": a.Next, "D": ok}, WithPreserveSharing(true))
+	if dst.A == nil || dst.D != dst.A || dst.B != nil || dst.C != nil {
+		t.Errorf("got %+v, want only A and D, shared", dst)
+	}
+}
+
 func TestPreserveSharing_SameAddressDifferentType(t *testing.T) {
 	o := &shOuter{First: shInner{X: 1}, Y: 2}
 	src := shAddrHolder{O: o, I: &o.First}

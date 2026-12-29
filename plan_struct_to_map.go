@@ -57,6 +57,11 @@ func drops(ctx *Context, el plan, dstType reflect.Type, src reflect.Value) bool 
 				return false
 			}
 			el, src = p.elem, src.Elem()
+		case *ptrPlan:
+			if src.IsNil() {
+				return false
+			}
+			el, src, dstType = p.elem, src.Elem(), dstType.Elem()
 		case *ifaceDstPlan:
 			v := unwrapIface(src)
 			return p.check && v.IsValid() && !v.Type().AssignableTo(dstType)
@@ -82,7 +87,7 @@ func atEntry(ctx *Context, err error, dst, src reflect.Value, e *mapEntry) error
 	}
 	srcType := src.Type()
 	name := srcType.FieldByIndex(e.srcIndex).Name
-	return ctx.own(fieldError(err, srcType, dst.Type(), name, e.key.String()))
+	return ctx.own(fieldError(err, srcType, dst.Type(), name, unwrapIface(e.key).String()))
 }
 
 func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {

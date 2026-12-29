@@ -18,7 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`MustRegister` is now `MustPrepare`:** it registers nothing, it builds and checks the plan. The panic message starts with `fastcopier.MustPrepare:`.
 - **`Map` takes its type parameters as `[Dst, Src]`,** like `TagsFor` and `RegisterCopier`: replace `Map[User, UserDTO](users)` with `Map[UserDTO](users)`.
 - **`Inspect` covers nested structs:** `Fields` and `Skipped` hold dotted paths such as `Items.Leaf.Note`, so a check on `Skipped` can now find fields that were silently dropped before. `Skipped` lists every exported `src` field with no effect on `dst`, including those a `WithFields` mask leaves out or a pair of one type loses to a tag, and no longer lists an embedded struct whose promoted fields are copied; ambiguous ones are named `Left.Ref`. `FieldMapping.SrcField` and `DstField` are Go field names, not tag names, and `String()` says `skipped (not copied)`.
-- `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too.
+- **`WithFields` fails when it finds no struct:** if the types lead to no struct to select fields from (from or to an `any` or `[]any`, map to map, scalars), `Copy`, `Clone`, `Map`, `Merge` and `Inspect` return `ErrValueInvalid` and `MustPrepare` panics. Before, the option was ignored and all fields were copied, also those the caller wanted to leave out.
+- `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too, also for a `map[any]V`.
 
 ### Fixed
 
@@ -26,9 +27,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `Merge` between overlapping graphs could leave zero elements in a slice behind an existing `dst` pointer, because `src` read the slice before it was filled.
 - A recursive `dst` (`type Node struct{ Kids []Node }`) whose slices share an array, or hold themselves, no longer ends up with wrong values when `src` has another type or under `Merge`. Its slices now always get new arrays when `src` has another type too.
 - `WithFields` now applies when one side of the outermost pair is a map; before, every field was copied. A mask that leaves out a `,required` field of a `dst` struct fails, as for struct to struct.
+- A copy or `Merge` from a map to a struct whose `dst` slices share an array, with each other or with an array field, no longer writes wrong values: like for struct to struct, each such slice gets a new array.
+- With `WithPreserveSharing`, a map to struct copy that skips a value no longer leaves other fields pointing at its half-built copy through a cycle.
 - A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.
 - A nil map now fails a `,required` field like an empty map does.
-- A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry.
+- A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry, also when the value is behind a pointer.
+- With `WithIgnoreNonCopyableTypes`, a pointer to a non-copyable type (`*chan int` to `*int` or `int`) leaves a `dst` field alone; before, it became a pointer to zero, or zero if `src` was nil. `Inspect` lists it as `skip`.
 - Copying `map[*K]V` to `map[K]V` no longer panics when an interface in the key holds an empty array of an unhashable type: it returns `ErrTypeNonCopyable`, or skips the entry with `WithIgnoreNonCopyableTypes`. An unhashable key made by a registered copier is treated the same.
 
 ## [0.3.0] - 2026-12-28

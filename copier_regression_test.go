@@ -590,18 +590,14 @@ func TestRegressionWithFieldsDepth(t *testing.T) {
 		{name: "root array of arrays", run: func() (any, error) {
 			return copyOnto([1][1]regAB{}, [1][1]regAB{{{1, 2}}}, WithFields("A"))
 		}, want: [1][1]regAB{{{A: 1}}}},
-		{name: "map root", run: func() (any, error) {
-			return copyOnto(map[string]wfIn(nil), map[string]wfIn{"k": in}, WithFields("A"))
-		}, want: map[string]wfIn{"k": in}},
+		{name: "map root", run: func() (any, error) { return copyOnto(map[string]wfIn(nil), map[string]wfIn{"k": in}, WithFields("A")) }, wantE: ErrValueInvalid},
 		{name: "map to struct", run: func() (any, error) {
 			return copyOnto(wfOut{}, map[string]wfIn{"In": in}, WithFields("In"))
 		}, want: wfOut{In: in}},
 		{name: "struct to map", run: func() (any, error) {
 			return copyOnto(map[string]any(nil), struct{ In wfIn }{in}, WithFields("In"))
 		}, want: map[string]any{"In": in}},
-		{name: "interface element", run: func() (any, error) {
-			return copyOnto([]any(nil), []any{in}, WithFields("A"))
-		}, want: []any{in}},
+		{name: "interface element", run: func() (any, error) { return copyOnto([]any(nil), []any{in}, WithFields("A")) }, wantE: ErrValueInvalid},
 		{name: "recursive type", run: func() (any, error) {
 			return copyOnto(wfNode{}, wfNode{"root", []wfNode{{Name: "kid", Kids: []wfNode{{Name: "leaf"}}}}}, WithFields("Kids"))
 		}, want: wfNode{Kids: []wfNode{{Name: "kid", Kids: []wfNode{{Name: "leaf"}}}}}},
@@ -614,6 +610,26 @@ func TestRegressionWithFieldsDepth(t *testing.T) {
 			return []wfOut{a, b}, errors.Join(errA, errB)
 		}, want: []wfOut{{Name: "n"}, {In: in}}},
 	})
+}
+
+// A mask that finds no struct type must not copy every field instead.
+func TestWithFields_NoStructFails(t *testing.T) {
+	var boxed any = ruleUser{"n", "s"}
+	name := WithFields("Name")
+	for _, src := range []any{&boxed, boxed, []any{boxed}, map[string]any{"k": boxed}, 1} {
+		mustCopy(t, &[]ruleUser{}, []ruleUser(nil), name) // only types count; a masked call before must not matter
+		dst := reflect.New(reflect.TypeFor[any]())
+		if _, ok := src.(*any); ok {
+			dst = reflect.New(reflect.TypeFor[ruleUser]())
+		}
+		_, errInspect := Inspect(dst.Interface(), src, name)
+		_, errMap := Map[any]([]any{src}, name)
+		for i, err := range []error{Copy(dst.Interface(), src, name), Merge(dst.Interface(), src, name), errInspect, errMap} {
+			if !errors.Is(err, ErrValueInvalid) || !dst.Elem().IsZero() {
+				t.Errorf("%T, call %d: err = %v, dst = %v", src, i, err, dst.Elem())
+			}
+		}
+	}
 }
 
 func TestRegressionWithFieldsPlanCache(t *testing.T) {

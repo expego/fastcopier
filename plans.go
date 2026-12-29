@@ -2,6 +2,7 @@ package fastcopier
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 )
 
@@ -167,12 +168,25 @@ type memoKey struct {
 	dstType reflect.Type
 }
 
+// memoCopy is a pointer to the dst copy of a pointee and how many copies the memo held before it.
+type memoCopy struct {
+	ptr reflect.Value
+	n   int
+}
+
 // remember records the dst copy of a src pointee for the rest of this call.
 func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 	if ctx.memo == nil {
-		ctx.memo = make(map[memoKey]reflect.Value, 8)
+		ctx.memo = make(map[memoKey]memoCopy, 8)
 	}
-	ctx.memo[key] = dst
+	ctx.memo[key] = memoCopy{dst, len(ctx.memo)}
+}
+
+// forget drops all but the first n copies after an error that does not end the call, as the later ones can lead to a half-built one.
+func (ctx *Context) forget(n int) {
+	if len(ctx.memo) > n {
+		maps.DeleteFunc(ctx.memo, func(_ memoKey, c memoCopy) bool { return c.n >= n })
+	}
 }
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
@@ -232,17 +246,14 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	key := memoKey{ptr: src.Pointer(), srcType: src.Type().Elem(), dstType: dst.Type().Elem()}
-	if v, ok := ctx.memo[key]; ok {
-		dst.Set(v)
+	if c, ok := ctx.memo[key]; ok {
+		dst.Set(c.ptr)
 		return nil
 	}
 	v := reflect.New(key.dstType)
 	ctx.remember(key, v)
 	if err := ctx.copyDetached(p.elem, v.Elem(), src.Elem()); err != nil {
-		if m, ok := ctx.memo[key]; ok && m.Pointer() == v.Pointer() {
-			delete(ctx.memo, key) // a caller may skip the error; later pointers must not share the half-built copy
-		}
-		return err
+		return err // a caller that skips it calls forget
 	}
 	dst.Set(v)
 	return nil

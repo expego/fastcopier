@@ -46,6 +46,7 @@ Flags hold `copyBetweenPtrAndValue`, `ignoreNonCopyableTypes`, `skipZeroFields`,
 A tag name is not in the key, so `WithTagName` makes the call private: it neither reads nor publishes the table.
 `WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays, also when the other side is a map. The plans down to it carry the mask bit and are never published.
 The bit and the mask are dropped for that struct's fields, for map → map values, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
+A build that applied the mask nowhere (`maskUsed`) is an error in `resolveRoot`, as the copy would take every field.
 
 ```
 resolvePlan(key)
@@ -94,6 +95,7 @@ A plan is shared by all goroutines and must not hold per-call state. Per-call st
 - On a cycle, `cut` returns `ErrCircularReference`, or zeroes dst under `CircularRefSkip`.
 - `WithPreserveSharing` sets a flag bit, so these plans are cached apart. `ptrPlan.share` then uses `ctx.memo` (src address, src type, dst type) and not the path.
   It stores the new pointee before filling it, so a cycle closes on the copy in progress. `copyRoot` seeds the memo with the root.
+  When a map to struct copy skips a value, `forget` drops every copy made for it.
   Merge wins over sharing, and registered copiers are skipped. Maps and slices are not memoised.
 
 ## A Merge that adds to its own src
@@ -108,6 +110,7 @@ A pointer that src and dst only share is not a hit, because the call did not mak
 
 A dst slice with enough capacity is resized in place, unless `reusable` says no: its array overlaps src's array, or `ctx.blocked` finds it shared.
 A struct with dst slices runs `guardSlices` once, at the outermost struct. It blocks every dst array that overlaps another dst slice, any src slice, or the dst or src struct itself (slices of an array field).
+A map to struct copy runs it too, but does not compare dst's arrays with the map's values. Structs in those values add their own guard.
 It compares only pairs whose element types can share an array without `unsafe` (`canShare`): convertible slice types, or one type holding by value an array of the other (`[]int` into `Items[0].Arr`).
 Sharing built with `unsafe` across other element types (a `[]byte` over a `[]uint32`) is therefore not detected.
 `reusable` skips its own overlap check when both headers lie in the guarded dst and src structs, which must not overlap: the guard already compared them, and a header only keeps its array or gets a new one.

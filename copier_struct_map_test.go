@@ -294,7 +294,7 @@ func TestStructMapRules(t *testing.T) {
 		{"mask renamed and embedded", &m{}, &emb, &m{"ID": 1, "nick": "k"}, nil, []Option{WithFields("ID", "nick", "Nick")}},
 		{"mask keeps nested whole", &ruleEmb{}, m{"ID": 1, "In": full}, &ruleEmb{In: u}, nil, []Option{WithFields("In")}},
 		{"mask keeps nested whole to map", &m{}, &emb, &m{"In": u}, nil, []Option{WithFields("In")}},
-		{"mask leaves map values", &map[string]m{}, map[string]ruleUser{"k": u}, &map[string]m{"k": full}, nil, []Option{name}},
+		{"mask finds no struct", &map[string]m{}, map[string]ruleUser{"k": u}, nil, ErrValueInvalid, []Option{name}},
 		{"mask without required", &ruleReq{}, m{"V": 1, "Req": 2}, &ruleReq{}, ErrFieldRequireCopying, []Option{WithFields("V")}},
 		{"missing key skips", kept(), m{"In": m{"V": 5}, "Opt": m{"V": 5}, "Two": m{"V": 5, "A": 5}}, kept(), nil, nil},
 		{"missing key skips merge", kept(), m{"In": m{"V": 5}, "Opt": m{"V": 5}}, kept(), nil, []Option{merge}},
@@ -309,6 +309,10 @@ func TestStructMapRules(t *testing.T) {
 			P    *string
 			A, B any
 		}{new(string), "x", 1}, &map[string]int{"B": 1}, nil, []Option{ignore}},
+		{"dropped pointer pointees", &map[string]*int{}, struct {
+			C *chan int
+			A *any
+		}{new(chan int), ptrTo[any]("x")}, &map[string]*int{}, nil, []Option{ignore}},
 		{"merge writes present entries", &ruleEmb{ruleBase{1, 2}, "k", u}, m{"ID": 0, "Age": nil, "nick": ""}, &ruleEmb{ruleBase{0, 2}, "", u}, nil, []Option{merge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

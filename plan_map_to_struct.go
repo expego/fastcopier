@@ -12,6 +12,7 @@ type mapToStructPlan struct {
 	fields   []mapField // required ones first, so that one that fails leaves the others unwritten
 	required int        // how many are required
 	track    bool       // values can lead back to this map without a pointer
+	lists    structPlan // only dst's slices, for guardSlices
 }
 
 // mapField fills one dst field from the map entry that has its key.
@@ -19,6 +20,7 @@ type mapField struct {
 	fieldPlan
 	key      reflect.Value
 	required bool
+	isArray  bool
 	err      error // why the field cannot be copied; returned once the map has the key
 }
 
@@ -30,14 +32,25 @@ func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		}
 		defer ctx.leave(key)
 	}
-	return p.copyFields(dst, src, ctx)
+	if len(p.lists.dstSlices) == 0 {
+		return p.copyFields(dst, src, ctx)
+	}
+	outer := ctx.guard
+	ctx.guardSlices(&p.lists, dst, src)
+	if ctx.guard.n == 0 {
+		ctx.guard = sliceGuard{} // structs in the values guard themselves
+	}
+	err := p.copyFields(dst, src, ctx)
+	ctx.guard = outer
+	return err
 }
 
 func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (missing error) {
 	if p.required > 1 && p.lacksKey(src) {
 		dst = scratch(dst)
 	}
-	mark := ctx.mark()
+	mark, guard := ctx.mark(), ctx.guard
+	shared := len(p.lists.dstSlices) > 0 && guard.n > 0
 	for i := range p.fields {
 		f := &p.fields[i]
 		val := src.MapIndex(f.key)
@@ -50,8 +63,13 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 			}
 			continue
 		}
+		made := len(ctx.memo)
 		err := ctx.own(f.err) // a build error, met only now that the map has the key
 		if err == nil {
+			if shared {
+				ctx.guard = guard
+				ctx.guard.active = f.isArray // a struct adds its own guard, but would end this one for later array elements
+			}
 			err = f.store(dst, val, ctx)
 		}
 		if err != nil && (f.required || !skippable(err)) {
@@ -59,6 +77,7 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 		}
 		if err != nil {
 			ctx.unwind(mark)
+			ctx.forget(made)
 		}
 	}
 	return missing
@@ -101,6 +120,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 	}
 
 	p.track = needsAggTrack(srcType.Elem())
+	p.lists.initSlices(dstType, srcType, false)
 	dst := parseStructFields(dstType, ctx.effectiveTagName(), true, nil)
 	mask, restore := ctx.suspendMask()
 	defer restore()
@@ -125,6 +145,8 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 func (p *mapToStructPlan) addField(ctx *Context, dstType, srcType reflect.Type, dm *fieldMeta) {
 	f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
 	f.fieldPlan = fieldPlan{dstIndex: dm.index, dstKey: dm.key}
+	f.isArray = dm.field.Type.Kind() == reflect.Array
+	f.byValue = f.isArray || dm.field.Type.Kind() == reflect.Struct
 	f.dstNilOnZero, f.dstKeepStructs = ctx.nilsOnZero(dm)
 	f.elem, f.err = resolvePlan(ctx, dm.field.Type, srcType.Elem())
 	switch {
