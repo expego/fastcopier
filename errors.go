@@ -32,6 +32,9 @@ type CopyError struct {
 	DstField string
 	// Err is the underlying sentinel error (e.g. ErrTypeNonCopyable).
 	Err error
+
+	// leafSrc and leafDst are the types at the end of the path, which an interface hides from the declared types.
+	leafSrc, leafDst string
 }
 
 func (e *CopyError) Error() string {
@@ -39,6 +42,9 @@ func (e *CopyError) Error() string {
 		field := e.SrcField
 		if field == "" {
 			field = e.DstField
+		}
+		if e.leafSrc != "" {
+			return fmt.Sprintf("%v: %v -> %v (field %q: %v -> %v)", e.Err, e.SrcType, e.DstType, field, e.leafSrc, e.leafDst)
 		}
 		return fmt.Sprintf("%v: %v -> %v (field %q)", e.Err, e.SrcType, e.DstType, field)
 	}
@@ -60,11 +66,16 @@ func newFieldCopyError(err error, srcType, dstType reflect.Type, srcField, dstFi
 
 // fieldError returns a new error for err at a field pair of two enclosing types, ahead of any path err already has.
 func fieldError(err error, srcType, dstType reflect.Type, srcField, dstField string) *CopyError {
-	if ce, ok := errors.AsType[*CopyError](err); ok {
-		err = ce.Err
-		srcField, dstField = joinPath(srcField, ce.SrcField), joinPath(dstField, ce.DstField)
+	ce, ok := errors.AsType[*CopyError](err)
+	if !ok {
+		return newFieldCopyError(err, srcType, dstType, srcField, dstField)
 	}
-	return newFieldCopyError(err, srcType, dstType, srcField, dstField)
+	e := newFieldCopyError(ce.Err, srcType, dstType, joinPath(srcField, ce.SrcField), joinPath(dstField, ce.DstField))
+	e.leafSrc, e.leafDst = ce.leafSrc, ce.leafDst
+	if ce.SrcField == "" && ce.DstField == "" {
+		e.leafSrc, e.leafDst = ce.SrcType, ce.DstType
+	}
+	return e
 }
 
 func joinPath(field, rest string) string {
