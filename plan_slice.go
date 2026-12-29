@@ -80,13 +80,14 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *Context) error {
 	tmp, h := ctx.takeBuf(dst.Type()) // a pooled header avoids an allocation
 	defer ctx.giveBuf(h)
-	if p.keep && reusable(dst, src, n, ctx) {
+	borrowed := ctx.borrowed
+	if p.keep && (borrowed && dst.Cap() >= n || reusable(dst, src, n, ctx)) {
 		tmp.Set(dst)
 		ctx.borrowed = true
 	}
 	ctx.detached = true
 	err := p.copyElems(tmp, src, n, ctx)
-	ctx.detached, ctx.borrowed = false, false
+	ctx.detached, ctx.borrowed = false, borrowed
 	if err == nil {
 		dst.Set(tmp)
 	}

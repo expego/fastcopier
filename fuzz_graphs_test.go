@@ -13,7 +13,7 @@ import (
 )
 
 // Recursive types and cycles, checked against gRef, a small model of the README rules.
-// Left out as known limits: Merge between overlapping cyclic graphs, dst sharing between a field and an element.
+// Left out as a known limit: dst sharing between a field and an element.
 
 type GSNode struct {
 	ID    int
@@ -215,15 +215,20 @@ func (r *gRef) nilIfEmpty(v reflect.Value, tag string) {
 
 // gGraph builds a few nodes; without back edges pointers only lead to later ones.
 type gGraph struct {
-	g     *fzGen
-	nodes []*GSNode
-	notes []*int
-	back  bool
-	keys  int
+	g      *fzGen
+	nodes  []*GSNode
+	notes  []*int
+	back   bool
+	keys   int
+	filled bool // every node has ID 1
 }
 
 func gBuild(g *fzGen, back bool, keys int) *GSNode {
-	b := &gGraph{g: g, back: back, keys: keys, notes: []*int{nil, new(int), new(int)}}
+	return gBuildAll(g, &gGraph{back: back, keys: keys})[0]
+}
+
+func gBuildAll(g *fzGen, b *gGraph) []*GSNode {
+	b.g, b.notes = g, []*int{nil, new(int), new(int)}
 	*b.notes[2] = 1
 	for range 1 + g.n(4) {
 		b.nodes = append(b.nodes, &GSNode{})
@@ -232,7 +237,7 @@ func gBuild(g *fzGen, back bool, keys int) *GSNode {
 		b.fill(n, i)
 		b.children(n, i)
 	}
-	return b.nodes[0]
+	return b.nodes
 }
 
 func (b *gGraph) pick(i int) *GSNode {
@@ -249,6 +254,9 @@ func (b *gGraph) pick(i int) *GSNode {
 func (b *gGraph) fill(n *GSNode, i int) {
 	n.ID, n.Name, n.Sec = b.g.n(3), []string{"", "a"}[b.g.n(2)], []string{"", "s"}[b.g.n(2)]
 	n.Note, n.Next, n.Any = b.notes[b.g.n(3)], b.pick(i), b.any(i)
+	if b.filled {
+		n.ID, n.Any = 1, b.pick(i)
+	}
 }
 
 func (b *gGraph) children(n *GSNode, i int) {
@@ -471,15 +479,42 @@ func (c gCase) count(st map[string]int, ref *gRef) {
 	}
 }
 
+// checkOverlap copies between two nodes of one graph. The result may mix old and new values, but the call must end,
+// and a copy that succeeds must leave no value it has not filled: every node starts with ID 1.
+func checkOverlap(t *testing.T, data []byte) map[string]int {
+	t.Helper()
+	g := &fzGen{b: data, st: map[string]int{}}
+	bits, i, j := g.n(8), g.n(5), g.n(5)
+	nodes := gBuildAll(g, &gGraph{back: true, keys: 2, filled: true})
+	dst, src := nodes[i%len(nodes)], nodes[j%len(nodes)]
+	opts := []fastcopier.Option{fastcopier.WithSkipZeroFields(bits&3 != 0), fastcopier.WithNilOnZero(bits&4 != 0)}
+	if err := fastcopier.Copy(dst, src, opts...); err != nil {
+		if !errors.Is(err, fastcopier.ErrCircularReference) {
+			t.Fatalf("err = %v\ninput %v", err, data)
+		}
+		g.hit("overlap-error")
+		return g.st
+	}
+	g.hit("overlap-ok")
+	if dump := fuzzref.Dump([]*GSNode{dst, src}, fuzzref.Opts{Graph: true}); strings.Contains(dump, "ID=0") {
+		t.Fatalf("a node was linked but not filled: %s\ninput %v", dump, data)
+	}
+	return g.st
+}
+
 func FuzzDifferentialGraphs(f *testing.F) {
 	for _, s := range fzSeeds() {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, data []byte) { checkGraphs(t, data) })
+	f.Fuzz(func(t *testing.T, data []byte) {
+		checkGraphs(t, data)
+		checkOverlap(t, data)
+	})
 }
 
 // TestDifferentialGraphsSweep makes plain go test exercise the recursive shapes deterministically.
 func TestDifferentialGraphsSweep(t *testing.T) {
 	sweep(t, 11, 3000, 40, 200, checkGraphs, "virtual", "nil-on-zero", "merge", "share", "fields", "cycle-error",
 		"cycle-cut", "prefill", "cross", "clone", "back-edge", "slice-cycle", "any-cycle", "dst-knot")
+	sweep(t, 97, 3000, 30, 40, checkOverlap, "overlap-ok", "overlap-error", "back-edge")
 }

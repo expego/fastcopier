@@ -116,6 +116,39 @@ func TestCopy_CyclicOverlap(t *testing.T) {
 	}
 }
 
+// Only a Merge that adds to its own src fails, whatever the policy; size, depth and a shared pointer do not matter.
+func TestMerge_LargeOrGrowing(t *testing.T) {
+	growing := func() (dst, src *SelfNode) {
+		n := &SelfNode{}
+		for range 2 {
+			n = &SelfNode{Next: n, Refs: []*SelfNode{n, n, n}}
+		}
+		return n, &SelfNode{Next: n, Refs: []*SelfNode{n}}
+	}
+	shared := &SelfNode{V: []int{1}}
+	large := func() *SelfNode {
+		n := &SelfNode{Any: shared}
+		for range watchDepth + 10 {
+			n = &SelfNode{Next: n}
+		}
+		for range watchSteps {
+			n.Refs = append(n.Refs, &SelfNode{Next: shared})
+		}
+		return n
+	}
+	for _, policy := range []CircularRefPolicy{CircularRefError, CircularRefSkip} {
+		dst, src := growing()
+		if err := Merge(dst, src, WithCircularReferencePolicy(policy)); !errors.Is(err, ErrCircularReference) {
+			t.Errorf("policy %d: err = %v, want a cycle error", policy, err)
+		}
+	}
+	for _, dst := range []*SelfNode{{}, large()} {
+		if err := Merge(dst, large()); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 type selfTree struct {
 	V   []int
 	In  struct{ Kids []selfTree }

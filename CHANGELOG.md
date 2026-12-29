@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `Merge` no longer runs without end, until the stack or memory is used up, when `src` reaches `dst` and so grows while it is read: it returns `ErrCircularReference`, whatever the circular reference policy.
+- `Merge` between overlapping graphs could leave zero elements in a slice behind an existing `dst` pointer, because `src` read the slice before it was filled.
 - A recursive `dst` (`type Node struct{ Kids []Node }`) whose slices share an array, or hold themselves, no longer ends up with wrong values when `src` has another type or under `Merge`. Its slices now always get new arrays when `src` has another type too.
 - `WithFields` now applies when one side of the outermost pair is a map; before, every field was copied. A mask that leaves out a `,required` field of a `dst` struct fails, as for struct to struct.
 - A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.

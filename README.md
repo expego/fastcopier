@@ -126,7 +126,8 @@ func main() {
 **Known limits**
 
 - **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions below.
-- `Merge` between overlapping cyclic graphs can overflow the stack. See [SECURITY.md](SECURITY.md).
+- **`Merge` can add to its own source** when `src` reaches `dst`. It returns `ErrCircularReference`, also with `CircularRefSkip`, once it has entered over 262,144 pointers, maps and slices, or 65,536 inside each other, and finds a value it made in `src`. Smaller merges finish, with mixed values as above. Sharing that adds nothing to `src`, such as one config pointer on both sides, is no error at any size.
+- A chain of several 100,000 nested pointers overflows the stack, as in any recursive copy. See [SECURITY.md](SECURITY.md).
 
 **`unsafe`** is imported in one place, to key the plan cache; see [SECURITY.md](SECURITY.md#scope).
 
@@ -159,7 +160,7 @@ func main() {
 | `WithPreserveSharing(true)` | Keep shared pointers shared and rebuild pointer cycles |
 | `WithNilOnZero(true)` | Set empty scalars, slices and maps in `dst` pointer, interface, slice and map fields to nil, keeping pointers to structs; `,keepzero` exempts a field |
 | `WithFieldTags(TagsFor[Dst, Src](tags))` | Tag the fields of `Dst` from code, for types you cannot tag; build it once and reuse it |
-| `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
+| `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error (except for a `Merge` that grows its own `src`) |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value, also when the other side is a map; rebuilds its plan on every call |
