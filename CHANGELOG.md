@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A recursive `dst` (`type Node struct{ Kids []Node }`) whose slices share an array, or hold themselves, no longer ends up with wrong values when `src` has another type or under `Merge`. Its slices now always get new arrays when `src` has another type too.
 - `WithFields` now applies when one side of the outermost pair is a map; before, every field was copied. A mask that leaves out a `,required` field of a `dst` struct fails, as for struct to struct.
 - A copy or `Merge` from a map to a struct whose `dst` slices share an array, with each other, with an array field or with a value of the map, no longer writes wrong values: like for struct to struct, each such slice gets a new array.
+- With `WithPreserveSharing`, a map to struct copy that skips a value no longer leaves other fields pointing at its half-built copy through a cycle.
 - A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.
 - A nil map now fails a `,required` field like an empty map does.
 - A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry, also when the value is behind a pointer.

@@ -67,7 +67,7 @@ type Context struct {
 	deepPath map[pathKey]int
 
 	// memo maps each src pointee to its dst copy when preserveSharing is on (lazy-initialised).
-	memo map[memoKey]reflect.Value
+	memo map[memoKey]memoCopy
 
 	// built holds the plans this Context has built but not published; building is set during a build.
 	built    map[planKey]builtPlan
