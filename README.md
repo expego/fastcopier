@@ -177,7 +177,7 @@ type Source struct {
 }
 ```
 
-Add `,required` to fail when a field cannot be copied. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
+Add `,required` to fail when a field cannot be copied. A `WithFields` call that leaves out a `,required` field of the outermost `dst` struct fails too. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
 
 `WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves. A pointer to a meaningful zero (`0`, `false`, `""`) also becomes nil; tag that field `,keepzero` to keep it. `,keepzero` covers that field only, not fields of a struct below it, does not cancel an explicit `,nilonzero`, and does nothing without the option. With `WithPreserveSharing`, tag and option can also nil a back-reference to a struct that is not filled yet.
 
