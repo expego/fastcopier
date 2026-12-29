@@ -43,8 +43,8 @@ The table `plans` is an atomic pointer to an open-addressing table of immutable 
 A key is `planKey`: the address of each type descriptor plus `flags`.
 Flags hold `copyBetweenPtrAndValue`, `ignoreNonCopyableTypes`, `skipZeroFields`, `preserveSharing`, `nilOnZero` and whether a field mask applies.
 A tag name is not in the key, so `WithTagName` makes the call private: it neither reads nor publishes the table.
-`WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays. The plans down to it carry the mask bit and are never published.
-The bit and the mask are dropped for that struct's fields, for plans through a map, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
+`WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays, also when the other side is a map. The plans down to it carry the mask bit and are never published.
+The bit and the mask are dropped for that struct's fields, for map → map values, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
 
 ```
 resolvePlan(key)

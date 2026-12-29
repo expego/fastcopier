@@ -94,6 +94,8 @@ func main() {
 - Maps and pointers already in `dst` are replaced, never written through. Use `Merge` to keep existing `dst` data.
 - An integer is not copied to a `string` (Go would give the character with that code): `ErrTypeNonCopyable`, or skipped with `WithIgnoreNonCopyableTypes`.
 - `Merge` skips zero fields also in nested structs and in slice and array elements; map values are replaced whole.
+- An interface field counts as set when it holds any value, also `0`, `""` or a typed nil pointer.
+- `Merge` from a map writes every entry that is present, also a `0` or a typed nil inside an `any`, as a PATCH map should. Only a missing key or a plain `nil` is skipped.
 - Fields behind an unexported embedded pointer (`struct{ *inner }`) are not promoted and hide nothing.
 
 **Unexported fields** never panic.
@@ -143,7 +145,7 @@ func main() {
 - *Sharing that is not detected:* through pointers, maps or interfaces; across different elements; between a slice or array field and a slice inside an element of another slice; between rows of a `[][]T`; between slices whose element types cannot share memory without `unsafe` (a `[]byte` made over a `[]uint32` with `unsafe.Slice`). A recursive `dst` whose slices lead back to themselves, or are shared by its elements, can come out with wrong values.
 - *Registered copiers for nested structs:* the engine first gives each shared `dst` slice in the struct its own copy of the elements. It cannot replace unexported slices, so a copier that reuses one can still write into shared memory. Fields that a whole-struct copy covers can be zeroed in `dst` before the copier sees them.
 - *Parent from its own slice element:* values can still mix if the element reaches the slice through an interface or a dereferenced struct pointer, or in a `Merge` of elements that hold pointers or maps, as it writes through those.
-- *Map to struct:* a value that does not fit its field, or lacks a `required` field of its own, is skipped unless the field is tagged `fastcopier:",required"`. All other errors are returned: cycles, and any error of a registered copier at any depth, except one that matches `ErrTypeNonCopyable` or `ErrFieldRequireCopying`, which counts as a value that does not fit.
+- *Map to struct:* a value that does not fit its field, or lacks a `required` field of its own, is skipped unless the field is tagged `fastcopier:",required"`. A skipped nested struct that lacks a `required` key is left as it was, and a nil map lacks every key. A value that fails for another reason can leave its field partly written: a struct with several `required` fields when a later one does not fit, or a slice or array when a later element fails. All other errors are returned: cycles, and any error of a registered copier at any depth, except one that matches `ErrTypeNonCopyable` or `ErrFieldRequireCopying`, which counts as a value that does not fit.
 
 </details>
 
@@ -160,12 +162,12 @@ func main() {
 | `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
-| `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value; rebuilds its plan on every call |
+| `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value, also when the other side is a map; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
-`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type.
+`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type. A struct field that it drops writes no map entry.
 
 ### Struct tags
 
@@ -375,6 +377,9 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - `WithNilOnZero(true)` now keeps a pointer to a zero struct, also inside an interface. Tag a field `,nilonzero` where you relied on it becoming nil; `,keepzero` marks that only kept such a struct can go.
 - `Inspect` now covers nested structs, so a check such as `len(plan.Skipped) == 0` can start to fail on fields that were silently dropped before. `SrcField` and `DstField` are now Go field names, not tag names.
 - Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
+- Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
+- A nil map no longer passes a `,required` field: it fails like an empty map.
+- With `WithIgnoreNonCopyableTypes`, a dropped struct field no longer writes a zero map entry; read a missing key as dropped.
 
 ### From v0.2
 

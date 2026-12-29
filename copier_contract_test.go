@@ -616,11 +616,9 @@ func TestCopy_StructMapConversionTable(t *testing.T) {
 			err := Copy(&d, map[int]string{1: "x"}, WithIgnoreNonCopyableTypes(true))
 			return d.S, err
 		}, "keep", nil},
-		{"map->struct nil map is a no-op", func() (any, error) {
-			d := Dst{S: "keep"}
-			err := Copy(&d, map[string]any(nil))
-			return d.S, err
-		}, "keep", nil},
+		{"map->struct nil map lacks the required field", func() (any, error) {
+			return nil, Copy(&Dst{}, map[string]any(nil))
+		}, nil, ErrFieldRequireCopying},
 		{"map->struct promoted embedded field allocates", func() (any, error) {
 			d := Dst{}
 			err := Copy(&d, map[string]any{"Deep": 9, "Req": "r"})

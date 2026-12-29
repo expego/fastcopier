@@ -271,13 +271,13 @@ func fieldSetZero(v reflect.Value, index []int) {
 	}
 }
 
-// maxNilChain bounds the pointers nilOnZeroValue follows, as a chain can lead back to itself (type P *P).
-const maxNilChain = 64
+// maxPtrChain bounds the pointers and interfaces followed outside a copy, as a chain can lead back to itself (type P *P).
+const maxPtrChain = 64
 
 // nilOnZeroValue sets a nillable value to nil when its inner value is zero/empty; keepStructs spares a pointer to a struct.
 func nilOnZeroValue(val reflect.Value, keepStructs bool) {
 	inner := val
-	for range maxNilChain {
+	for range maxPtrChain {
 		switch inner.Kind() { //nolint:exhaustive
 		case reflect.Pointer, reflect.Interface:
 			inner = inner.Elem()

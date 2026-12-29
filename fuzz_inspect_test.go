@@ -122,6 +122,15 @@ func iCheck(t *testing.T, dstType, srcType reflect.Type, opts []fastcopier.Optio
 }
 
 // TestInspectMatchesCopy changes one src field at a time, for the type pairs of the fuzz targets and each option set.
+type SMIntsEmb struct{ E int }
+
+type SMInts struct {
+	SMIntsEmb
+	A int `fastcopier:"a"`
+	N int8
+	Z int `fastcopier:"-"`
+}
+
 func TestInspectMatchesCopy(t *testing.T) {
 	pair := func(dst, src any, tags fastcopier.Option) (p struct {
 		dst, src reflect.Type
@@ -148,8 +157,7 @@ func TestInspectMatchesCopy(t *testing.T) {
 			if bits&8 != 0 && p.tags != nil {
 				opts = append(opts, p.tags)
 			}
-			// A struct↔map root ignores the mask.
-			if bits&16 != 0 && p.dst.Kind() == reflect.Struct {
+			if bits&16 != 0 {
 				opts = append(opts, mask)
 			}
 			skipped += iCheck(t, p.dst, p.src, opts)

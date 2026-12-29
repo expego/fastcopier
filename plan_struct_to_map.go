@@ -11,6 +11,7 @@ var strType = reflect.TypeFor[string]()
 // structToMapPlan copies struct → map[string]V into a fresh map; only Merge keeps existing dst entries.
 type structToMapPlan struct {
 	fields []mapEntry
+	masked [][]int // src fields the field mask leaves out, for Inspect
 }
 
 // mapEntry fills the map entry of one src field.
@@ -31,6 +32,9 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		if err != nil || ctx.skipZeroFields && val.IsZero() {
 			continue // err: the field is behind a nil embedded pointer
 		}
+		if ctx.ignoreNonCopyableTypes && e.val != nil && drops(ctx, e.val.elem, e.val.dstType, val) {
+			continue
+		}
 		if e.val != nil {
 			if val, err = e.val.copy(val, ctx); err != nil {
 				return atEntry(ctx, err, dst, src, e)
@@ -40,6 +44,35 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 	dst.Set(m) // only now: src may reach dst
 	return nil
+}
+
+// drops reports whether el would leave a dst of dstType untouched, so that the field gets no entry.
+func drops(ctx *Context, el plan, dstType reflect.Type, src reflect.Value) bool {
+	for range maxPtrChain {
+		switch p := realPlan(el).(type) {
+		case skipPlan:
+			return true
+		case *derefPlan:
+			if p.endless || src.IsNil() {
+				return false
+			}
+			el, src = p.elem, src.Elem()
+		case *ifaceDstPlan:
+			v := unwrapIface(src)
+			return p.check && v.IsValid() && !v.Type().AssignableTo(dstType)
+		case *ifaceSrcPlan:
+			if src = unwrapIface(src); !src.IsValid() {
+				return false
+			}
+			var err error
+			if el, err = resolvePlan(ctx, dstType, src.Type()); err != nil {
+				return false // the copy itself reports err
+			}
+		default:
+			return false
+		}
+	}
+	return false // a loop, which the copy itself reports
 }
 
 // atEntry adds the src field and its map key to the path of an engine error.
@@ -61,8 +94,14 @@ func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		return fmt.Errorf("%w: copying struct '%v' to 'map[%v]%v' requires string key",
 			ErrTypeNonCopyable, srcType, keyType, valType)
 	}
+	mask, restore := ctx.suspendMask()
+	defer restore()
 	for _, sm := range parseStructFields(srcType, ctx.effectiveTagName(), true, nil).list {
 		if !sm.field.IsExported() {
+			continue
+		}
+		if !selected(mask, sm.key) {
+			p.masked = append(p.masked, sm.index)
 			continue
 		}
 		val, err := newMapEntryPlan(ctx, valType, sm.field.Type)
