@@ -99,7 +99,7 @@ A plan is shared by all goroutines and must not hold per-call state. Per-call st
 ## A Merge that adds to its own src
 
 `Merge` writes through dst pointers. If src reaches such a pointee, each new value makes the src graph bigger, and the path never sees one address twice. Even a few acyclic nodes can unfold without end.
-`ctx.watch` counts the values entered (`runaway`, called by `enter`) and keeps a sample of the pointees the call made (`note`).
+`ctx.watch` counts the values entered (`runaway`, called by `enter`) and keeps a sample of the pointees the call made (`note`), except zero-size ones, which all share one address.
 After `watchSteps` values, then at each fourfold count, `look` searches src breadth-first for one of them; the search visits 1/128 of the values entered so far, so large merges pay little.
 At `watchDepth` nested values it searches all of src, and also stops a path longer than src has values. A hit returns `ErrCircularReference` under every policy, as cutting would go on.
 A pointer that src and dst only share is not a hit, because the call did not make it. The search reads all exported fields of src, also skipped ones.
@@ -150,6 +150,11 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 
 Run the commands in [CONTRIBUTING.md](CONTRIBUTING.md#setup-and-commands).
 
-- Fuzz targets `FuzzDifferentialReflect`, `FuzzDifferentialFreshRoot` compare against `internal/fuzzref`.
-  Run one with `go test -run '^$' -fuzz FuzzDifferentialReflect -fuzztime 30s .`.
+- Fuzz targets compare copies with a reference:
+  - `FuzzDifferentialReflect`, `FuzzDifferentialFreshRoot`: plain copies into an old or a new dst, against `internal/fuzzref`.
+  - `FuzzDifferentialOptions`: tags and options, against twin types with struct tags.
+  - `FuzzDifferentialGraphs`: recursive types and cycles.
+  - `FuzzDifferentialStructMap`: struct to map and back.
+- `TestInspectMatchesCopy` compares `Inspect` with what `Copy` does, for the types of these targets.
+- Run one target with `go test -run '^$' -fuzz FuzzDifferentialReflect -fuzztime 30s .`.
 - A change on a hot path needs benchmarks: see [CONTRIBUTING.md](CONTRIBUTING.md#performance).

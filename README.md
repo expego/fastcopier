@@ -267,8 +267,8 @@ Copy main.Order → main.OrderDTO
 ```
 
 - `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`.
-- A struct pair is expanded only at its first place, so a later or recursive one is a single entry.
-- Nested pairs of one type, struct↔map pairs and registered copiers are single entries. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
+- A struct pair is expanded only at its first place, so a later or recursive one is a single entry. An embedded pair does not count as that place if its promoted fields are also copied elsewhere.
+- Nested pairs of one type are single entries, but `Skipped` lists what they leave out. Struct↔map pairs and registered copiers are single entries too. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
 - A registered copier for the root pair lists no fields.
 
 ## Errors
@@ -377,6 +377,8 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - Drop `WithGlobalCache`.
 - `WithNilOnZero(true)` now keeps a pointer to a zero struct, also inside an interface. Tag a field `,nilonzero` where you relied on it becoming nil; `,keepzero` marks that only kept such a struct can go.
 - `Inspect` now covers nested structs, so a check such as `len(plan.Skipped) == 0` can start to fail on fields that were silently dropped before. `SrcField` and `DstField` are now Go field names, not tag names.
+- Change code that compares `CopyError.SrcField` or `DstField`: they now hold the full dotted path, so what was `Items` is `Items.Leaf.Note`.
+- `Merge` can now return `ErrCircularReference` under `CircularRefSkip` too, when `src` reaches `dst` and grows while it is read; before, such a call ran until the stack or memory was used up.
 - Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
 - A nil map no longer passes a `,required` field: it fails like an empty map.
