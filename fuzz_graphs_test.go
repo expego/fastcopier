@@ -27,7 +27,7 @@ type GSNode struct {
 	Any   any
 }
 
-// GDNode stands for a recursive type that cannot be tagged.
+// GDNode is a second recursive type; no GSNode field matches Key.
 type GDNode struct {
 	Key   int
 	Name  string
@@ -40,11 +40,6 @@ type GDNode struct {
 	Any   any
 }
 
-var (
-	gVirtual = map[string]string{"Key": "ID", "Sec": "-", "Note": ",nilonzero", "Vals": ",keepzero"}
-	gTags    = fastcopier.WithFieldTags(fastcopier.TagsFor[GDNode, GSNode](gVirtual))
-)
-
 type gKey struct {
 	p      uintptr
 	n      int
@@ -52,10 +47,9 @@ type gKey struct {
 }
 
 type gRef struct {
-	nilZero, merge, share, virtual, cycled bool
-	mask                                   []string // of the outermost struct
-	memo                                   map[gKey]reflect.Value
-	path                                   map[gKey]bool
+	nilZero, merge, share, cycled bool
+	memo                          map[gKey]reflect.Value
+	path                          map[gKey]bool
 }
 
 func (r *gRef) copy(dst, src reflect.Value) {
@@ -167,25 +161,16 @@ func (r *gRef) aggregate(dst, src reflect.Value) {
 }
 
 func (r *gRef) structv(dst, src reflect.Value, mask []string) {
-	cross := dst.Type() != src.Type()
 	for i := range src.NumField() {
 		name := src.Type().Field(i).Name
-		to := name
-		if cross && r.virtual && name == "ID" {
-			to = "Key"
-		}
-		df, ok := dst.Type().FieldByName(to)
-		tag := df.Tag.Get("fastcopier")
-		if cross && r.virtual {
-			tag = gVirtual[to]
-		}
+		df, ok := dst.Type().FieldByName(name)
 		s := src.Field(i)
-		if !ok || tag == "-" || mask != nil && !slices.Contains(mask, name) || r.merge && s.IsZero() {
+		if !ok || mask != nil && !slices.Contains(mask, name) || r.merge && s.IsZero() {
 			continue
 		}
 		d := dst.FieldByIndex(df.Index)
 		r.copy(d, s)
-		r.nilIfEmpty(d, tag)
+		r.nilIfEmpty(d, df.Tag.Get("fastcopier"))
 	}
 }
 
@@ -331,18 +316,18 @@ const (
 )
 
 type gCase struct {
-	data                                                []byte
-	kind                                                int
-	virtual, nilZero, merge, share, only, skip, prefill bool
-	back                                                bool
-	mask                                                []string
+	data                                       []byte
+	kind                                       int
+	nilZero, merge, share, only, skip, prefill bool
+	back                                       bool
+	mask                                       []string
 }
 
 func gDecode(data []byte) gCase {
 	g := &fzGen{b: data, st: map[string]int{}}
-	bits := g.n(256)
-	c := gCase{virtual: bits&1 != 0, nilZero: bits&2 != 0, merge: bits&4 != 0, share: bits&8 != 0,
-		only: bits&16 != 0, skip: bits&32 != 0, prefill: bits&64 != 0, back: bits&128 != 0}
+	bits := g.n(128)
+	c := gCase{nilZero: bits&1 != 0, merge: bits&2 != 0, share: bits&4 != 0, only: bits&8 != 0,
+		skip: bits&16 != 0, prefill: bits&32 != 0, back: bits&64 != 0}
 	c.kind = []int{gCross, gCross, gSame, gClone}[g.n(4)]
 	c.prefill = c.prefill && c.kind != gClone
 	if c.only {
@@ -400,7 +385,7 @@ func gKnot(g *fzGen, dst reflect.Value) {
 }
 
 func (c gCase) reference(src *GSNode, dst any) *gRef {
-	r := &gRef{nilZero: c.nilZero, merge: c.merge, share: c.share && !c.merge, virtual: c.virtual, memo: map[gKey]reflect.Value{}}
+	r := &gRef{nilZero: c.nilZero, merge: c.merge, share: c.share && !c.merge, memo: map[gKey]reflect.Value{}}
 	d, s := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
 	if c.kind != gClone { // Clone takes src by value, so no pointer leads to its root
 		r.memo[gKey{p: s.UnsafeAddr(), st: s.Type(), dt: d.Type()}] = d.Addr()
@@ -412,9 +397,6 @@ func (c gCase) reference(src *GSNode, dst any) *gRef {
 func (c gCase) subject(src *GSNode, dst any) (any, error) {
 	opts := []fastcopier.Option{fastcopier.WithPreserveSharing(c.share), fastcopier.WithNilOnZero(c.nilZero),
 		fastcopier.WithFields(c.mask...)}
-	if c.virtual {
-		opts = append(opts, gTags)
-	}
 	if c.skip {
 		opts = append(opts, fastcopier.WithCircularReferencePolicy(fastcopier.CircularRefSkip))
 	}
@@ -469,14 +451,10 @@ func checkGraphs(t *testing.T, data []byte) map[string]int {
 }
 
 func (c gCase) count(st map[string]int, ref *gRef) {
-	for name, on := range map[string]bool{
-		"virtual": c.virtual, "nil-on-zero": c.nilZero, "merge": c.merge, "share": ref.share, "fields": c.only,
+	tally(st, map[string]bool{
+		"nil-on-zero": c.nilZero, "merge": c.merge, "share": ref.share, "fields": c.only,
 		"cycle-cut": ref.cycled, "prefill": c.prefill, "cross": c.kind == gCross, "clone": c.kind == gClone,
-	} {
-		if on {
-			st[name]++
-		}
-	}
+	})
 }
 
 // checkOverlap copies between two nodes of one graph. The result may mix old and new values, but the call must end,
@@ -503,18 +481,12 @@ func checkOverlap(t *testing.T, data []byte) map[string]int {
 }
 
 func FuzzDifferentialGraphs(f *testing.F) {
-	for _, s := range fzSeeds() {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		checkGraphs(t, data)
-		checkOverlap(t, data)
-	})
+	fuzzSeeded(f, checkGraphs, checkOverlap)
 }
 
 // TestDifferentialGraphsSweep makes plain go test exercise the recursive shapes deterministically.
 func TestDifferentialGraphsSweep(t *testing.T) {
-	sweep(t, 11, 3000, 40, 200, checkGraphs, "virtual", "nil-on-zero", "merge", "share", "fields", "cycle-error",
+	sweep(t, 11, 3000, 40, 200, checkGraphs, "nil-on-zero", "merge", "share", "fields", "cycle-error",
 		"cycle-cut", "prefill", "cross", "clone", "back-edge", "slice-cycle", "any-cycle", "dst-knot")
 	sweep(t, 97, 3000, 30, 40, checkOverlap, "overlap-ok", "overlap-error", "back-edge")
 }

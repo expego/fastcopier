@@ -47,6 +47,17 @@ func TestWithFieldTags(t *testing.T) {
 		One  *ftOut
 		V    ftOut
 	}
+	type recIn struct {
+		UserID     string
+		Note, Kept *string
+		Next       *recIn
+	}
+	type recOut struct {
+		ID         string
+		Note, Kept *string
+		Next       *recOut
+	}
+	recTags := WithFieldTags(TagsFor[recOut, recIn](map[string]string{"ID": "UserID", "Note": ",nilonzero", "Kept": ",keepzero"}))
 	inner := TagsFor[FtBaseOut, FtBaseIn](map[string]string{"Y": "X"})
 	emb := ftEmbIn{FtBaseIn{X: "x", Z: "z"}}
 	src := ftSrc()
@@ -68,6 +79,10 @@ func TestWithFieldTags(t *testing.T) {
 		{"nested in slices, pointers and interfaces", func() (any, error) {
 			return copyOnto(wrapOut{}, wrapIn{List: []*ftIn{&src}, One: &src, V: src}, ftTags())
 		}, wrapOut{List: []ftOut{ftWant}, One: &ftWant, V: ftWant}, nil},
+		{"at every level of a recursive type", func() (any, error) {
+			in := recIn{UserID: "a", Next: &recIn{UserID: "b", Note: new(string), Kept: new(string)}}
+			return copyOnto(recOut{}, in, recTags, WithNilOnZero(true))
+		}, recOut{ID: "a", Next: &recOut{ID: "b", Kept: new(string)}}, nil},
 		{"mask matches the renamed key", func() (any, error) {
 			return copyOnto(ftOut{}, src, ftTags(), WithFields("UserID"))
 		}, ftOut{ID: "u"}, nil},
