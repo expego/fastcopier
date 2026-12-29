@@ -32,8 +32,8 @@ func (k planKey) hash() uint64 {
 type planMode uint8
 
 const (
-	modeCtx    planMode = iota // needs a pooled Context
-	modeNoCtx                  // never reads the Context; call with nil
+	modeCtx    planMode = iota // needs a pooled copyCtx
+	modeNoCtx                  // never reads the copyCtx; call with nil
 	modeAssign                 // plain dst.Set(src)
 )
 

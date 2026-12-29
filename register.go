@@ -45,11 +45,11 @@ type registeredFuncPlan[Dst, Src any] struct {
 	fn func(*Dst, *Src) error
 }
 
-// ctxFree lets modeFor run the plan without a Context.
+// ctxFree lets modeFor run the plan without a copyCtx.
 func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return true }
 
 // Copy implements plan; registered functions manage their own cycles.
-func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if ctx != nil {
 		ctx.copierRan = true
 		if ctx.borrowed { // fn may reuse the arrays it finds in dst

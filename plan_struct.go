@@ -30,7 +30,7 @@ type structPlan struct {
 	src, dst    structFields
 }
 
-func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *structPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if ctx.guard.active || len(p.dstSlices) == 0 {
 		return p.copy(dst, src, ctx)
 	}
@@ -48,11 +48,11 @@ func (p *structPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 // freshCopier is implemented by plans that can exploit a dst known to own no reusable storage.
 type freshCopier interface {
-	copyFresh(dst, src reflect.Value, ctx *Context) error
+	copyFresh(dst, src reflect.Value, ctx *copyCtx) error
 }
 
 // copyFresh copies into a dst the caller just zero-allocated, skipping the overlap guard.
-func (p *structPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
+func (p *structPlan) copyFresh(dst, src reflect.Value, ctx *copyCtx) error {
 	if !p.freshOK {
 		return p.Copy(dst, src, ctx)
 	}
@@ -64,13 +64,13 @@ func sameAddr(dst, src reflect.Value) bool {
 }
 
 // wholeFixup sets dst to src, then replaces every aliased reference field with a deep copy.
-func (p *structPlan) wholeFixup(dst, src reflect.Value, ctx *Context) error {
+func (p *structPlan) wholeFixup(dst, src reflect.Value, ctx *copyCtx) error {
 	dst.Set(src)
 	return p.fixup(dst, src, ctx)
 }
 
 // fixup deep-copies the reference fields of a dst that already holds a whole copy of src.
-func (p *structPlan) fixup(dst, src reflect.Value, ctx *Context) error {
+func (p *structPlan) fixup(dst, src reflect.Value, ctx *copyCtx) error {
 	for _, fp := range p.deepFields {
 		if fp.nested == nil {
 			fieldSetZero(dst, fp.dstIndex)
@@ -90,7 +90,7 @@ func (p *structPlan) fixup(dst, src reflect.Value, ctx *Context) error {
 	return nil
 }
 
-func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
+func (p *structPlan) copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if p.assignWhole {
 		// A self-copy is complete; clearing deep fields would clear src too.
 		if sameAddr(dst, src) {
@@ -118,7 +118,7 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 	return nil
 }
 
-func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
+func (p *structPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
 	p.dst = parseStructFields(dstType, p.tagName, false, ctx.virtualTags(dstType, srcType))
 	p.src = parseStructFields(srcType, p.tagName, false, nil)
@@ -178,7 +178,7 @@ func (p *structPlan) initSlices(dstType, srcType reflect.Type, whole bool) {
 }
 
 // initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
-func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key string, mask map[string]struct{}) error {
+func (p *structPlan) initField(ctx *copyCtx, dstType, srcType reflect.Type, key string, mask map[string]struct{}) error {
 	if !selected(mask, key) {
 		return nil
 	}
@@ -216,7 +216,7 @@ func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key 
 }
 
 // addHiddenFields plans the exported fields no key reaches (shadowed, ambiguous); a whole Set already copied the flat ones.
-func (p *structPlan) addHiddenFields(ctx *Context, t reflect.Type, parent []int) error {
+func (p *structPlan) addHiddenFields(ctx *copyCtx, t reflect.Type, parent []int) error {
 	for i := range t.NumField() {
 		sf, index := t.Field(i), append(slices.Clone(parent), i)
 		planned := func(fp *fieldPlan) bool { return slices.Equal(fp.dstIndex, index) }
@@ -279,7 +279,7 @@ func staleSafe(p plan) bool {
 
 // canAssignWholeStruct reports whether one whole-struct Set plus deep copies of heap fields is correct.
 // Only the Set carries unexported fields over; renaming tags match a type to itself, but skip tags must be honoured.
-func canAssignWholeStruct(ctx *Context, dstType, srcType reflect.Type, tagName string) bool {
+func canAssignWholeStruct(ctx *copyCtx, dstType, srcType reflect.Type, tagName string) bool {
 	if dstType != srcType ||
 		ctx.skipZeroFields ||
 		ctx.fieldMask != nil {
@@ -361,7 +361,7 @@ func findTag(t reflect.Type, tagName string, skipOnly bool, seen map[reflect.Typ
 	return false
 }
 
-func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (*fieldPlan, error) {
+func (p *structPlan) buildFieldPlan(ctx *copyCtx, dstStructType, srcStructType reflect.Type, dm, sm *fieldMeta) (*fieldPlan, error) {
 	df, sf := dm.field, sm.field
 
 	// Same type and plain: a direct Set is a correct deep copy, no inner plan needed.
@@ -400,7 +400,7 @@ func mayCallCopier(p plan) bool {
 }
 
 // makeFieldPlan builds the copy step for one field pair; callers have already applied the skip and required tags.
-func (ctx *Context) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
+func (ctx *copyCtx) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 	nils, keepStructs := ctx.nilsOnZero(dm)
 	return &fieldPlan{
 		elem:           cp,
@@ -415,7 +415,7 @@ func (ctx *Context) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 
 // nilsOnZero reports whether dm's field can become nil when its copied value is zero or empty.
 // keepStructs is set where only the option asks for it, as that spares pointers to structs.
-func (ctx *Context) nilsOnZero(dm *fieldMeta) (nils, keepStructs bool) {
+func (ctx *copyCtx) nilsOnZero(dm *fieldMeta) (nils, keepStructs bool) {
 	if dm.nilOnZero {
 		return true, false
 	}
@@ -442,7 +442,7 @@ type fieldPlan struct {
 	srcKey, dstKey string // tag-resolved keys, for Inspect
 }
 
-func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
+func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *copyCtx) (err error) {
 	if len(p.srcIndex) == 1 {
 		src = src.Field(p.srcIndex[0])
 	} else {
@@ -459,7 +459,7 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 }
 
 // store copies the field value src into its field of the struct dst.
-func (p *fieldPlan) store(dst, src reflect.Value, ctx *Context) error {
+func (p *fieldPlan) store(dst, src reflect.Value, ctx *copyCtx) error {
 	if ctx.skipZeroFields && src.IsZero() {
 		return nil
 	}

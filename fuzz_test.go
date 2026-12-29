@@ -461,10 +461,7 @@ func fzSeeds() [][]byte {
 }
 
 func FuzzDifferentialReflect(f *testing.F) {
-	for _, s := range fzSeeds() {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, data []byte) { checkAll(t, data) })
+	fuzzSeeded(f, checkAll)
 }
 
 // sweep runs check over a fixed pseudo-random corpus and requires every named pattern to be generated.
@@ -482,6 +479,27 @@ func sweep(t *testing.T, seed int64, n, minLen, spread int, check func(*testing.
 	for _, k := range patterns {
 		if total[k] == 0 {
 			t.Errorf("pattern %q never generated", k)
+		}
+	}
+}
+
+// fuzzSeeded runs every check on the shared seeds and then on fuzzed input.
+func fuzzSeeded(f *testing.F, checks ...func(*testing.T, []byte) map[string]int) {
+	for _, s := range fzSeeds() {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		for _, check := range checks {
+			check(t, data)
+		}
+	})
+}
+
+// tally counts in st each pattern that is on.
+func tally(st map[string]int, patterns map[string]bool) {
+	for name, on := range patterns {
+		if on {
+			st[name]++
 		}
 	}
 }

@@ -24,7 +24,7 @@ type mapField struct {
 	err      error // why the field cannot be copied; returned once the map has the key
 }
 
-func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if p.track && src.Len() > 0 {
 		key := listKey(src)
 		if !ctx.enter(key) {
@@ -45,7 +45,7 @@ func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return err
 }
 
-func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (missing error) {
+func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *copyCtx) (missing error) {
 	if p.required > 1 && p.lacksKey(src) {
 		dst = scratch(dst)
 	}
@@ -97,7 +97,7 @@ func (p *mapToStructPlan) lacksKey(src reflect.Value) bool {
 func scratch(dst reflect.Value) reflect.Value { return reflect.New(dst.Type()).Elem() }
 
 // atKey adds the map key and its field to the path of an engine error.
-func atKey(ctx *Context, err error, dst, src reflect.Value, f *mapField) error {
+func atKey(ctx *copyCtx, err error, dst, src reflect.Value, f *mapField) error {
 	if !ctx.owns(err) {
 		return err
 	}
@@ -110,7 +110,7 @@ func skippable(err error) bool {
 	return errors.Is(err, ErrTypeNonCopyable) || errors.Is(err, ErrFieldRequireCopying)
 }
 
-func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
+func (p *mapToStructPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	if srcType.Key().Kind() != reflect.String {
 		if ctx.ignoreNonCopyableTypes {
 			return nil
@@ -142,7 +142,7 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 }
 
 // addField plans the copy of the map entry that fills dm's field.
-func (p *mapToStructPlan) addField(ctx *Context, dstType, srcType reflect.Type, dm *fieldMeta) {
+func (p *mapToStructPlan) addField(ctx *copyCtx, dstType, srcType reflect.Type, dm *fieldMeta) {
 	f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
 	f.fieldPlan = fieldPlan{dstIndex: dm.index, dstKey: dm.key}
 	f.isArray = dm.field.Type.Kind() == reflect.Array

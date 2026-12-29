@@ -212,7 +212,7 @@ func TestFreshDst_CloneAllocsDoNotRegress(t *testing.T) {
 	}
 	src := fwNewPlain()
 	nested := []fwPlain{src, src}
-	runtime.GC() // a pooled Context keeps scratch values of 16 types, which other tests may have used up
+	runtime.GC() // a pooled copyCtx keeps scratch values of 16 types, which other tests may have used up
 	runtime.GC()
 	_, _ = Clone(src)
 	_, _ = Clone(nested)

@@ -19,7 +19,7 @@ type slicePlan struct {
 	typed    typedSliceFn  // native copier for common flat slice types
 }
 
-func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *slicePlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if dst.Kind() != reflect.Slice {
 		return p.copyToArray(dst, src, ctx)
 	}
@@ -51,7 +51,7 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return p.copyElems(dst, src, srcLen, ctx)
 }
 
-func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) error {
+func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *copyCtx) error {
 	if srcLen == 0 {
 		p.resize(dst, src, 0, ctx)
 		return nil
@@ -77,7 +77,7 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 }
 
 // copyThenLink gives dst its new array only once that is filled, as src may reach dst.
-func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *Context) error {
+func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *copyCtx) error {
 	tmp, h := ctx.takeBuf(dst.Type()) // a pooled header avoids an allocation
 	defer ctx.giveBuf(h)
 	borrowed := ctx.borrowed
@@ -95,7 +95,7 @@ func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *Context) er
 }
 
 // copyEachFresh copies into elements of a newly allocated array: no reuse, so no guard.
-func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *Context) error {
+func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *copyCtx) error {
 	for i := range n {
 		if err := p.fresh.copyFresh(dst.Index(i), src.Index(i), ctx); err != nil {
 			return err
@@ -106,7 +106,7 @@ func (p *slicePlan) copyEachFresh(dst, src reflect.Value, n int, ctx *Context) e
 
 // copyRange copies the first n elements; struct elements get their own slice guard, as at a root,
 // unless dst is an array inside the guarded struct, whose guard covers them.
-func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error {
+func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *copyCtx) error {
 	sp, ok := realPlan(p.elem).(*structPlan)
 	if !ok || !ctx.guard.active || len(sp.dstSlices) == 0 || dst.Kind() == reflect.Array && ctx.guard.holds(dst) {
 		return p.copyEach(dst, src, n, ctx)
@@ -118,7 +118,7 @@ func (p *slicePlan) copyRange(dst, src reflect.Value, n int, ctx *Context) error
 	return err
 }
 
-func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error {
+func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *copyCtx) error {
 	for i := range n {
 		if i >= dst.Len() || i >= src.Len() {
 			break // copying an element that can reach dst or src made the slice shorter
@@ -132,7 +132,7 @@ func (p *slicePlan) copyEach(dst, src reflect.Value, n int, ctx *Context) error 
 
 // resize sets dst to length n, reusing its array when cap allows and no other slice of the call shares it.
 // Grow avoids the header box reflect.MakeSlice allocates; an empty result stays non-nil so JSON keeps `[]`.
-func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
+func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *copyCtx) {
 	switch {
 	case n == 0 && dst.IsNil():
 		dst.Set(p.empty)
@@ -146,7 +146,7 @@ func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
 }
 
 // reusable reports whether dst's array can hold n elements and no other slice of the call shares it.
-func reusable(dst, src reflect.Value, n int, ctx *Context) bool {
+func reusable(dst, src reflect.Value, n int, ctx *copyCtx) bool {
 	return dst.Cap() >= n && !ctx.borrowed && (ctx.covered(dst, src) || !overlaps(dst, src)) && !ctx.blocked(dst)
 }
 
@@ -183,7 +183,7 @@ func memRange(v reflect.Value) (memSpan, bool) {
 }
 
 // copyToArray copies up to min(srcLen, dstLen) elements and zeroes the rest.
-func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
+func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *copyCtx) error {
 	srcLen, dstLen := src.Len(), dst.Len()
 	copyLen := min(dstLen, srcLen)
 	if err := p.copyRange(dst, src, copyLen, ctx); err != nil {
@@ -198,7 +198,7 @@ func (p *slicePlan) copyToArray(dst, src reflect.Value, ctx *Context) error {
 	return nil
 }
 
-func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+func (p *slicePlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	dstElem, srcElem := dstType.Elem(), srcType.Elem()
 	if dstType.Kind() == reflect.Slice {
 		p.empty = reflect.MakeSlice(dstType, 0, 0)

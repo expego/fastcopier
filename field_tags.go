@@ -66,11 +66,11 @@ func WithFieldTags(pairs ...FieldTags) Option {
 		}
 		set.pairs[key] = p.tags
 	}
-	return func(ctx *Context) { ctx.fieldTags = set }
+	return func(ctx *copyCtx) { ctx.fieldTags = set }
 }
 
 // virtualTags returns the tags listed for a pair, or nil if the pair is not listed.
-func (ctx *Context) virtualTags(dstType, srcType reflect.Type) map[string]string {
+func (ctx *copyCtx) virtualTags(dstType, srcType reflect.Type) map[string]string {
 	if ctx.fieldTags == nil {
 		return nil
 	}
@@ -78,7 +78,7 @@ func (ctx *Context) virtualTags(dstType, srcType reflect.Type) map[string]string
 }
 
 // planRef is where this call's plans are read and published.
-func (ctx *Context) planRef() *atomic.Pointer[planTable] {
+func (ctx *copyCtx) planRef() *atomic.Pointer[planTable] {
 	if ctx.fieldTags != nil {
 		return &ctx.fieldTags.table
 	}
@@ -86,7 +86,7 @@ func (ctx *Context) planRef() *atomic.Pointer[planTable] {
 }
 
 // cachedPlan returns a published plan, only while the generation this call started in lasts.
-func (ctx *Context) cachedPlan(key planKey) *tableEntry {
+func (ctx *copyCtx) cachedPlan(key planKey) *tableEntry {
 	t := plans.Load()
 	if t.gen != ctx.planGen {
 		return nil

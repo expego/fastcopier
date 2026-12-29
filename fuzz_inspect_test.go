@@ -174,17 +174,18 @@ func TestInspectMatchesCopy(t *testing.T) {
 		p.dst, p.src, p.tags = reflect.TypeOf(dst), reflect.TypeOf(src), tags
 		return p
 	}
-	mask := fastcopier.WithFields("ID", "Title", "Leaf", "PLeaves", "Ints", "EA", "Next", "Vals", "Name", "One", "Many", "Base")
+	mask := fastcopier.WithFields("ID", "Title", "Leaf", "PLeaves", "Ints", "EA", "Next", "Vals", "Name", "One", "Base")
+	recTags := fastcopier.WithFieldTags(fastcopier.TagsFor[GDNode, GSNode](map[string]string{"Key": "ID", "Sec": "-"}))
 	for _, p := range []struct {
 		dst, src reflect.Type
 		tags     fastcopier.Option
 	}{
 		pair(ODRoot{}, OSRoot{}, oTags), pair(OSRoot{}, OSRoot{}, oTags),
 		pair(FzRoot{}, FzRoot{}, nil), pair(FzFresh{}, FzFresh{}, nil), pair(FzFreshHid{}, FzFreshHid{}, nil),
-		pair(GDNode{}, GSNode{}, gTags), pair(GSNode{}, GSNode{}, gTags),
+		pair(GDNode{}, GSNode{}, recTags), pair(GSNode{}, GSNode{}, nil),
 		pair(MBox{}, SMBox{}, smNoTags), pair(SMBox{}, MBox{}, smNoTags),
 		pair(map[string]any{}, SMRec{}, smNoTags), pair(map[string]int{}, SMInts{}, smNoTags),
-		pair(dst{}, src{}, nil), pair([]OSRoot{}, []OSRoot{}, oTags), pair([]*GSNode{}, []*GSNode{}, gTags),
+		pair(dst{}, src{}, nil), pair([]OSRoot{}, []OSRoot{}, oTags), pair([]*GSNode{}, []*GSNode{}, nil),
 	} {
 		skipped := 0
 		for bits := range 32 {

@@ -148,10 +148,7 @@ func checkFreshAll(t *testing.T, data []byte) map[string]int {
 }
 
 func FuzzDifferentialFreshRoot(f *testing.F) {
-	for _, s := range fzSeeds() {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, data []byte) { checkFreshAll(t, data) })
+	fuzzSeeded(f, checkFreshAll)
 }
 
 // TestDifferentialFreshRootSweep makes plain go test exercise the freshOK root deterministically.

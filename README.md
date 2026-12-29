@@ -381,7 +381,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - `Inspect` now covers nested structs, so a check such as `len(plan.Skipped) == 0` can start to fail on fields that were silently dropped before. `SrcField` and `DstField` are now Go field names, not tag names.
 - Change code that compares `CopyError.SrcField` or `DstField`: they now hold the full dotted path, so what was `Items` is `Items.Leaf.Note`.
 - `Merge` can now return `ErrCircularReference` under `CircularRefSkip` too, when `src` reaches `dst` and grows while it is read; before, such a call ran until the stack or memory was used up.
-- Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
+- `Context` is no longer exported: replace a custom option that sets one of its fields with the matching `With...` function.
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
 - `WithFields` now returns `ErrValueInvalid` where it finds no struct to select from, such as an `any`, `[]any` or a map copied to a map; before, it copied every field, also those you left out. Pass the struct itself, or drop the option to copy everything.
 - A nil map no longer passes a `,required` field: it fails like an empty map.

@@ -160,7 +160,7 @@ func parseStructFields(typ reflect.Type, tagName string, flatten bool, virtual m
 					continue
 				}
 				next = appendEmbedded(next, m, e.repeated)
-				if !(flatten && m.field.Anonymous) {
+				if !flatten || !m.field.Anonymous {
 					fs.add(m)
 				}
 			}
@@ -282,7 +282,7 @@ func nilOnZeroValue(val reflect.Value, keepStructs bool) {
 		case reflect.Pointer, reflect.Interface:
 			inner = inner.Elem()
 			if !inner.IsValid() || inner.IsZero() {
-				if !(keepStructs && inner.IsValid() && hasSettableFields(inner.Type())) {
+				if !keepStructs || !inner.IsValid() || !hasSettableFields(inner.Type()) {
 					val.SetZero()
 				}
 				return

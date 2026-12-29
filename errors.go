@@ -75,7 +75,7 @@ func joinPath(field, rest string) string {
 }
 
 // own marks a CopyError as the engine's, so enclosing fields may extend its path; a copier's error is never marked.
-func (ctx *Context) own(err error) error {
+func (ctx *copyCtx) own(err error) error {
 	if ce, ok := err.(*CopyError); ok { //nolint:errorlint // a wrapped error is passed through as it is
 		ctx.pathErr = ce
 	}
@@ -83,13 +83,13 @@ func (ctx *Context) own(err error) error {
 }
 
 // owns reports whether err is the error last marked by own.
-func (ctx *Context) owns(err error) bool {
+func (ctx *copyCtx) owns(err error) bool {
 	ce, ok := err.(*CopyError) //nolint:errorlint // only the marked value itself
 	return ok && ce == ctx.pathErr
 }
 
 // atField adds the field pair to the path of an engine error met during a copy.
-func (ctx *Context) atField(err error, dst, src reflect.Value, fp *fieldPlan) error {
+func (ctx *copyCtx) atField(err error, dst, src reflect.Value, fp *fieldPlan) error {
 	if !ctx.owns(err) {
 		return err
 	}

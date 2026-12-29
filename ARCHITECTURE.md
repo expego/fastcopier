@@ -8,19 +8,19 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 
 1. `Copy` calls `copyRoot`. `validateAndDeref` checks that dst is a non-nil pointer and src is non-nil, then dereferences both once.
 2. With no options, `copyRoot` looks up `(dst type, src type, defaultFlags)` in the plan table without a lock.
-   A hit has a mode: `modeAssign` is a plain `Set`, `modeNoCtx` runs the plan with a nil Context, `modeCtx` goes on.
-3. Otherwise `newCall` takes a `Context` from `ctxPool`, applies the options and calls `prepare`.
+   A hit has a mode: `modeAssign` is a plain `Set`, `modeNoCtx` runs the plan with a nil copyCtx, `modeCtx` goes on.
+3. Otherwise `newCall` takes a `copyCtx` from `ctxPool`, applies the options and calls `prepare`.
    `prepare` computes the plan flags and notes the table generation.
 4. With no plan yet, `resolvePlan` finds or builds one (see below).
 5. `plan.Copy(dst, src, ctx)` does the work. `Clone` and `Map` call `copyRoot` with `fresh` set, because their dst is new; it runs `copyDetached`.
-6. `ctx.release` runs `reset`, which clears every field, and returns the Context to the pool.
+6. `ctx.release` runs `reset`, which clears every field, and returns the copyCtx to the pool.
 
 `Clone` has two more shortcuts: a flat tag-free type returns its argument, and a registered T-to-T copier is called directly.
 `Merge` is `Copy` with `WithSkipZeroFields(true)`.
 
 ## Files
 
-- `fastcopier.go`: public API, `Context`, options, pool, `copyRoot`.
+- `fastcopier.go`: public API, `copyCtx`, options, pool, `copyRoot`.
 - `engine.go`: plan flags, `resolvePlan`, `buildPlan`, `newPlan` (picks the plan kind), flat checks.
 - `plan_table.go`: the plan table and its publish and reset.
 - `plans.go`: leaf, pointer, interface and deferred plans; cycle path and sharing memo.
@@ -85,11 +85,11 @@ Virtual tags reach only the dst fields of a listed struct pair. `TagsFor` requir
 - Composite: `structPlan` with a `fieldPlan` per field, `slicePlan`, `mapPlan`, `structToMapPlan`, `mapToStructPlan`.
 - Registered: `registeredFuncPlan`.
 
-A plan is shared by all goroutines and must not hold per-call state. Per-call state lives in `Context`.
+A plan is shared by all goroutines and must not hold per-call state. Per-call state lives in `copyCtx`.
 
 ## Cycles and sharing
 
-- `Context.path` is a stack of `pathKey`s (pointer, map or slice in progress): 16 in an array, the rest in `deepPath`. Plans call `enter` and `leave` around the copy.
+- `copyCtx.path` is a stack of `pathKey`s (pointer, map or slice in progress): 16 in an array, the rest in `deepPath`. Plans call `enter` and `leave` around the copy.
 - A pointer key holds the address and its type, because a struct and its first field share an address. A map or slice key holds the address, element size and length.
 - Only plans that can close a cycle track: `ptrPlan` and `derefPlan` when the pointee is not flat, slices and maps when `needsAggTrack` says an element reaches a map, slice or interface without a pointer.
 - On a cycle, `cut` returns `ErrCircularReference`, or zeroes dst under `CircularRefSkip`.
@@ -145,7 +145,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 - While `ctx.borrowed` is set, no dst array is written: `reusable` says no.
 - Dst is linked only after it is filled, because src may reach dst. See `ptrPlan`, `mapPlan`, `copyThenLink`. An old pointee is never detached memory, even if a new element points to it (`mergeInto`).
 - Every plan of a build is complete before the first is published, and a stale generation publishes nothing.
-- A new option that changes a plan gets a flag bit in `Context.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new Context field is cleared in `reset`.
+- A new option that changes a plan gets a flag bit in `copyCtx.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new copyCtx field is cleared in `reset`.
 - Plans are immutable once published and hold no per-call state.
 - The root module has no dependencies.
 

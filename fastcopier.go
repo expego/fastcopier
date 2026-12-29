@@ -7,14 +7,14 @@ import (
 	"sync"
 )
 
-// ctxPool reuses Context objects to reduce per-call allocations.
+// ctxPool reuses copyCtx objects to reduce per-call allocations.
 var ctxPool = sync.Pool{
 	New: func() any {
 		return newContext()
 	},
 }
 
-// maxPooledMemo caps the sharing memo a pooled Context keeps between calls.
+// maxPooledMemo caps the sharing memo a pooled copyCtx keeps between calls.
 const maxPooledMemo = 1024
 
 const (
@@ -32,8 +32,8 @@ const (
 	CircularRefSkip
 )
 
-// Context holds the state of one copy call; options are built only by this package's functions.
-type Context struct {
+// copyCtx holds the state of one copy call; options are built only by this package's functions.
+type copyCtx struct {
 	// copyBetweenPtrAndValue allows copies between pointers and values (default: true).
 	copyBetweenPtrAndValue bool
 
@@ -72,7 +72,7 @@ type Context struct {
 	// memo maps each src pointee to its dst copy when preserveSharing is on (lazy-initialised).
 	memo map[memoKey]memoCopy
 
-	// built holds the plans this Context has built but not published; building is set during a build.
+	// built holds the plans this copyCtx has built but not published; building is set during a build.
 	built    map[planKey]builtPlan
 	building bool
 	private  bool // this call's plans are never published
@@ -106,33 +106,33 @@ type Context struct {
 	spans [2][guardSlicesMax]memSpan
 }
 
-func newContext() *Context {
-	ctx := new(Context)
+func newContext() *copyCtx {
+	ctx := new(copyCtx)
 	ctx.reset()
 	return ctx
 }
 
 // Option is a configuration function for Copy.
-type Option func(ctx *Context)
+type Option func(ctx *copyCtx)
 
 // WithCopyBetweenPtrAndValue sets whether copying between pointers and values is allowed.
 func WithCopyBetweenPtrAndValue(flag bool) Option {
-	return func(ctx *Context) { ctx.copyBetweenPtrAndValue = flag }
+	return func(ctx *copyCtx) { ctx.copyBetweenPtrAndValue = flag }
 }
 
 // WithIgnoreNonCopyableTypes sets whether non-copyable types are silently skipped.
 func WithIgnoreNonCopyableTypes(flag bool) Option {
-	return func(ctx *Context) { ctx.ignoreNonCopyableTypes = flag }
+	return func(ctx *copyCtx) { ctx.ignoreNonCopyableTypes = flag }
 }
 
 // WithPreserveSharing makes pointers shared in src stay shared in dst and rebuilds pointer cycles.
 func WithPreserveSharing(flag bool) Option {
-	return func(ctx *Context) { ctx.preserveSharing = flag }
+	return func(ctx *copyCtx) { ctx.preserveSharing = flag }
 }
 
 // WithNilOnZero sets dst struct fields holding an empty scalar, slice or map to nil, keeping pointers to structs with settable fields and fields tagged ",keepzero".
 func WithNilOnZero(flag bool) Option {
-	return func(ctx *Context) { ctx.nilOnZero = flag }
+	return func(ctx *copyCtx) { ctx.nilOnZero = flag }
 }
 
 // Copy deep-copies src, a value or pointer, into dst, a non-nil pointer.
@@ -181,9 +181,9 @@ func copyRoot(dst, src any, options []Option, fresh bool) error {
 	return err
 }
 
-// newCall takes a Context from the pool; release returns it.
-func newCall(options []Option) *Context {
-	ctx := ctxPool.Get().(*Context)
+// newCall takes a copyCtx from the pool; release returns it.
+func newCall(options []Option) *copyCtx {
+	ctx := ctxPool.Get().(*copyCtx)
 	for _, opt := range options {
 		opt(ctx)
 	}
@@ -191,7 +191,7 @@ func newCall(options []Option) *Context {
 	return ctx
 }
 
-func (ctx *Context) release() {
+func (ctx *copyCtx) release() {
 	ctx.reset()
 	ctxPool.Put(ctx)
 }
@@ -221,8 +221,8 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 	return
 }
 
-// reset restores option defaults and drops per-call references so the Context can be pooled.
-func (ctx *Context) reset() {
+// reset restores option defaults and drops per-call references so the copyCtx can be pooled.
+func (ctx *copyCtx) reset() {
 	ctx.depth = 0
 	clear(ctx.deepPath)
 	if len(ctx.memo) > maxPooledMemo {
@@ -262,7 +262,7 @@ func (ctx *Context) reset() {
 }
 
 // effectiveTagName returns the tag name to use for this context.
-func (ctx *Context) effectiveTagName() string {
+func (ctx *copyCtx) effectiveTagName() string {
 	if ctx.tagName != "" {
 		return ctx.tagName
 	}
@@ -274,13 +274,13 @@ func (ctx *Context) effectiveTagName() string {
 
 // WithCircularReferencePolicy sets the behaviour when a pointer cycle is detected.
 func WithCircularReferencePolicy(p CircularRefPolicy) Option {
-	return func(ctx *Context) { ctx.circularRef = p }
+	return func(ctx *copyCtx) { ctx.circularRef = p }
 }
 
 // WithTagName sets the struct tag key for this call, bypassing the global plan cache.
 func WithTagName(tag string) Option {
 	tag = strings.TrimSpace(tag) // once, here: the returned Option may be shared across goroutines
-	return func(ctx *Context) {
+	return func(ctx *copyCtx) {
 		if tag != "" {
 			ctx.tagName = tag
 		}
@@ -290,7 +290,7 @@ func WithTagName(tag string) Option {
 // WithFields restricts the outermost struct to the named keys and rebuilds its plan on every call, so keep it out of hot loops.
 // It fails with ErrValueInvalid if the types lead to no struct, as from an interface or a map to a map.
 func WithFields(fields ...string) Option {
-	return func(ctx *Context) {
+	return func(ctx *copyCtx) {
 		if len(fields) == 0 {
 			return
 		}
@@ -303,7 +303,7 @@ func WithFields(fields ...string) Option {
 
 // WithSkipZeroFields copies only non-zero src fields (PATCH semantics, as in Merge).
 func WithSkipZeroFields(skip bool) Option {
-	return func(ctx *Context) { ctx.skipZeroFields = skip }
+	return func(ctx *copyCtx) { ctx.skipZeroFields = skip }
 }
 
 // Clone returns a deep copy of src.

@@ -242,10 +242,10 @@ func TestCopyMapNestedBeyondScratchLimit(t *testing.T) {
 	if _, ok := d.M["leaf"]; !ok {
 		t.Error("innermost level not copied")
 	}
-	ctx := ctxPool.Get().(*Context)
+	ctx := ctxPool.Get().(*copyCtx)
 	defer ctxPool.Put(ctx)
 	if len(ctx.bufs) > maxScratchBufs {
-		t.Errorf("pooled Context retains %d buffers, want <= %d", len(ctx.bufs), maxScratchBufs)
+		t.Errorf("pooled copyCtx retains %d buffers, want <= %d", len(ctx.bufs), maxScratchBufs)
 	}
 }
 

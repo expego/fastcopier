@@ -439,26 +439,19 @@ func checkOptions(t *testing.T, data []byte) map[string]int {
 	// Merge and WithFields leave fields alone, so dst may keep what it already shared with src.
 	keeps, srcSpans := c.merge || c.only, oSpans(src, nil)
 	for _, s := range oSpans(dst, nil)[1:] {
-		if s.within(srcSpans) && !(keeps && s.within(old)) {
+		if s.within(srcSpans) && (!keeps || !s.within(old)) {
 			t.Fatalf("%+v: dst shares memory with src\ndst %s\ninput %v", c, want, data)
 		}
 	}
-	for name, on := range map[string]bool{
+	tally(st, map[string]bool{
 		"virtual": c.virtual, "nil-on-zero": c.nilZero, "merge": c.merge, "share": c.share, "fields": c.only,
 		"same-type": c.kind == oSame, "clone": c.kind == oClone, "dst-own": c.mode == oOwn, "dst-alias": c.mode == oAlias,
-	} {
-		if on {
-			st[name]++
-		}
-	}
+	})
 	return st
 }
 
 func FuzzDifferentialOptions(f *testing.F) {
-	for _, s := range fzSeeds() {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, data []byte) { checkOptions(t, data) })
+	fuzzSeeded(f, checkOptions)
 }
 
 // TestDifferentialOptionsSweep makes plain go test exercise the option combinations deterministically.

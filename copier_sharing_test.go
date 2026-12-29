@@ -22,15 +22,6 @@ type shMixedPair struct {
 	B *shLeaf
 }
 
-type shIfacePair struct{ X, Y any }
-
-type shMapPair struct {
-	Ptrs  map[string]*shLeaf
-	M1    map[string]int
-	M2    map[string]int
-	Items []*shLeaf
-}
-
 type shNode struct {
 	Name string
 	Next *shNode
@@ -111,12 +102,6 @@ func buildShNodeLoop() *shNode {
 	n.Next = n
 	n.Any = n
 	return n
-}
-
-func buildShMapPair() *shMapPair {
-	l := &shLeaf{V: 1, Tags: []string{"a"}, M: map[string]int{"x": 1}}
-	m := map[string]int{"k": 1}
-	return &shMapPair{Ptrs: map[string]*shLeaf{"a": l, "b": l}, M1: m, M2: m, Items: []*shLeaf{l, l}}
 }
 
 func buildShPair() *shPair {
@@ -300,7 +285,7 @@ func TestPreserveSharing_ResetDropsLargeMemo(t *testing.T) {
 	}
 	ctx.reset()
 	if ctx.memo != nil {
-		t.Fatalf("pooled Context kept a %d-entry memo", len(ctx.memo))
+		t.Fatalf("pooled copyCtx kept a %d-entry memo", len(ctx.memo))
 	}
 }
 
