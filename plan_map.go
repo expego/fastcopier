@@ -7,7 +7,7 @@ type mapPlan struct {
 	keyEntry *mapEntryPlan
 	valEntry *mapEntryPlan
 	track    bool // values can lead back to this map without a pointer
-	checkKey bool // a key copied from behind a pointer can hold an unhashable value in an interface
+	checkKey bool // a copied key can hold an unhashable value in an interface
 	// keyBuf/valBuf are set when MapIter.Key/Value would allocate per entry, so one reused buffer is cheaper.
 	keyBuf, valBuf reflect.Type
 	typed          typedMapFn // native copier for common flat map types
@@ -61,7 +61,7 @@ func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) 
 			if k, err = p.keyEntry.copy(k, ctx); err != nil {
 				return err
 			}
-			if p.checkKey && !k.Comparable() {
+			if p.checkKey && !hashable(k) {
 				if _, err = nonCopyable(ctx, k.Type(), src.Type().Key()); err != nil {
 					return ctx.own(err)
 				}
@@ -76,6 +76,28 @@ func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) 
 		dst.SetMapIndex(k, v)
 	}
 	return nil
+}
+
+// hashable reports whether a value of a map key type can be a key, which depends on the values in its interfaces.
+// Value.Comparable judges an array by its elements, so it accepts an empty one of an unhashable type.
+func hashable(v reflect.Value) bool {
+	switch v.Kind() { //nolint:exhaustive
+	case reflect.Interface:
+		return v.IsNil() || v.Elem().Type().Comparable() && hashable(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if !hashable(v.Field(i)) {
+				return false
+			}
+		}
+	case reflect.Array:
+		for i := 0; i < v.Len() && needsAggTrack(v.Type().Elem()); i++ {
+			if !hashable(v.Index(i)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // iterEntry reads the current entry into kBuf/vBuf when valid, else via the allocating accessors.
@@ -111,7 +133,7 @@ func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) 
 		p.typed = typedMaps[srcType]
 	}
 	p.track = needsAggTrack(srcVal)
-	p.checkKey = dstType.Key() != srcKey && needsAggTrack(dstType.Key())
+	p.checkKey = needsAggTrack(dstType.Key()) // also for one key type, as a registered copier may fill the interface
 	if !pointerShaped(srcKey) {
 		p.keyBuf = srcKey
 	}

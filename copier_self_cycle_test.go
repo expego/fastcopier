@@ -116,6 +116,39 @@ func TestCopy_CyclicOverlap(t *testing.T) {
 	}
 }
 
+// Only a Merge that adds to its own src fails, whatever the policy; size, depth and a shared pointer do not matter.
+func TestMerge_LargeOrGrowing(t *testing.T) {
+	growing := func() (dst, src *SelfNode) {
+		n := &SelfNode{}
+		for range 2 {
+			n = &SelfNode{Next: n, Refs: []*SelfNode{n, n, n}}
+		}
+		return n, &SelfNode{Next: n, Refs: []*SelfNode{n}}
+	}
+	shared := &SelfNode{V: []int{1}}
+	large := func() *SelfNode {
+		n := &SelfNode{Any: shared}
+		for range watchDepth + 10 {
+			n = &SelfNode{Next: n}
+		}
+		for range watchSteps {
+			n.Refs = append(n.Refs, &SelfNode{Next: shared})
+		}
+		return n
+	}
+	for _, policy := range []CircularRefPolicy{CircularRefError, CircularRefSkip} {
+		dst, src := growing()
+		if err := Merge(dst, src, WithCircularReferencePolicy(policy)); !errors.Is(err, ErrCircularReference) {
+			t.Errorf("policy %d: err = %v, want a cycle error", policy, err)
+		}
+	}
+	for _, dst := range []*SelfNode{{}, large()} {
+		if err := Merge(dst, large()); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 type selfTree struct {
 	V   []int
 	In  struct{ Kids []selfTree }
@@ -216,6 +249,32 @@ func TestCopy_NewArrayKeepsWhatReuseKept(t *testing.T) {
 	}
 }
 
+// Neither where a recursive dst shared its arrays before the call, nor a copier that reuses them, may show in the result.
+func TestCopy_RecursiveDstWithSharedSlices(t *testing.T) {
+	type in struct{ S []int }
+	type tree struct {
+		In   in
+		Kids []tree
+	}
+	type treeDTO struct {
+		In   in
+		Kids []treeDTO
+	}
+	RegisterCopier(func(dst, src *in) error { dst.S = append(dst.S[:0], src.S...); return nil })
+	leaf := func(v int) []tree { return []tree{{In: in{[]int{v}}}} }
+	src := tree{Kids: []tree{{in{[]int{1}}, leaf(2)}, {in{[]int{3}}, leaf(4)}}}
+	var want treeDTO
+	mustCopy(t, &want, &src)
+	e := treeDTO{in{make([]int, 1)}, make([]treeDTO, 2)}
+	self := []treeDTO{e, e}
+	self[0].Kids = self
+	for name, dst := range map[string]treeDTO{"in its own element": {Kids: self}, "in all elements": {Kids: []treeDTO{e, e}}} {
+		if mustCopy(t, &dst, &src); !reflect.DeepEqual(dst, want) {
+			t.Errorf("%s: got %+v, want %+v", name, dst, want)
+		}
+	}
+}
+
 func TestCopy_SliceChangedWhileItIsCopied(t *testing.T) {
 	type node struct {
 		V    int
@@ -253,7 +312,7 @@ func TestCopy_SliceChangedWhileItIsCopied(t *testing.T) {
 			err := Merge(a, &node{Kids: two()})
 			return len(a.Kids), err
 		}},
-		"dst inside its own array": {0, func() (int, error) {
+		"dst inside its own array": {2, func() (int, error) {
 			kids := make([]treeDTO, 2)
 			kids[0].Kids = kids
 			err := Copy(&kids[0], &tree{Kids: []tree{{V: 1, Kids: []tree{{V: 9}}}, {V: 2}}})

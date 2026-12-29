@@ -126,7 +126,8 @@ func main() {
 **Known limits**
 
 - **Overlapping copies are not atomic.** When `dst` and `src` are different parts of one graph (`Copy(a.Next, a)`), the result can mix old and new values; a chain can come out shorter and a ring can end in nil. Copying a parent from an element of its own slice (`Copy(&q, &q.Kids[0])` or `Copy(&q, q.Kids[0])`) works, with the exceptions below.
-- `Merge` between overlapping cyclic graphs can overflow the stack; a `map[*K]V` to `map[K]V` copy can panic for one unusual key shape. See [SECURITY.md](SECURITY.md).
+- **`Merge` can add to its own source** when `src` reaches `dst`. It returns `ErrCircularReference`, also with `CircularRefSkip`, once it has entered over 262,144 pointers, maps and slices, or 65,536 inside each other, and finds a value it made in `src`. Smaller merges finish, with mixed values as above. Sharing that adds nothing to `src`, such as one config pointer on both sides, is no error at any size.
+- A chain of several 100,000 nested pointers overflows the stack, as in any recursive copy. See [SECURITY.md](SECURITY.md).
 
 **`unsafe`** is imported in one place, to key the plan cache; see [SECURITY.md](SECURITY.md#scope).
 
@@ -142,7 +143,7 @@ func main() {
   - Copies between values of one struct type (without `-` tags) never reuse arrays if the struct has unexported fields or holds slices only in array fields.
   - If more than 8 `dst` slices of one struct share memory, all its `dst` slices get new arrays.
   - A struct with slices in array fields and more than 64 slices in total is not searched: each `dst` slice first gets its own copy, so repeated copies allocate. With more than 16 slices in a struct, the search itself allocates.
-- *Sharing that is not detected:* through pointers, maps or interfaces; across different elements; between a slice or array field and a slice inside an element of another slice; between rows of a `[][]T`; between slices whose element types cannot share memory without `unsafe` (a `[]byte` made over a `[]uint32` with `unsafe.Slice`). A recursive `dst` whose slices lead back to themselves, or are shared by its elements, can come out with wrong values.
+- *Sharing that is not detected:* through pointers, maps or interfaces; across different elements; between a slice or array field and a slice inside an element of another slice; between rows of a `[][]T`; between slices whose element types cannot share memory without `unsafe` (a `[]byte` made over a `[]uint32` with `unsafe.Slice`). The slices of a recursive type are safe also where they share arrays with each other or hold themselves; only old values that the copy keeps (`Merge`, a field that `src` lacks) can still change, if they share memory with a slice outside these elements or are reached through a pointer or map that `Merge` writes to.
 - *Registered copiers for nested structs:* the engine first gives each shared `dst` slice in the struct its own copy of the elements. It cannot replace unexported slices, so a copier that reuses one can still write into shared memory. Fields that a whole-struct copy covers can be zeroed in `dst` before the copier sees them.
 - *Parent from its own slice element:* values can still mix if the element reaches the slice through an interface or a dereferenced struct pointer, or in a `Merge` of elements that hold pointers or maps, as it writes through those.
 - *Map to struct:* a value that does not fit its field, or lacks a `required` field of its own, is skipped unless the field is tagged `fastcopier:",required"`. A skipped nested struct that lacks a `required` key is left as it was, and a nil map lacks every key. A value that fails for another reason can leave its field partly written: a struct with several `required` fields when a later one does not fit, or a slice or array when a later element fails. All other errors are returned: cycles, and any error of a registered copier at any depth, except one that matches `ErrTypeNonCopyable` or `ErrFieldRequireCopying`, which counts as a value that does not fit.
@@ -159,7 +160,7 @@ func main() {
 | `WithPreserveSharing(true)` | Keep shared pointers shared and rebuild pointer cycles |
 | `WithNilOnZero(true)` | Set empty scalars, slices and maps in `dst` pointer, interface, slice and map fields to nil, keeping pointers to structs; `,keepzero` exempts a field |
 | `WithFieldTags(TagsFor[Dst, Src](tags))` | Tag the fields of `Dst` from code, for types you cannot tag; build it once and reuse it |
-| `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
+| `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error (except for a `Merge` that grows its own `src`) |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value, also when the other side is a map; rebuilds its plan on every call |

@@ -82,11 +82,16 @@ type Context struct {
 	// pathErr is the engine's last CopyError of this call, the only one whose path may grow.
 	pathErr *CopyError
 
+	watch mergeWatch
+
 	// copierRan is set once a registered copier ran in this call: it can repoint slice headers the guard checked.
 	copierRan bool
 
 	// detached is set while filling fresh memory not yet linked into dst, which src therefore cannot reach.
 	detached bool
+
+	// borrowed is set while dst elements start as shallow copies of old ones, whose arrays must stay as they are.
+	borrowed bool
 
 	flags uint8
 
@@ -159,6 +164,9 @@ func copyRoot(dst, src any, options []Option, fresh bool) error {
 		p, err = resolvePlan(ctx, dstType, srcVal.Type())
 		ctx.dropMask() // plans resolved at run time are below the outermost struct
 	}
+	if ctx.skipZeroFields {
+		ctx.watch.src = srcVal
+	}
 	switch {
 	case err != nil:
 	case fresh:
@@ -222,6 +230,12 @@ func (ctx *Context) reset() {
 	if ctx.guard.active {
 		ctx.guard = sliceGuard{} // only left set if a copy panicked
 	}
+	if ctx.skipZeroFields {
+		ctx.watch.src = reflect.Value{}
+	}
+	if w := &ctx.watch; w.steps+w.copies > 0 || w.maxSteps == 0 { // most calls leave it as it was
+		*w = mergeWatch{maxSteps: watchSteps, maxDepth: watchDepth, made: w.made[:0]}
+	}
 	ctx.fieldMask = nil
 	ctx.nilOnZero = false
 	ctx.fieldTags = nil
@@ -233,6 +247,7 @@ func (ctx *Context) reset() {
 	ctx.copyBetweenPtrAndValue = true
 	ctx.flags = 0
 	ctx.detached = false
+	ctx.borrowed = false
 	ctx.copierRan = false
 	ctx.pathErr = nil
 	ctx.defTag = ""

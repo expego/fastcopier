@@ -26,6 +26,7 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 - `plans.go`: leaf, pointer, interface and deferred plans; cycle path and sharing memo.
 - `plan_struct.go`: `structPlan`, `fieldPlan`, whole-struct and fresh copies, tag searches.
 - `plan_slice.go`: `slicePlan`, slice reuse and resize.
+- `merge_watch.go`: ends a `Merge` that adds to its own src.
 - `slice_guard.go`: finds dst arrays shared with other slices of the call.
 - `plan_typed.go`: native copiers for a few common flat slice and map types.
 - `plan_map.go`, `plan_struct_to_map.go`, `plan_map_to_struct.go`: map plans.
@@ -95,6 +96,14 @@ A plan is shared by all goroutines and must not hold per-call state. Per-call st
   It stores the new pointee before filling it, so a cycle closes on the copy in progress. `copyRoot` seeds the memo with the root.
   Merge wins over sharing, and registered copiers are skipped. Maps and slices are not memoised.
 
+## A Merge that adds to its own src
+
+`Merge` writes through dst pointers. If src reaches such a pointee, each new value makes the src graph bigger, and the path never sees one address twice. Even a few acyclic nodes can unfold without end.
+`ctx.watch` counts the values entered (`runaway`, called by `enter`) and keeps a sample of the pointees the call made (`note`).
+After `watchSteps` values, then at each fourfold count, `look` searches src breadth-first for one of them; the search visits 1/128 of the values entered so far, so large merges pay little.
+At `watchDepth` nested values it searches all of src, and also stops a path longer than src has values. A hit returns `ErrCircularReference` under every policy, as cutting would go on.
+A pointer that src and dst only share is not a hit, because the call did not make it. The search reads all exported fields of src, also skipped ones.
+
 ## Slice reuse and the guard
 
 A dst slice with enough capacity is resized in place, unless `reusable` says no: its array overlaps src's array, or `ctx.blocked` finds it shared.
@@ -104,10 +113,12 @@ Sharing built with `unsafe` across other element types (a `[]byte` over a `[]uin
 `reusable` skips its own overlap check when both headers lie in the guarded dst and src structs, which must not overlap: the guard already compared them, and a header only keeps its array or gets a new one.
 A registered copier can repoint headers, so after one runs (`copierRan`) every check is made again.
 Blocked slices get their own array. Past 8 blocked arrays, all are blocked. A struct with slices in array fields and more than 64 slices in total gets copies of all its dst slices.
-If dst elements can hold src's list (`Kids []Node`, flag `nested`), dst always gets a new array, filled before it is linked.
+If dst elements can hold src's or dst's list (`Kids []Node`, flag `nested`), dst always gets a new array, filled before it is linked.
+Where the copy can leave parts of an element alone (`keep`), the new array starts as a shallow copy of the old elements. `ctx.borrowed` is then set, and every slice below gets a new array the same way, level by level.
+So the old arrays are only read, and it does not matter that dst's slices share them or lead back to themselves.
 
 It protects against sharing between slices and array fields of the structs of one call. What the guard misses is listed in [README, edge-case details](README.md#copy-semantics).
-A registered copier cannot see the guard, so `detachShared` first gives shared dst slices their own copy.
+A registered copier cannot see the guard or `borrowed`, so `detachShared` first gives shared or borrowed dst slices their own copy.
 
 ## Fresh and whole-struct copies
 
@@ -128,7 +139,8 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 
 - No allocation on the hot paths: flat struct and slice copies, `Merge`, `Clone` of flat types, plan lookup.
 - Every flat shortcut respects tags: `typeHasTag` for `Set` and `reflect.Copy`, `typeHasSkipTag` for `assignWhole`, and registered copiers through `plainFlat`.
-- Dst is linked only after it is filled, because src may reach dst. See `ptrPlan`, `mapPlan`, `copyThenLink`.
+- While `ctx.borrowed` is set, no dst array is written: `reusable` says no.
+- Dst is linked only after it is filled, because src may reach dst. See `ptrPlan`, `mapPlan`, `copyThenLink`. An old pointee is never detached memory, even if a new element points to it (`mergeInto`).
 - Every plan of a build is complete before the first is published, and a stale generation publishes nothing.
 - A new option that changes a plan gets a flag bit in `Context.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new Context field is cleared in `reset`.
 - Plans are immutable once published and hold no per-call state.

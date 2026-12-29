@@ -88,7 +88,7 @@ func listKey(v reflect.Value) pathKey {
 
 // enter records key as being copied; callers must pair it with leave. It reports false if key already is, which closes a cycle.
 func (ctx *Context) enter(key pathKey) bool {
-	if ctx.onPath(key) {
+	if ctx.onPath(key) || ctx.skipZeroFields && ctx.runaway() {
 		return false
 	}
 	if ctx.depth < maxPathDepth {
@@ -141,6 +141,8 @@ func (ctx *Context) unwind(mark int) {
 // cycleError returns the error for the cycle that key closes, or nil if the caller's policy is to skip it.
 func (ctx *Context) cycleError(key pathKey) error {
 	switch {
+	case ctx.watch.endless: // cutting would go on for as long as src grows
+		return fmt.Errorf("%w: Merge adds to its own source, which shares memory with the destination", ErrCircularReference)
 	case ctx.circularRef == CircularRefSkip:
 		return nil
 	case key.len == pointerLen:
@@ -198,10 +200,13 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 	src = src.Elem()
 	if !dst.IsNil() && ctx.skipZeroFields {
-		return p.elem.Copy(dst.Elem(), src, ctx)
+		return ctx.mergeInto(p.elem, dst.Elem(), src)
 	}
 	// src may reach dst, so the pointee is linked only once it is complete.
 	v := reflect.New(dst.Type().Elem())
+	if ctx.skipZeroFields {
+		ctx.watch.note(v)
+	}
 	outer := ctx.detached
 	ctx.detached = true
 	var err error
@@ -293,9 +298,12 @@ func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return nil
 	}
 	if !dst.IsNil() && ctx.skipZeroFields {
-		return p.elem.Copy(dst.Elem(), src, ctx)
+		return ctx.mergeInto(p.elem, dst.Elem(), src)
 	}
 	v := reflect.New(dst.Type().Elem())
+	if ctx.skipZeroFields {
+		ctx.watch.note(v)
+	}
 	if err := ctx.copyDetached(p.elem, v.Elem(), src); err != nil {
 		return err
 	}
@@ -333,6 +341,15 @@ func copyPlanFresh(p plan, dst, src reflect.Value, ctx *Context) error {
 		return fc.copyFresh(dst, src, ctx)
 	}
 	return p.Copy(dst, src, ctx)
+}
+
+// mergeInto runs p on an old dst pointee, which src may reach even if the pointer to it lies in new memory.
+func (ctx *Context) mergeInto(p plan, dst, src reflect.Value) error {
+	outer := ctx.detached
+	ctx.detached = false
+	err := p.Copy(dst, src, ctx)
+	ctx.detached = outer
+	return err
 }
 
 // copyDetached runs p on a zero dst that is linked into the caller's dst only after it returns.
