@@ -84,7 +84,7 @@ func TestCopy_EmbeddedPromotion(t *testing.T) {
 			t.Errorf("%T to an ambiguous required field: %v", src, err)
 		}
 	}
-	if p, err := Inspect(&whole{}, partBase{}); err != nil || fmt.Sprint(p.Skipped) != "[Extra]" {
+	if p, err := Inspect(&whole{}, partBase{}); err != nil || fmt.Sprint(p.Skipped) != "[Other.Extra]" {
 		t.Errorf("Inspect: %+v, %v; ID is copied inside Base, Extra is not", p, err)
 	}
 }

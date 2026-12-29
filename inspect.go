@@ -3,6 +3,7 @@ package fastcopier
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -16,9 +17,9 @@ const (
 
 // FieldMapping describes how a single field will be copied from source to destination.
 type FieldMapping struct {
-	// SrcField is the source struct field name (after tag resolution).
+	// SrcField is the dotted path of Go field names to the source field, as in CopyError.SrcField, or a type name for a non-struct pair.
 	SrcField string
-	// DstField is the destination struct field name (after tag resolution).
+	// DstField is the same path to the destination field.
 	DstField string
 	// SrcType is the Go type of the source field (e.g. "int32", "[]string").
 	SrcType string
@@ -34,9 +35,9 @@ type InspectPlan struct {
 	SrcType string
 	// DstType is the fully-qualified type name of the destination.
 	DstType string
-	// Fields lists every field that will be actively copied.
+	// Fields lists the planned fields, each followed by the fields of a struct pair inside it; see Inspect.
 	Fields []FieldMapping
-	// Skipped lists source field names that have no matching destination field.
+	// Skipped lists the paths of exported src fields, at any depth, that have no effect on dst; fields tagged "-" in src are left out.
 	Skipped []string
 }
 
@@ -52,12 +53,15 @@ func (p *InspectPlan) String() string {
 		}
 	}
 	if len(p.Skipped) > 0 {
-		fmt.Fprintf(&b, "  skipped (no dst match): %v\n", p.Skipped)
+		fmt.Fprintf(&b, "  skipped (not copied): %v\n", p.Skipped)
 	}
 	return b.String()
 }
 
 // Inspect returns the copy plan for (dst, src) without copying; it uses the plan cache like Copy and is safe for concurrent use.
+//
+// A struct pair of two different types is expanded once, at its first place; a later or recursive place is one entry.
+// Same-type pairs, registered copiers, struct↔map pairs and interfaces, whose contents are unknown before a copy, are one entry too.
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	_, srcVal, dstType, err := validateAndDeref(dst, src)
 	if err != nil {
@@ -75,24 +79,64 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 		SrcType: srcVal.Type().String(),
 		DstType: dstType.String(),
 	}
-	inspectPlan(plan, ip, srcVal.Type(), dstType)
+	w := &inspector{ip: ip, seen: map[customKey]bool{}}
+	w.root(plan, dstType, srcVal.Type())
 	return ip, nil
 }
 
-// inspectPlan walks a plan tree and populates ip; plans it does not know, such as registered copiers, add no entry.
-func inspectPlan(pl plan, ip *InspectPlan, srcType, dstType reflect.Type) {
+// inspector walks a built plan without changing it.
+type inspector struct {
+	ip   *InspectPlan
+	seen map[customKey]bool // pairs already walked, which bounds recursive and wide type graphs
+}
+
+// fieldPath locates a struct pair below the root, as prefixes like "Items.Leaf.".
+type fieldPath struct{ src, dst string }
+
+// root adds the entry for the root pair; plans it does not know, such as registered copiers, add none.
+func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 	switch p := pl.(type) {
 	case *structPlan:
-		inspectStructPlan(p, ip, srcType, dstType)
+		w.seen[customKey{dstType: dstType, srcType: srcType}] = true
+		w.structFields(p, dstType, srcType, fieldPath{}, nil)
 	case assignPlan, opaquePlan, chanPlan, convertPlan, skipPlan,
 		*slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
-		ip.addWhole(srcType, dstType, planAction(pl))
+		w.ip.addWhole(srcType, dstType, planAction(pl))
+		w.nested(pl, dstType, srcType, fieldPath{}, nil)
 	case *ptrPlan:
-		inspectPlan(p.elem, ip, srcType.Elem(), dstType.Elem())
+		w.root(p.elem, dstType.Elem(), srcType.Elem())
 	case *derefPlan:
-		inspectPlan(p.elem, ip, srcType.Elem(), dstType)
+		w.root(p.elem, dstType, srcType.Elem())
 	case *addrPlan:
-		inspectPlan(p.elem, ip, srcType, dstType.Elem())
+		w.root(p.elem, dstType.Elem(), srcType)
+	}
+}
+
+// nested adds the fields of the struct pairs pl leads to; copied holds the src fields the parent struct copies itself.
+func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
+	key := customKey{dstType: dstType, srcType: srcType}
+	if dstType == srcType || w.seen[key] {
+		return // a same-type pair copies every exported field that no tag skips
+	}
+	w.seen[key] = true
+	switch p := realPlan(pl).(type) {
+	case *structPlan:
+		w.structFields(p, dstType, srcType, at, copied)
+	case *ptrPlan:
+		w.nested(p.elem, dstType.Elem(), srcType.Elem(), at, copied)
+	case *derefPlan:
+		w.nested(p.elem, dstType, srcType.Elem(), at, copied)
+	case *addrPlan:
+		w.nested(p.elem, dstType.Elem(), srcType, at, copied)
+	case *slicePlan:
+		w.nested(p.elem, dstType.Elem(), srcType.Elem(), at, nil)
+	case *mapPlan:
+		if p.keyEntry != nil {
+			w.nested(p.keyEntry.elem, dstType.Key(), srcType.Key(), at, nil)
+		}
+		if p.valEntry != nil {
+			w.nested(p.valEntry.elem, dstType.Elem(), srcType.Elem(), at, nil)
+		}
 	}
 }
 
@@ -102,26 +146,102 @@ func (p *InspectPlan) addWhole(srcType, dstType reflect.Type, action string) {
 	p.Fields = append(p.Fields, FieldMapping{SrcField: src, DstField: dst, SrcType: src, DstType: dst, Action: action})
 }
 
-// inspectStructPlan walks a structPlan's field list and classifies each fieldPlan.
-func inspectStructPlan(sp *structPlan, ip *InspectPlan, srcType, dstType reflect.Type) {
+// structFields records the src fields a structPlan leaves out, then lists its fields, each followed by what is inside it.
+func (w *inspector) structFields(sp *structPlan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
 	for _, fp := range sp.fields {
-		srcField := srcType.FieldByIndex(fp.srcIndex)
-		dstField := dstType.FieldByIndex(fp.dstIndex)
+		copied = append(copied, fp.srcIndex)
+	}
+	if !sp.assignWhole { // a whole Set leaves nothing out
+		scan := skipScan{w: w, root: srcType, at: at.src, tag: sp.tagName, copied: copied, open: map[reflect.Type]bool{srcType: true}}
+		scan.fields(srcType, nil)
+	}
+	for _, fp := range sp.fields {
+		srcField, dstField := srcType.FieldByIndex(fp.srcIndex), dstType.FieldByIndex(fp.dstIndex)
+		src, dst := at.src+selectorPath(srcType, fp.srcIndex), at.dst+selectorPath(dstType, fp.dstIndex)
 
-		ip.Fields = append(ip.Fields, FieldMapping{
-			SrcField: fp.srcKey,
-			DstField: fp.dstKey,
+		w.ip.Fields = append(w.ip.Fields, FieldMapping{
+			SrcField: src,
+			DstField: dst,
 			SrcType:  srcField.Type.String(),
 			DstType:  dstField.Type.String(),
 			Action:   planAction(fp.elem),
 		})
+		w.nested(fp.elem, dstField.Type, srcField.Type, fieldPath{src + ".", dst + "."}, below(copied, fp.srcIndex))
 	}
+}
 
-	for _, sm := range sp.src.list {
-		if dm := sp.dst.byKey[sm.key]; (dm == nil || dm.isRetagged()) && !sm.isMatched() {
-			ip.Skipped = append(ip.Skipped, sm.key)
+// below returns the rest of each index path that leads through parent.
+func below(paths [][]int, parent []int) (rest [][]int) {
+	for _, p := range paths {
+		if len(p) > len(parent) && slices.Equal(p[:len(parent)], parent) {
+			rest = append(rest, p[len(parent):])
 		}
 	}
+	return rest
+}
+
+// selectorPath names the field at index as a Go selector does: bare if promoted, dotted if ambiguous or shadowed.
+func selectorPath(t reflect.Type, index []int) string {
+	name := t.FieldByIndex(index).Name
+	if f, ok := t.FieldByName(name); ok && slices.Equal(f.Index, index) {
+		return name
+	}
+	names := make([]string, len(index))
+	for i := range index {
+		names[i] = t.FieldByIndex(index[:i+1]).Name
+	}
+	return strings.Join(names, ".")
+}
+
+// skipScan finds the exported fields of one src struct that no field plan copies.
+type skipScan struct {
+	w      *inspector
+	root   reflect.Type
+	at     string
+	tag    string
+	copied [][]int
+	open   map[reflect.Type]bool // embedded types on the way down, as one can embed itself
+}
+
+// fields reports the left-out fields of t, found at index in root, and whether it copied or reported any.
+func (s *skipScan) fields(t reflect.Type, index []int) (found bool) {
+	for i := range t.NumField() {
+		sf, idx := t.Field(i), append(slices.Clone(index), i)
+		m := fieldMeta{field: &sf}
+		applyTag(&m, s.tag, nil)
+		sub := derefType(sf.Type)
+		switch {
+		case m.ignored:
+		case slices.ContainsFunc(s.copied, func(c []int) bool { return slices.Equal(c, idx) }):
+			found = true
+		case sf.Anonymous && sub.Kind() == reflect.Struct:
+			found = s.embedded(sf, sub, idx) || found
+		case sf.IsExported():
+			s.report(idx)
+			found = true
+		}
+	}
+	return found
+}
+
+// embedded scans an embedded struct and names it itself only if it has no field to name.
+func (s *skipScan) embedded(sf reflect.StructField, t reflect.Type, index []int) bool {
+	if s.open[t] {
+		return false
+	}
+	s.open[t] = true
+	defer delete(s.open, t)
+	if s.fields(t, index) {
+		return true
+	}
+	if sf.IsExported() {
+		s.report(index)
+	}
+	return sf.IsExported()
+}
+
+func (s *skipScan) report(index []int) {
+	s.w.ip.Skipped = append(s.w.ip.Skipped, s.at+selectorPath(s.root, index))
 }
 
 // planAction returns the action of a plan; a nil field plan is a plain Set.
