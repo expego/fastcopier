@@ -96,9 +96,9 @@ func TestWithFieldTags(t *testing.T) {
 			}
 			keys := []string{}
 			for _, f := range ip.Fields {
-				keys = append(keys, f.DstField)
+				keys = append(keys, f.SrcField+">"+f.DstField)
 			}
-			return slices.Contains(keys, "UserID") && !slices.Contains(keys, "Secret"), nil
+			return slices.Contains(keys, "UserID>ID") && !slices.Contains(keys, "Secret>Secret"), nil
 		}, true, nil},
 	})
 }
@@ -274,7 +274,7 @@ func TestWithFieldTags_EmbeddedPairInspectSkipped(t *testing.T) {
 		FtYB `fastcopier:"FtYA"`
 	}
 	ip, err := Inspect(&dst{}, &src{}, WithFieldTags(TagsFor[FtYB, FtYA](map[string]string{"Secret": "-"})))
-	if err != nil || !slices.Equal(ip.Skipped, []string{"Secret"}) {
+	if err != nil || !slices.Equal(ip.Skipped, []string{"FtYA.Secret"}) {
 		t.Errorf("Skipped = %v, %v", ip, err)
 	}
 }

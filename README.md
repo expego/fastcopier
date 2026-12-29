@@ -217,7 +217,7 @@ An embedded struct is also a key itself. If both sides have that key, it is copi
 
 ## Check mappings at startup
 
-`MustPrepare` builds the plan and panics if field types do not fit or a `required` field has no match. It takes the options of the later copy, such as `WithFields`. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
+`MustPrepare` builds the plan and panics if field types do not fit or a `required` field has no match. It takes the options of the later copy, such as `WithFields`. Other unmatched fields are not an error; `Inspect` lists the `src` ones, at any depth.
 
 ```go
 func init() {
@@ -229,11 +229,44 @@ func audit() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Print(plan) // copied fields, then "skipped (no dst match): [Email]"
+	fmt.Print(plan) // copied fields, then "skipped (not copied): [Email]"
 }
 ```
 
-A type pair with a registered copier lists no fields.
+Nested struct pairs are listed too, with dotted paths of Go field names as in `CopyError`:
+
+```go
+type Line struct{ SKU, Note string }
+type Order struct {
+	ID    int
+	Lines []Line
+}
+type LineDTO struct{ SKU string }
+type OrderDTO struct {
+	ID    int
+	Lines []LineDTO
+}
+
+plan, err := fastcopier.Inspect(&OrderDTO{}, &Order{})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(plan.Skipped) // [Lines.Note]
+fmt.Print(plan)
+```
+
+```text
+Copy main.Order → main.OrderDTO
+  ID                   → ID                    [int]  assign
+  Lines                → Lines                 []main.Line → []main.LineDTO  [deep-copy]
+  Lines.SKU            → Lines.SKU             [string]  assign
+  skipped (not copied): [Lines.Note]
+```
+
+- `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`.
+- A struct pair is expanded only at its first place, so a later or recursive one is a single entry.
+- Nested pairs of one type, struct↔map pairs and registered copiers are single entries. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
+- A registered copier for the root pair lists no fields.
 
 ## Errors
 
@@ -340,6 +373,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - Rename `MustRegister` to `MustPrepare`, and replace `MustRegisterWithFields(dst, src, "Name")` with `MustPrepare(dst, src, WithFields("Name"))`.
 - Drop `WithGlobalCache`.
 - `WithNilOnZero(true)` now keeps a pointer to a zero struct, also inside an interface. Tag a field `,nilonzero` where you relied on it becoming nil; `,keepzero` marks that only kept such a struct can go.
+- `Inspect` now covers nested structs, so a check such as `len(plan.Skipped) == 0` can start to fail on fields that were silently dropped before. `SrcField` and `DstField` are now Go field names, not tag names.
 - Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
 
 ### From v0.2
