@@ -335,3 +335,12 @@ func TestStructMapMaskPrepare(t *testing.T) {
 	}()
 	MustPrepare(&ruleReq{}, map[string]any{}, WithFields("V"))
 }
+
+func TestStructToMap_DroppedFieldInLoop(t *testing.T) {
+	var loop any
+	loop = &loop
+	src, m := struct{ V any }{loop}, map[string]int{}
+	if err := Copy(&m, &src, WithIgnoreNonCopyableTypes(true)); !errors.Is(err, ErrCircularReference) {
+		t.Errorf("got %v, want ErrCircularReference", err)
+	}
+}

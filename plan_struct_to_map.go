@@ -48,23 +48,31 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 
 // drops reports whether el would leave a dst of dstType untouched, so that the field gets no entry.
 func drops(ctx *Context, el plan, dstType reflect.Type, src reflect.Value) bool {
-	switch p := realPlan(el).(type) {
-	case skipPlan:
-		return true
-	case *derefPlan:
-		return !p.endless && !src.IsNil() && drops(ctx, p.elem, dstType, src.Elem())
-	case *ifaceDstPlan:
-		v := unwrapIface(src)
-		return p.check && v.IsValid() && !v.Type().AssignableTo(dstType)
-	case *ifaceSrcPlan:
-		v := unwrapIface(src)
-		if !v.IsValid() {
+	for range maxPtrChain {
+		switch p := realPlan(el).(type) {
+		case skipPlan:
+			return true
+		case *derefPlan:
+			if p.endless || src.IsNil() {
+				return false
+			}
+			el, src = p.elem, src.Elem()
+		case *ifaceDstPlan:
+			v := unwrapIface(src)
+			return p.check && v.IsValid() && !v.Type().AssignableTo(dstType)
+		case *ifaceSrcPlan:
+			if src = unwrapIface(src); !src.IsValid() {
+				return false
+			}
+			var err error
+			if el, err = resolvePlan(ctx, dstType, src.Type()); err != nil {
+				return false // the copy itself reports err
+			}
+		default:
 			return false
 		}
-		next, err := resolvePlan(ctx, dstType, v.Type())
-		return err == nil && drops(ctx, next, dstType, v) // the copy itself reports err
 	}
-	return false
+	return false // a loop, which the copy itself reports
 }
 
 // atEntry adds the src field and its map key to the path of an engine error.
