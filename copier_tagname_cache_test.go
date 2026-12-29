@@ -22,12 +22,11 @@ type tnAltOuterSrc struct{ In tnAltSrc }
 
 type tnAltOuterDst struct{ In tnAltDst }
 
-// An Option may set the exported Context.TagName directly. Plans built under that tag must not be
-// stored in the global cache, whose key has no tag name, or later calls without it reuse them.
-func TestCustomOptionTagNameStaysOutOfGlobalCache(t *testing.T) {
+// Plans built under a per-call tag must not be stored in the global cache, whose key has no tag name.
+func TestWithTagNameStaysOutOfGlobalCache(t *testing.T) {
 	fastcopier.ClearCache()
 	defer fastcopier.ClearCache()
-	altTag := func(ctx *fastcopier.Context) { ctx.TagName = "alt" }
+	altTag := fastcopier.WithTagName("alt")
 
 	var a tnAltDst
 	if err := fastcopier.Copy(&a, &tnAltSrc{Name: "n", Desc: "d"}, altTag); err != nil {
@@ -88,7 +87,7 @@ type tnMasked struct {
 	Desc string
 }
 
-// WithFields followed by WithGlobalCache(true) must not leave a field-masked plan in the global cache.
+// WithFields must not leave a field-masked plan in the global cache.
 func TestWithFieldsStaysOutOfGlobalCache(t *testing.T) {
 	fastcopier.ClearCache()
 	defer fastcopier.ClearCache()
@@ -96,7 +95,7 @@ func TestWithFieldsStaysOutOfGlobalCache(t *testing.T) {
 	s := tnMasked{Name: "n", Desc: "d"}
 
 	var a tnMasked
-	if err := fastcopier.Copy(&a, &s, fastcopier.WithFields("Name"), fastcopier.WithGlobalCache(true)); err != nil {
+	if err := fastcopier.Copy(&a, &s, fastcopier.WithFields("Name")); err != nil {
 		t.Fatal(err)
 	}
 	if a != (tnMasked{Name: "n"}) {
@@ -111,7 +110,7 @@ func TestWithFieldsStaysOutOfGlobalCache(t *testing.T) {
 	}
 
 	var c, d wrap
-	if err := fastcopier.Copy(&c, &wrap{In: s}, fastcopier.WithFields("In"), fastcopier.WithGlobalCache(true)); err != nil {
+	if err := fastcopier.Copy(&c, &wrap{In: s}, fastcopier.WithFields("In")); err != nil {
 		t.Fatal(err)
 	}
 	if err := fastcopier.Copy(&d, &wrap{In: s}); err != nil {

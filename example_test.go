@@ -119,7 +119,7 @@ func ExampleMap() {
 		{ID: 2, Name: "Bob", Email: "bob@example.com"},
 	}
 
-	dtos, err := fastcopier.Map[UserEntity, UserDTO](entities)
+	dtos, err := fastcopier.Map[UserDTO](entities)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -174,17 +174,17 @@ func ExampleInspect() {
 	// 1
 }
 
-// ── MustRegister ──────────────────────────────────────────────────────────────
+// ── MustPrepare ───────────────────────────────────────────────────────────────
 
-func ExampleMustRegister() {
+func ExampleMustPrepare() {
 	type UserEntity struct{ Name string }
 	type UserDTO struct{ Name string }
 
 	// Call at program startup to catch mapping errors early.
 	// Panics if the plan cannot be built (e.g. incompatible required fields).
-	fastcopier.MustRegister(&UserDTO{}, &UserEntity{})
-	fmt.Println("registered")
-	// Output: registered
+	fastcopier.MustPrepare(&UserDTO{}, &UserEntity{})
+	fmt.Println("prepared")
+	// Output: prepared
 }
 
 // ── WithFields ────────────────────────────────────────────────────────────────

@@ -94,11 +94,14 @@ func TestInspect_String(t *testing.T) {
 	}
 }
 
-func TestMustRegister_Panics(t *testing.T) {
+func TestMustPrepare_Panics(t *testing.T) {
+	type nestedSrc struct{ In struct{ F func() } }
+	type nestedDst struct{ In struct{ F chan int } }
 	for name, register := range map[string]func(){
-		"dst not a pointer": func() { fastcopier.MustRegister(inBase{}, &inBase{}) },
+		"dst not a pointer": func() { fastcopier.MustPrepare(inBase{}, &inBase{}) },
 		"nil copier":        func() { fastcopier.RegisterCopier[inBase, inBase](nil) },
-		"nil dst":           func() { fastcopier.MustRegisterWithFields(nil, &inBase{}) },
+		"nil dst":           func() { fastcopier.MustPrepare(nil, &inBase{}, fastcopier.WithFields()) },
+		"nested field":      func() { fastcopier.MustPrepare(&nestedDst{}, &nestedSrc{}, fastcopier.WithFields("In")) },
 	} {
 		func() {
 			defer func() {

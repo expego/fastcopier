@@ -206,7 +206,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 		return nil
 	}
 	p.track = needsAggTrack(srcElem)
-	p.keep = ctx.SkipZeroFields || dstElem != srcElem
+	p.keep = ctx.skipZeroFields || dstElem != srcElem
 	for _, t := range heldTypes(dstElem) {
 		p.nested = p.nested || isList(t.Kind()) && t.Elem() == srcElem
 		p.keep = p.keep || t.Kind() == reflect.Struct && (ctx.fieldMask != nil || typeHasSkipTag(t, ctx.effectiveTagName()))

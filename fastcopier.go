@@ -32,28 +32,25 @@ const (
 	CircularRefSkip
 )
 
-// Context holds configuration for a single copy operation.
+// Context holds the state of one copy call; options are built only by this package's functions.
 type Context struct {
-	// CopyBetweenPtrAndValue allows copying between pointers and values (default: true).
-	CopyBetweenPtrAndValue bool
+	// copyBetweenPtrAndValue allows copies between pointers and values (default: true).
+	copyBetweenPtrAndValue bool
 
-	// IgnoreNonCopyableTypes silently skips non-copyable types instead of returning an error (default: false).
-	IgnoreNonCopyableTypes bool
+	// ignoreNonCopyableTypes skips non-copyable types instead of returning an error.
+	ignoreNonCopyableTypes bool
 
-	// UseGlobalCache controls whether the global plan cache is used (default: true).
-	UseGlobalCache bool
+	// circularRef says what to do on a pointer cycle (default: CircularRefError).
+	circularRef CircularRefPolicy
 
-	// CircularRef controls behaviour when a pointer cycle is detected (default: CircularRefError).
-	CircularRef CircularRefPolicy
+	// skipZeroFields leaves dst fields alone where src is zero (PATCH semantics); Merge sets it.
+	skipZeroFields bool
 
-	// SkipZeroFields leaves dst fields alone where src is zero (PATCH semantics); Merge sets it.
-	SkipZeroFields bool
+	// preserveSharing keeps shared pointers shared and rebuilds cycles, except under skipZeroFields.
+	preserveSharing bool
 
-	// PreserveSharing keeps shared pointers shared and rebuilds cycles, except under SkipZeroFields (Merge).
-	PreserveSharing bool
-
-	// TagName overrides the struct tag key for this call; empty means the package default.
-	TagName string
+	// tagName overrides the struct tag key for this call; empty means the package default.
+	tagName string
 
 	// fieldTags, when non-nil, holds the virtual tags of WithFieldTags and the plans built with them.
 	fieldTags *fieldTagSet
@@ -69,7 +66,7 @@ type Context struct {
 	depth    int
 	deepPath map[pathKey]int
 
-	// memo maps each src pointee to its dst copy when PreserveSharing is on (lazy-initialised).
+	// memo maps each src pointee to its dst copy when preserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value
 
 	// built holds the plans this Context has built but not published; building is set during a build.
@@ -112,22 +109,17 @@ type Option func(ctx *Context)
 
 // WithCopyBetweenPtrAndValue sets whether copying between pointers and values is allowed.
 func WithCopyBetweenPtrAndValue(flag bool) Option {
-	return func(ctx *Context) { ctx.CopyBetweenPtrAndValue = flag }
+	return func(ctx *Context) { ctx.copyBetweenPtrAndValue = flag }
 }
 
 // WithIgnoreNonCopyableTypes sets whether non-copyable types are silently skipped.
 func WithIgnoreNonCopyableTypes(flag bool) Option {
-	return func(ctx *Context) { ctx.IgnoreNonCopyableTypes = flag }
-}
-
-// WithGlobalCache sets whether the global plan cache is used.
-func WithGlobalCache(flag bool) Option {
-	return func(ctx *Context) { ctx.UseGlobalCache = flag }
+	return func(ctx *Context) { ctx.ignoreNonCopyableTypes = flag }
 }
 
 // WithPreserveSharing makes pointers shared in src stay shared in dst and rebuilds pointer cycles.
 func WithPreserveSharing(flag bool) Option {
-	return func(ctx *Context) { ctx.PreserveSharing = flag }
+	return func(ctx *Context) { ctx.preserveSharing = flag }
 }
 
 // WithNilOnZero treats every nillable dst struct field as tagged ",nilonzero", so a pointer to a meaningful zero also becomes nil, unless the field is tagged ",keepzero".
@@ -233,13 +225,12 @@ func (ctx *Context) reset() {
 	ctx.fieldMask = nil
 	ctx.nilOnZero = false
 	ctx.fieldTags = nil
-	ctx.TagName = ""
-	ctx.SkipZeroFields = false
-	ctx.PreserveSharing = false
-	ctx.IgnoreNonCopyableTypes = false
-	ctx.CircularRef = CircularRefError
-	ctx.CopyBetweenPtrAndValue = true
-	ctx.UseGlobalCache = true
+	ctx.tagName = ""
+	ctx.skipZeroFields = false
+	ctx.preserveSharing = false
+	ctx.ignoreNonCopyableTypes = false
+	ctx.circularRef = CircularRefError
+	ctx.copyBetweenPtrAndValue = true
 	ctx.flags = 0
 	ctx.detached = false
 	ctx.copierRan = false
@@ -253,8 +244,8 @@ func (ctx *Context) reset() {
 
 // effectiveTagName returns the tag name to use for this context.
 func (ctx *Context) effectiveTagName() string {
-	if ctx.TagName != "" {
-		return ctx.TagName
+	if ctx.tagName != "" {
+		return ctx.tagName
 	}
 	if ctx.defTag != "" {
 		return ctx.defTag
@@ -264,7 +255,7 @@ func (ctx *Context) effectiveTagName() string {
 
 // WithCircularReferencePolicy sets the behaviour when a pointer cycle is detected.
 func WithCircularReferencePolicy(p CircularRefPolicy) Option {
-	return func(ctx *Context) { ctx.CircularRef = p }
+	return func(ctx *Context) { ctx.circularRef = p }
 }
 
 // WithTagName sets the struct tag key for this call, bypassing the global plan cache.
@@ -272,8 +263,7 @@ func WithTagName(tag string) Option {
 	tag = strings.TrimSpace(tag) // once, here: the returned Option may be shared across goroutines
 	return func(ctx *Context) {
 		if tag != "" {
-			ctx.TagName = tag
-			ctx.UseGlobalCache = false
+			ctx.tagName = tag
 		}
 	}
 }
@@ -293,7 +283,7 @@ func WithFields(fields ...string) Option {
 
 // WithSkipZeroFields copies only non-zero src fields (PATCH semantics, as in Merge).
 func WithSkipZeroFields(skip bool) Option {
-	return func(ctx *Context) { ctx.SkipZeroFields = skip }
+	return func(ctx *Context) { ctx.skipZeroFields = skip }
 }
 
 // Clone returns a deep copy of src.
@@ -324,8 +314,8 @@ func cloneRegistered[T any](p *registeredFuncPlan[T, T], src T) (T, error) {
 	return box.dst, err
 }
 
-// Map copies a []Src into a new []Dst; options that bypass the plan cache rebuild the plan on each call.
-func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
+// Map copies src into a new []Dst, as in Map[UserDTO](users); options that bypass the plan cache rebuild the plan on each call.
+func Map[Dst, Src any](src []Src, options ...Option) ([]Dst, error) {
 	var dst []Dst
 	if err := copyRoot(&dst, &src, options, true); err != nil {
 		return nil, err
@@ -350,19 +340,10 @@ func SetDefaultTagName(tag string) {
 	resetPlansForTag(tag)
 }
 
-// MustRegister builds and caches the plan for (dst, src), panicking if it fails; options that bypass the cache only validate it.
-func MustRegister(dst, src any, options ...Option) {
-	mustRegister("MustRegister", dst, src, options...)
-}
-
-// MustRegisterWithFields is MustRegister with WithFields: only the plans below the outermost struct are cached.
-func MustRegisterWithFields(dst, src any, fields ...string) {
-	mustRegister("MustRegisterWithFields", dst, src, WithFields(fields...))
-}
-
-func mustRegister(name string, dst, src any, options ...Option) {
+// MustPrepare builds and caches the plan for (dst, src), panicking if it fails; WithFields caches only the plans below the outermost struct, WithTagName none.
+func MustPrepare(dst, src any, options ...Option) {
 	if _, err := Inspect(dst, src, options...); err != nil {
-		panic(fmt.Sprintf("fastcopier.%s: %v", name, err))
+		panic(fmt.Sprintf("fastcopier.MustPrepare: %v", err))
 	}
 }
 

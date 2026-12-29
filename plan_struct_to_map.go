@@ -22,13 +22,13 @@ type mapEntry struct {
 
 func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	m := dst
-	if dst.IsNil() || !ctx.SkipZeroFields {
+	if dst.IsNil() || !ctx.skipZeroFields {
 		m = reflect.MakeMapWithSize(dst.Type(), len(p.fields))
 	}
 	for i := range p.fields {
 		e := &p.fields[i]
 		val, err := src.FieldByIndexErr(e.srcIndex)
-		if err != nil || ctx.SkipZeroFields && val.IsZero() {
+		if err != nil || ctx.skipZeroFields && val.IsZero() {
 			continue // err: the field is behind a nil embedded pointer
 		}
 		if e.val != nil {
@@ -55,7 +55,7 @@ func atEntry(ctx *Context, err error, dst, src reflect.Value, e *mapEntry) error
 func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 	keyType, valType := dstType.Key(), dstType.Elem()
 	if !strType.ConvertibleTo(keyType) {
-		if ctx.IgnoreNonCopyableTypes {
+		if ctx.ignoreNonCopyableTypes {
 			return nil
 		}
 		return fmt.Errorf("%w: copying struct '%v' to 'map[%v]%v' requires string key",

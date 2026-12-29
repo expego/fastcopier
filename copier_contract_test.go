@@ -87,7 +87,7 @@ func TestCopy_ErrorContract(t *testing.T) {
 		}, ErrFieldRequireCopying},
 		{"required src without a dst field", func() error { return Copy(&struct{}{}, &ReqSrc{}) }, ErrFieldRequireCopying},
 		{"Merge honours options", func() error { return Merge(&ChanDst{}, &FnSrc{func() {}}, WithIgnoreNonCopyableTypes(true)) }, nil},
-		{"MustRegisterWithFields checks only those fields", func() error { MustRegisterWithFields(&ChanDst{}, &FnSrc{}, "Y"); return nil }, nil},
+		{"MustPrepare checks only the WithFields fields", func() error { MustPrepare(&ChanDst{}, &FnSrc{}, WithFields("Y")); return nil }, nil},
 		{"cycle through interface", func() error {
 			return Copy(&struct{ V any }{}, &struct{ V any }{cycle})
 		}, ErrCircularReference},
@@ -172,7 +172,7 @@ func TestCopyError_Message(t *testing.T) {
 	if ce, ok := errors.AsType[*CopyError](err); !ok || *ce != (CopyError{"fastcopier.Src", "fastcopier.Dst", "V", "W", ErrTypeNonCopyable}) {
 		t.Errorf("got %+v, want a CopyError with both types and fields", ce)
 	}
-	if dst, err := Map[Src, Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
+	if dst, err := Map[Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
 		t.Errorf("Map: got %v, %v", dst, err)
 	}
 }
@@ -257,11 +257,11 @@ func TestCopyError_PathFromPlanBuild(t *testing.T) {
 		t.Errorf("Inspect: got %v, want %s", err, want)
 	}
 	defer func() {
-		if r := recover(); r != "fastcopier.MustRegister: "+want {
-			t.Errorf("MustRegister: got %v", r)
+		if r := recover(); r != "fastcopier.MustPrepare: "+want {
+			t.Errorf("MustPrepare: got %v", r)
 		}
 	}()
-	MustRegister(&dst{}, &pathTop{})
+	MustPrepare(&dst{}, &pathTop{})
 }
 
 func TestCopyError_FromCopierIsUnchanged(t *testing.T) {
@@ -342,7 +342,7 @@ func TestCopy_OptionSemantics(t *testing.T) {
 		{"empty tag name falls back", []Option{WithTagName("")}, all},
 		{"fields subset", []Option{WithFields("Age")}, Dst{Name: "old", Age: 3, City: "old"}},
 		{"fields none copies all", []Option{WithFields()}, all},
-		{"no global cache", []Option{WithGlobalCache(false)}, all},
+		{"private plans", []Option{WithTagName(DefaultTagName)}, all},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

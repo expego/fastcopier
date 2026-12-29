@@ -10,7 +10,7 @@ FastCopier is a deep-copy library for Go: copy into an existing value, clone, ma
 - **Deep by default:** slices, maps and pointers in exported fields are not shared with the source ([rules and exceptions](#copy-semantics)).
 - **Few allocations:** none on repeated copies into a reused `dst` for structs and slices without pointers, maps or interfaces, when the `dst` slices [can be reused](#copy-semantics); pointers and maps are allocated on every call.
 - **Cycle-safe:** return an error, cut the cycle, or rebuild it.
-- **Checkable mappings:** `Inspect` and `MustRegister` catch problems at startup.
+- **Checkable mappings:** `Inspect` and `MustPrepare` catch problems at startup.
 - **No dependencies:** the root module needs only the standard library.
 
 ## Install
@@ -60,7 +60,7 @@ func main() {
 	}
 
 	// Map converts a slice of one type to another.
-	dtos, err := fastcopier.Map[User, UserDTO]([]User{user})
+	dtos, err := fastcopier.Map[UserDTO]([]User{user})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -162,7 +162,6 @@ func main() {
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
-| `WithGlobalCache(false)` | Do not use the plan cache |
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
@@ -211,11 +210,11 @@ An embedded struct is also a key itself. If both sides have that key, it is copi
 
 ## Check mappings at startup
 
-`MustRegister` builds the plan and panics if field types do not fit or a `required` field has no match. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
+`MustPrepare` builds the plan and panics if field types do not fit or a `required` field has no match. It takes the options of the later copy, such as `WithFields`. Other unmatched fields are not an error; `Inspect` lists the `src` ones.
 
 ```go
 func init() {
-	fastcopier.MustRegister(&UserDTO{}, &User{})
+	fastcopier.MustPrepare(&UserDTO{}, &User{})
 }
 
 func audit() {
@@ -326,7 +325,18 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 
 <!-- BENCHMARK_RESULTS_END -->
 
-## Upgrading from v0.2
+## Upgrading
+
+### From v0.3
+
+- Write `Map[UserDTO](users)`: the type parameters are now `[Dst, Src]`, not `[Src, Dst]`.
+- Rename `MustRegister` to `MustPrepare`, and replace `MustRegisterWithFields(dst, src, "Name")` with `MustPrepare(dst, src, WithFields("Name"))`.
+- Drop `WithGlobalCache`.
+- Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
+
+### From v0.2
+
+Apply the list above too.
 
 - Delete the `*_gen.go` files and the `//go:generate fastcopier-gen` lines, then remove the tool: `go get -tool github.com/expego/fastcopier/cmd/fastcopier-gen@none`.
 - `Copy` calls need no change. They now use reflection, which is slower than the generated code on nested structs; for a hot type pair, register a hand-written function with `RegisterCopier`.
