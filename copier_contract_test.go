@@ -238,6 +238,7 @@ func TestCopyError_Path(t *testing.T) {
 		"recursive":         {&ringV{}, &ring{Next: &ring{Next: &ring{V: 1.5}}}, nil, "Next.Next.V", "Next.Next.V"},
 		"struct to map":     {&struct{ In map[string]string }{}, &struct{ In ch }{}, nil, "In.C", "In.C"},
 		"struct to map run": {&struct{ In map[string]*string }{}, &struct{ In anyElem }{anyElem{1.5}}, nil, "In.V", "In.V"},
+		"any map key":       {&struct{ In map[any]int }{}, &struct{ In anyElem }{anyElem{[]int{1}}}, nil, "In.V", "In.V"},
 		"map to struct":     {&struct{ In req }{}, &struct{ In map[string]chan int }{map[string]chan int{"X": nil}}, nil, "In.X", "In.X"},
 		"map to struct run": {&struct{ In req }{}, &struct{ In map[string]any }{map[string]any{"X": 1.5}}, nil, "In.X", "In.X"},
 	} {

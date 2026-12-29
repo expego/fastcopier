@@ -82,7 +82,7 @@ func atEntry(ctx *Context, err error, dst, src reflect.Value, e *mapEntry) error
 	}
 	srcType := src.Type()
 	name := srcType.FieldByIndex(e.srcIndex).Name
-	return ctx.own(fieldError(err, srcType, dst.Type(), name, e.key.String()))
+	return ctx.own(fieldError(err, srcType, dst.Type(), name, unwrapIface(e.key).String()))
 }
 
 func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
