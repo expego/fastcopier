@@ -185,7 +185,7 @@ Add `,required` to fail when a field cannot be copied. A `WithFields` call that 
 - The result of a registered copier is judged by the same rule as any other value.
 - `,nilonzero` written on a field still nils a pointer to a zero struct, with or without the option.
 
- `,keepzero` covers that field only, not fields of a struct below it, does not cancel an explicit `,nilonzero`, and does nothing without the option. With `WithPreserveSharing`, the tag can also nil a back-reference to a struct that is not filled yet.
+`,keepzero` covers that field only, not fields of a struct below it, does not cancel an explicit `,nilonzero`, and does nothing without the option. With `WithPreserveSharing`, the tag can also nil a back-reference to a struct that is not filled yet.
 
 The default tag key is `fastcopier`, so it does not clash with `jinzhu/copier` tags. To reuse those, call `fastcopier.SetDefaultTagName("copier")` once at startup; see [Migrating from jinzhu/copier](docs/MIGRATING_FROM_JINZHU.md).
 
