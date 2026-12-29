@@ -60,7 +60,7 @@ func main() {
 	}
 
 	// Map converts a slice of one type to another.
-	dtos, err := fastcopier.Map[User, UserDTO]([]User{user})
+	dtos, err := fastcopier.Map[UserDTO]([]User{user})
 	if err != nil {
 		log.Fatal(err)
 	}

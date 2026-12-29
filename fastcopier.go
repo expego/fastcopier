@@ -324,8 +324,8 @@ func cloneRegistered[T any](p *registeredFuncPlan[T, T], src T) (T, error) {
 	return box.dst, err
 }
 
-// Map copies a []Src into a new []Dst; options that bypass the plan cache rebuild the plan on each call.
-func Map[Src, Dst any](src []Src, options ...Option) ([]Dst, error) {
+// Map copies src into a new []Dst, as in Map[UserDTO](users); options that bypass the plan cache rebuild the plan on each call.
+func Map[Dst, Src any](src []Src, options ...Option) ([]Dst, error) {
 	var dst []Dst
 	if err := copyRoot(&dst, &src, options, true); err != nil {
 		return nil, err

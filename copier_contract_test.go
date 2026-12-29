@@ -172,7 +172,7 @@ func TestCopyError_Message(t *testing.T) {
 	if ce, ok := errors.AsType[*CopyError](err); !ok || *ce != (CopyError{"fastcopier.Src", "fastcopier.Dst", "V", "W", ErrTypeNonCopyable}) {
 		t.Errorf("got %+v, want a CopyError with both types and fields", ce)
 	}
-	if dst, err := Map[Src, Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
+	if dst, err := Map[Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
 		t.Errorf("Map: got %v, %v", dst, err)
 	}
 }

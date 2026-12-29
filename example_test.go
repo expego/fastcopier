@@ -119,7 +119,7 @@ func ExampleMap() {
 		{ID: 2, Name: "Bob", Email: "bob@example.com"},
 	}
 
-	dtos, err := fastcopier.Map[UserEntity, UserDTO](entities)
+	dtos, err := fastcopier.Map[UserDTO](entities)
 	if err != nil {
 		log.Fatal(err)
 	}

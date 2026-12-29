@@ -189,8 +189,8 @@ func TestWithFieldTags_BypassesCopierAndIsConcurrent(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for i := range 50 {
-				got, err := Map[ftIn, out]([]ftIn{ftSrc()}, opt)
-				plain, err2 := Map[ftIn, out]([]ftIn{ftSrc()})
+				got, err := Map[out]([]ftIn{ftSrc()}, opt)
+				plain, err2 := Map[out]([]ftIn{ftSrc()})
 				if err != nil || err2 != nil || got[0].ID != "u" || plain[0].ID != "copier" {
 					t.Error(got, plain, err, err2)
 					return
