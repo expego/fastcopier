@@ -166,9 +166,11 @@ func TestCopyError_Message(t *testing.T) {
 		is   error
 	}{
 		{Copy(new(int), "x"), "type is not copyable: string -> int", ErrTypeNonCopyable},
-		{Copy(&Dst{}, &Src{}), `type is not copyable: fastcopier.Src -> fastcopier.Dst (field "V")`, ErrTypeNonCopyable},
+		{Copy(&Dst{}, &Src{}), `type is not copyable: fastcopier.Src -> fastcopier.Dst (field "V": chan int -> func())`, ErrTypeNonCopyable},
 		{Copy(&struct{ In Dst }{}, &struct{ In Src }{}),
-			`type is not copyable: struct { In fastcopier.Src } -> struct { In fastcopier.Dst } (field "In.V")`, ErrTypeNonCopyable},
+			`type is not copyable: struct { In fastcopier.Src } -> struct { In fastcopier.Dst } (field "In.V": chan int -> func())`, ErrTypeNonCopyable},
+		{Copy(&struct{ V []*string }{}, &struct{ V []any }{[]any{1}}),
+			`type is not copyable: struct { V []interface {} } -> struct { V []*string } (field "V": int -> string)`, ErrTypeNonCopyable},
 		{&CopyError{Err: ErrTypeNonCopyable, SrcType: "A", DstType: "B", DstField: "F"}, `type is not copyable: A -> B (field "F")`, ErrTypeNonCopyable},
 		{Copy(&Req{}, &struct{}{}), "field requires copying: struct field 'fastcopier.Req[V]' requires copying", ErrFieldRequireCopying},
 		{Copy(&SelfNode{}, ring), "circular reference detected: pointer cycle", ErrCircularReference},
@@ -179,7 +181,8 @@ func TestCopyError_Message(t *testing.T) {
 		}
 	}
 	err := Copy(&Dst{}, &Src{})
-	if ce, ok := errors.AsType[*CopyError](err); !ok || *ce != (CopyError{"fastcopier.Src", "fastcopier.Dst", "V", "W", ErrTypeNonCopyable}) {
+	if ce, ok := errors.AsType[*CopyError](err); !ok || ce.SrcType != "fastcopier.Src" || ce.DstType != "fastcopier.Dst" ||
+		ce.SrcField != "V" || ce.DstField != "W" || ce.Err != ErrTypeNonCopyable { //nolint:errorlint // the sentinel itself
 		t.Errorf("got %+v, want a CopyError with both types and fields", ce)
 	}
 	if dst, err := Map[Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
@@ -263,7 +266,7 @@ type pathTop struct{ Items []struct{ Leaf pathLeaf } }
 func TestCopyError_PathFromPlanBuild(t *testing.T) {
 	type dst struct{ Items []struct{ Leaf pathLeafV } }
 	_, err := Inspect(&dst{}, &pathTop{})
-	want := `type is not copyable: fastcopier.pathTop -> fastcopier.dst (field "Items.Leaf.Note")`
+	want := `type is not copyable: fastcopier.pathTop -> fastcopier.dst (field "Items.Leaf.Note": struct { Str string } -> string)`
 	if err == nil || err.Error() != want {
 		t.Errorf("Inspect: got %v, want %s", err, want)
 	}
