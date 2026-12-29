@@ -142,9 +142,24 @@ func TestMerge_LargeOrGrowing(t *testing.T) {
 			t.Errorf("policy %d: err = %v, want a cycle error", policy, err)
 		}
 	}
-	for _, dst := range []*SelfNode{{}, large()} {
-		if err := Merge(dst, large()); err != nil {
-			t.Error(err)
+	type zeros struct { // all zero-size values share one address, also those of src and of the call
+		On    *struct{}
+		None  *[0][]int
+		Items []*SelfNode
+	}
+	type node struct {
+		Hid  []struct{ in [1]node } // shares its array with Kids and hides what it holds
+		Kids []node
+	}
+	deep := node{}
+	for range watchDepth + 10 {
+		hid := []struct{ in [1]node }{{[1]node{deep}}}
+		deep = node{hid, hid[0].in[:]}
+	}
+	for i, p := range [][2]any{{&SelfNode{}, large()}, {large(), large()},
+		{&zeros{}, &zeros{new(struct{}), new([0][]int), large().Refs}}, {&node{}, &deep}} {
+		if err := Merge(p[0], p[1]); err != nil {
+			t.Errorf("large pair %d: %v", i, err)
 		}
 	}
 }

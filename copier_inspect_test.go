@@ -138,7 +138,16 @@ type (
 	nsTagged struct {
 		A string
 		B string `fastcopier:"-"`
+		C string `fastcopier:"A"`
 		S []int
+	}
+	NsPing struct {
+		*NsPong `fastcopier:"E"`
+		X       int
+	}
+	NsPong struct {
+		*NsPing `fastcopier:"E"`
+		Y       int
 	}
 )
 
@@ -183,6 +192,13 @@ func TestInspect_Nested(t *testing.T) {
 	}
 	type same struct{ In nsTagged }
 	type sameDTO struct{ In nsTagged }
+	type ping struct {
+		*NsPing `fastcopier:"E"`
+	}
+	type pong struct {
+		*NsPong `fastcopier:"E"`
+		X, Y    int
+	}
 	type reg struct{ R nsReg }
 	type regDTO struct{ R nsRegDTO }
 	tags := fastcopier.WithFieldTags(fastcopier.TagsFor[nsLeafDTO, nsLeaf](map[string]string{"ID": "Note"}))
@@ -202,7 +218,9 @@ func TestInspect_Nested(t *testing.T) {
 		{"slice root", &[]nsItemDTO{}, &[]nsItem{}, nil,
 			"[[]fastcopier_test.nsItem>[]fastcopier_test.nsItemDTO Leaf>Leaf Leaf.ID>Leaf.ID] [Leaf.Note]"},
 		{"map and array", &mapsDTO{}, &maps{}, nil, "[M>M M.ID>M.ID A>A] [M.Note]"},
-		{"same-type pair with a skip tag", &sameDTO{}, &same{}, nil, "[In>In] []"},
+		{"same-type pair with a skip tag and a key used twice", &sameDTO{}, &same{}, nil, "[In>In] [In.A]"},
+		{"structs that embed each other", &pong{}, &ping{}, nil, "[NsPing>NsPong NsPing.NsPong>NsPong.NsPing " +
+			"NsPing.NsPong.NsPing>NsPong.NsPing.NsPong NsPing.NsPong.X>NsPong.NsPing.X NsPing.Y>NsPong.Y X>X Y>Y] []"},
 		{"registered copier", &regDTO{}, &reg{}, nil, "[R>R] []"},
 		{"field tags", &nsItemDTO{}, &nsItem{}, []fastcopier.Option{tags}, "[Leaf>Leaf Leaf.Note>Leaf.ID] [Leaf.ID]"},
 		{"mask", &twiceDTO{}, &twice{}, []fastcopier.Option{fastcopier.WithFields("B")},
