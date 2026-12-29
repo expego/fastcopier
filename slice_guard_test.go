@@ -105,6 +105,55 @@ func newGuardArrHolder() *guardArrHolder {
 	return &guardArrHolder{Items: []guardArrElem{{Arr: [4]int{1, 2, 3, 4}}}, Ints: []int{5, 6}}
 }
 
+type guardMapDst struct {
+	A, B []int
+	Arr  [2]int
+	In   reusePair
+	L    []reusePair
+}
+
+// A map to struct copy guards dst's arrays as struct to struct does, also against slices that are values of the map.
+func TestGuard_MapToStruct(t *testing.T) {
+	type d = guardMapDst
+	type pair = reusePair
+	type m = map[string]any
+	array := func(v ...int) []int { return v }
+	shared := func() []int { return make([]int, 2) }
+	onArr := func() *d { v := &d{Arr: [2]int{7, 8}}; v.A = v.Arr[:]; return v }
+	s, old, in, el := shared(), array(7, 8), array(7, 8), shared()
+	ab, inAB := d{A: array(1, 2), B: array(3, 4)}, pair{A: array(1, 2), B: array(3, 4)}
+	for _, tt := range []struct {
+		name string
+		dst  *d
+		src  any
+		want d
+		opts []Option
+	}{
+		{"slices", &d{A: s, B: s}, map[string][]int{"A": {1, 2}, "B": {3, 4}}, ab, nil},
+		{"any", &d{A: s, B: s}, m{"A": array(1, 2), "B": array(3, 4)}, ab, nil},
+		{"merge", &d{A: s, B: s}, m{"A": array(1, 2), "B": array(3, 4)}, ab, []Option{WithSkipZeroFields(true)}},
+		{"value is a dst sibling", &d{A: old}, map[string][]int{"A": {1, 2}, "B": old}, d{A: array(1, 2), B: array(7, 8)}, nil},
+		{"any is a dst sibling", &d{A: in}, m{"A": array(1, 2), "B": in}, d{A: array(1, 2), B: array(7, 8)}, nil},
+		{"slice of an array field", onArr(), m{"A": array(1, 2), "Arr": array(3, 4)}, d{A: array(1, 2), Arr: [2]int{3, 4}}, nil},
+		{"nested map", &d{In: pair{A: s, B: s}}, m{"In": m{"A": array(1, 2), "B": array(3, 4)}}, d{In: inAB}, nil},
+		{"elements", &d{B: s, A: s, L: []pair{{A: el, B: el}}}, m{"L": []any{inAB}}, d{A: s, B: s, L: []pair{inAB}}, nil},
+		{"element maps", &d{L: []pair{{A: el, B: el}}}, m{"L": []any{m{"A": array(1, 2), "B": array(3, 4)}}}, d{L: []pair{inAB}}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mustCopy(t, tt.dst, tt.src, tt.opts...)
+			if !reflect.DeepEqual(*tt.dst, tt.want) {
+				t.Errorf("got %v, want %v", *tt.dst, tt.want)
+			}
+		})
+	}
+	src, reused := m{"A": array(1, 2), "B": array(3, 4)}, d{A: shared(), B: shared()}
+	a := reused.A
+	mustCopy(t, &reused, src)
+	if !sameArray(a, reused.A) {
+		t.Error("an unshared array was not reused")
+	}
+}
+
 type guardRepoint struct{ P *[]int }
 
 type guardRepointHolder struct {

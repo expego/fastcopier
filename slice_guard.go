@@ -172,6 +172,25 @@ func (ctx *Context) guardAll(p *structPlan, dst, src reflect.Value, srcRoot memS
 	}
 }
 
+// guardValues also blocks every dst array that overlaps a slice in the map src, held directly or in an interface.
+func (ctx *Context) guardValues(p *structPlan, dst, src reflect.Value) {
+	val, h := ctx.takeBuf(src.Type().Elem()) // MapIter.Value would allocate
+	defer ctx.giveBuf(h)
+	for iter := src.MapRange(); iter.Next(); {
+		val.SetIterValue(iter)
+		v := unwrapIface(val)
+		if v.Kind() != reflect.Slice {
+			continue
+		}
+		s := sliceSpan(v, v.Type().Elem().Size())
+		for i := range p.dstSlices {
+			if d := p.dstSlices[i].span(dst); d.overlaps(s) && !slices.Contains(ctx.guard.spans[:min(ctx.guard.n, maxBlockedSpans)], d) {
+				ctx.guard.block(d)
+			}
+		}
+	}
+}
+
 // inRoot reports whether d is part of the dst or src struct, as a slice of an array field is.
 func (p *structPlan) inRoot(d, root, srcRoot memSpan) bool {
 	return p.holdsArray && (d.partOf(root) || d.partOf(srcRoot))
