@@ -61,7 +61,9 @@ func (p *InspectPlan) String() string {
 // Inspect returns the copy plan for (dst, src) without copying; it uses the plan cache like Copy and is safe for concurrent use.
 //
 // A struct pair of two different types is expanded once, at its first place; a later or recursive place is one entry.
+// An embedded pair whose promoted fields are also copied elsewhere does not count as that place.
 // Same-type pairs, registered copiers, struct↔map pairs and interfaces, whose contents are unknown before a copy, are one entry too.
+// Skipped still names what a same-type pair leaves out.
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	_, srcVal, dstType, err := validateAndDeref(dst, src)
 	if err != nil {
@@ -70,6 +72,7 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 
 	ctx := newCall(options)
 	plan, err := resolvePlan(ctx, dstType, srcVal.Type())
+	masked := ctx.fieldMask != nil
 	ctx.release()
 	if err != nil {
 		return nil, err
@@ -79,15 +82,23 @@ func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 		SrcType: srcVal.Type().String(),
 		DstType: dstType.String(),
 	}
-	w := &inspector{ip: ip, seen: map[customKey]bool{}}
+	w := &inspector{ip: ip, seen: map[walkKey]bool{}, masked: masked}
 	w.root(plan, dstType, srcVal.Type())
 	return ip, nil
 }
 
 // inspector walks a built plan without changing it.
 type inspector struct {
-	ip   *InspectPlan
-	seen map[customKey]bool // pairs already walked, which bounds recursive and wide type graphs
+	ip     *InspectPlan
+	seen   map[walkKey]bool // pairs already walked, which bounds recursive and wide type graphs
+	masked bool             // WithFields applies to the next struct pair
+	quiet  bool             // inside a same-type pair, which adds no entries to Fields
+}
+
+// walkKey is a pair of which the parent struct copies some fields itself (partial) or none.
+type walkKey struct {
+	customKey
+	partial bool
 }
 
 // fieldPath locates a struct pair below the root, as prefixes like "Items.Leaf.".
@@ -97,7 +108,7 @@ type fieldPath struct{ src, dst string }
 func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 	switch p := pl.(type) {
 	case *structPlan:
-		w.seen[customKey{dstType: dstType, srcType: srcType}] = true
+		w.seen[walkKey{customKey: customKey{dstType: dstType, srcType: srcType}}] = true
 		w.structFields(p, dstType, srcType, fieldPath{}, nil)
 	case assignPlan, opaquePlan, chanPlan, convertPlan, skipPlan,
 		*slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
@@ -114,11 +125,20 @@ func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 
 // nested adds the fields of the struct pairs pl leads to; copied holds the src fields the parent struct copies itself.
 func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
-	key := customKey{dstType: dstType, srcType: srcType}
-	if dstType == srcType || w.seen[key] {
-		return // a same-type pair copies every exported field that no tag skips
+	key := walkKey{customKey: customKey{dstType: dstType, srcType: srcType}}
+	if w.seen[key] {
+		return
+	}
+	if key.partial = len(copied) > 0; key.partial {
+		if w.seen[key] {
+			return
+		}
+		defer delete(w.seen, key) // what the parent copies holds for this place only
 	}
 	w.seen[key] = true
+	outer := w.quiet
+	defer func() { w.quiet = outer }()
+	w.quiet = outer || dstType == srcType && !w.masked
 	switch p := realPlan(pl).(type) {
 	case *structPlan:
 		w.structFields(p, dstType, srcType, at, copied)
@@ -135,6 +155,7 @@ func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath,
 	case *slicePlan:
 		w.nested(p.elem, dstType.Elem(), srcType.Elem(), at, nil)
 	case *mapPlan:
+		w.masked = false
 		if p.keyEntry != nil {
 			w.nested(p.keyEntry.elem, dstType.Key(), srcType.Key(), at, nil)
 		}
@@ -152,6 +173,7 @@ func (p *InspectPlan) addWhole(srcType, dstType reflect.Type, action string) {
 
 // structFields records the src fields a structPlan leaves out, then lists its fields, each followed by what is inside it.
 func (w *inspector) structFields(sp *structPlan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
+	w.masked = false
 	for _, fp := range sp.fields {
 		copied = append(copied, fp.srcIndex)
 	}
@@ -163,13 +185,15 @@ func (w *inspector) structFields(sp *structPlan, dstType, srcType reflect.Type, 
 		srcField, dstField := srcType.FieldByIndex(fp.srcIndex), dstType.FieldByIndex(fp.dstIndex)
 		src, dst := at.src+selectorPath(srcType, fp.srcIndex), at.dst+selectorPath(dstType, fp.dstIndex)
 
-		w.ip.Fields = append(w.ip.Fields, FieldMapping{
-			SrcField: src,
-			DstField: dst,
-			SrcType:  srcField.Type.String(),
-			DstType:  dstField.Type.String(),
-			Action:   planAction(fp.elem),
-		})
+		if !w.quiet {
+			w.ip.Fields = append(w.ip.Fields, FieldMapping{
+				SrcField: src,
+				DstField: dst,
+				SrcType:  srcField.Type.String(),
+				DstType:  dstField.Type.String(),
+				Action:   planAction(fp.elem),
+			})
+		}
 		w.nested(fp.elem, dstField.Type, srcField.Type, fieldPath{src + ".", dst + "."}, below(copied, fp.srcIndex))
 	}
 }

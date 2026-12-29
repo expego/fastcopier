@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 type iFill struct {
 	target string
 	k      int
-	paths  map[string]bool
+	paths  map[string]string // to the type and name that declare the field; "" for an embedded one
 	open   map[reflect.Type]int
 }
 
@@ -63,17 +64,17 @@ func (f *iFill) fields(v reflect.Value, at string, k int) {
 	defer func() { f.open[v.Type()]-- }()
 	for i := range v.NumField() {
 		sf := v.Type().Field(i)
-		if !sf.IsExported() {
+		if !sf.IsExported() || sf.Tag.Get("fastcopier") == "-" {
 			continue
 		}
 		path, vk := at+sf.Name, k
-		f.paths[path] = true
+		f.paths[path] = v.Type().String() + "." + sf.Name
 		if path == f.target {
 			vk = f.k
 		}
 		below := path + "."
 		if sf.Anonymous {
-			below = at
+			below, f.paths[path] = at, ""
 		}
 		if vk > 0 {
 			f.fill(v.Field(i), below, vk)
@@ -81,19 +82,27 @@ func (f *iFill) fields(v reflect.Value, at string, k int) {
 	}
 }
 
-func iBuild(t reflect.Type, target string, k int) (reflect.Value, []string) {
-	f := &iFill{target: target, k: k, paths: map[string]bool{}, open: map[reflect.Type]int{}}
+func iBuild(t reflect.Type, target string, k int) (reflect.Value, map[string]string) {
+	f := &iFill{target: target, k: k, paths: map[string]string{}, open: map[reflect.Type]int{}}
 	v := reflect.New(t)
 	f.fill(v.Elem(), "", 1)
-	var paths []string
-	for p := range f.paths {
-		paths = append(paths, p)
-	}
-	slices.Sort(paths)
-	return v, paths
+	return v, f.paths
 }
 
-// iCheck changes each field listed in Skipped, fails when dst changes with it, and returns how many are listed.
+// iExcused reports whether Skipped may leave out a field without effect: it holds the fields to list itself,
+// or it is listed at the first place of its struct, inside a listed field or inside one with the action "skip".
+func iExcused(plan *fastcopier.InspectPlan, paths map[string]string, path string) bool {
+	for p := range paths {
+		if paths[path] == "" || strings.HasPrefix(p, path+".") {
+			return true
+		}
+	}
+	inside := func(outer string) bool { return strings.HasPrefix(path+".", outer+".") }
+	return slices.ContainsFunc(plan.Skipped, func(p string) bool { return paths[p] == paths[path] || inside(p) }) ||
+		slices.ContainsFunc(plan.Fields, func(m fastcopier.FieldMapping) bool { return m.Action == "skip" && inside(m.SrcField) })
+}
+
+// iCheck changes each src field, fails unless those without effect on dst are the ones in Skipped, and returns how many are.
 func iCheck(t *testing.T, dstType, srcType reflect.Type, opts []fastcopier.Option) (skipped int) {
 	t.Helper()
 	run := func(src reflect.Value) (string, error) {
@@ -107,8 +116,14 @@ func iCheck(t *testing.T, dstType, srcType reflect.Type, opts []fastcopier.Optio
 	if err != nil || copyErr != nil {
 		t.Fatalf("%v → %v: Inspect err %v, Copy err %v", srcType, dstType, err, copyErr)
 	}
-	for _, path := range plan.Skipped {
-		if !slices.Contains(paths, path) {
+	for i, path := range plan.Skipped {
+		for p, decl := range paths { // Inspect names an embedded field that is copied as one, here its fields are promoted
+			if rest, ok := strings.CutPrefix(path, p+"."); ok && decl == "" {
+				path = p[:strings.LastIndex(p, ".")+1] + rest
+			}
+		}
+		plan.Skipped[i] = path
+		if _, ok := paths[path]; !ok {
 			t.Fatalf("%v → %v: Skipped names %q, which is no src field of %v", srcType, dstType, path, paths)
 		}
 		for _, k := range []int{0, 2} {
@@ -118,10 +133,18 @@ func iCheck(t *testing.T, dstType, srcType reflect.Type, opts []fastcopier.Optio
 			}
 		}
 	}
+	for path := range paths {
+		changed, _ := iBuild(srcType, path, 2)
+		if reflect.DeepEqual(changed.Interface(), base.Interface()) || iExcused(plan, paths, path) {
+			continue // too deep to be filled, or a documented exception
+		}
+		if got, err := run(changed); err != nil || got == want {
+			t.Errorf("%v → %v: %q has no effect on dst (err %v) but is not in Skipped %v", srcType, dstType, path, err, plan.Skipped)
+		}
+	}
 	return len(plan.Skipped)
 }
 
-// TestInspectMatchesCopy changes one src field at a time, for the type pairs of the fuzz targets and each option set.
 type SMIntsEmb struct{ E int }
 
 type SMInts struct {
@@ -131,7 +154,19 @@ type SMInts struct {
 	Z int `fastcopier:"-"`
 }
 
+// TestInspectMatchesCopy changes one src field at a time, for the type pairs of the fuzz targets and each option set.
 func TestInspectMatchesCopy(t *testing.T) {
+	type Base struct{ A, B int }
+	type BaseDTO struct{ A int }
+	type src struct {
+		Base
+		Other Base
+	}
+	type dst struct {
+		BaseDTO `fastcopier:"Base"`
+		B       int
+		Other   BaseDTO
+	}
 	pair := func(dst, src any, tags fastcopier.Option) (p struct {
 		dst, src reflect.Type
 		tags     fastcopier.Option
@@ -139,7 +174,7 @@ func TestInspectMatchesCopy(t *testing.T) {
 		p.dst, p.src, p.tags = reflect.TypeOf(dst), reflect.TypeOf(src), tags
 		return p
 	}
-	mask := fastcopier.WithFields("ID", "Title", "Leaf", "PLeaves", "Ints", "EA", "Next", "Vals", "Name", "One", "Many")
+	mask := fastcopier.WithFields("ID", "Title", "Leaf", "PLeaves", "Ints", "EA", "Next", "Vals", "Name", "One", "Many", "Base")
 	for _, p := range []struct {
 		dst, src reflect.Type
 		tags     fastcopier.Option
@@ -149,6 +184,7 @@ func TestInspectMatchesCopy(t *testing.T) {
 		pair(GDNode{}, GSNode{}, gTags), pair(GSNode{}, GSNode{}, gTags),
 		pair(MBox{}, SMBox{}, smNoTags), pair(SMBox{}, MBox{}, smNoTags),
 		pair(map[string]any{}, SMRec{}, smNoTags), pair(map[string]int{}, SMInts{}, smNoTags),
+		pair(dst{}, src{}, nil), pair([]OSRoot{}, []OSRoot{}, oTags), pair([]*GSNode{}, []*GSNode{}, gTags),
 	} {
 		skipped := 0
 		for bits := range 32 {
