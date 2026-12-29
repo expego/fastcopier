@@ -28,10 +28,10 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		}
 		defer ctx.leave(key)
 	}
-	if p.typed != nil && (dst.IsNil() || !ctx.SkipZeroFields) && p.typed(dst, src) {
+	if p.typed != nil && (dst.IsNil() || !ctx.skipZeroFields) && p.typed(dst, src) {
 		return nil
 	}
-	if !dst.IsNil() && ctx.SkipZeroFields {
+	if !dst.IsNil() && ctx.skipZeroFields {
 		return p.copyEntries(dst, src, ctx)
 	}
 	m := reflect.MakeMapWithSize(dst.Type(), src.Len())

@@ -74,7 +74,7 @@ func (ctx *Context) prepare() {
 	t := plans.Load()
 	ctx.defTag, ctx.planGen = t.tag, t.gen
 	// Plans built under a per-call tag key must not be published, as their key does not hold it.
-	ctx.private = ctx.TagName != ""
+	ctx.private = ctx.tagName != ""
 
 	// Built in a local and stored once: prepare must stay within the inlining budget.
 	var f uint8
@@ -84,15 +84,15 @@ func (ctx *Context) prepare() {
 	if ctx.nilOnZero {
 		f |= 1 << flagBitNilOnZero
 	}
-	if ctx.CopyBetweenPtrAndValue {
+	if ctx.copyBetweenPtrAndValue {
 		f |= 1 << flagBitCopyBetweenPtrAndValue
 	}
-	if ctx.IgnoreNonCopyableTypes {
+	if ctx.ignoreNonCopyableTypes {
 		f |= 1 << flagBitIgnoreNonCopyableTypes
 	}
-	if ctx.SkipZeroFields {
+	if ctx.skipZeroFields {
 		f |= 1 << flagBitSkipZeroFields
-	} else if ctx.PreserveSharing {
+	} else if ctx.preserveSharing {
 		f |= 1 << flagBitPreserveSharing
 	}
 	ctx.flags = f
@@ -167,7 +167,7 @@ func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan,
 // registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
 // Merge, WithFields, sharing and field tags cannot be honoured by registered functions, so they skip it.
 func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool) {
-	if ctx.SkipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
+	if ctx.skipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
 		return nil, false
 	}
 	if ctx.virtualTags(dstType, srcType) != nil {
@@ -204,7 +204,7 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 
 // zeroCheckNeeded reports whether t must be walked, as one Set would copy a struct's zero or masked fields too.
 func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
-	return (ctx.SkipZeroFields || ctx.fieldMask != nil) && kindsIn(t)&kindsOf(reflect.Struct) != 0
+	return (ctx.skipZeroFields || ctx.fieldMask != nil) && kindsIn(t)&kindsOf(reflect.Struct) != 0
 }
 
 // plainCopy reports whether one Set is all it takes to copy a t-to-t pair under tag.
@@ -219,7 +219,7 @@ func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	}
 	dstKind, srcKind := dstType.Kind(), srcType.Kind()
 	switch {
-	case scalarKinds&(1<<srcKind) > 0 && (dstKind != reflect.Pointer || !ctx.CopyBetweenPtrAndValue):
+	case scalarKinds&(1<<srcKind) > 0 && (dstKind != reflect.Pointer || !ctx.copyBetweenPtrAndValue):
 		return newScalarPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Chan && dstKind == reflect.Chan && srcType.AssignableTo(dstType):
 		return defaultChanPlan, nil
@@ -290,7 +290,7 @@ func newPointerPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	switch {
 	case toPointer && fromPointer:
 		return initPlan(ctx, dstType, srcType, &ptrPlan{})
-	case !ctx.CopyBetweenPtrAndValue || toPointer && onlyPointers(dstType):
+	case !ctx.copyBetweenPtrAndValue || toPointer && onlyPointers(dstType):
 		return nonCopyable(ctx, dstType, srcType)
 	case fromPointer:
 		return initPlan(ctx, dstType, srcType, &derefPlan{})
@@ -328,7 +328,7 @@ func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 }
 
 func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
-	if ctx.IgnoreNonCopyableTypes {
+	if ctx.ignoreNonCopyableTypes {
 		return defaultSkipPlan, nil
 	}
 	return nil, newCopyError(ErrTypeNonCopyable, srcType, dstType)

@@ -28,7 +28,7 @@ var defaultAssignPlan = assignPlan{}
 type opaquePlan struct{}
 
 func (opaquePlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	if ctx.SkipZeroFields && src.IsZero() {
+	if ctx.skipZeroFields && src.IsZero() {
 		return nil
 	}
 	dst.Set(src)
@@ -141,7 +141,7 @@ func (ctx *Context) unwind(mark int) {
 // cycleError returns the error for the cycle that key closes, or nil if the caller's policy is to skip it.
 func (ctx *Context) cycleError(key pathKey) error {
 	switch {
-	case ctx.CircularRef == CircularRefSkip:
+	case ctx.circularRef == CircularRefSkip:
 		return nil
 	case key.len == pointerLen:
 		return fmt.Errorf("%w: pointer cycle", ErrCircularReference)
@@ -197,7 +197,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		defer ctx.leave(key)
 	}
 	src = src.Elem()
-	if !dst.IsNil() && ctx.SkipZeroFields {
+	if !dst.IsNil() && ctx.skipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
 	// src may reach dst, so the pointee is linked only once it is complete.
@@ -288,11 +288,11 @@ type addrPlan struct {
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	// A map that closes a cycle is cut here, so that dst gets nil and not a pointer to an empty value.
-	if src.Kind() == reflect.Map && ctx.CircularRef == CircularRefSkip && ctx.onPath(listKey(src)) {
+	if src.Kind() == reflect.Map && ctx.circularRef == CircularRefSkip && ctx.onPath(listKey(src)) {
 		dst.SetZero()
 		return nil
 	}
-	if !dst.IsNil() && ctx.SkipZeroFields {
+	if !dst.IsNil() && ctx.skipZeroFields {
 		return p.elem.Copy(dst.Elem(), src, ctx)
 	}
 	v := reflect.New(dst.Type().Elem())

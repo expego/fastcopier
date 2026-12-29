@@ -284,7 +284,7 @@ func staleSafe(p plan) bool {
 // Only the Set carries unexported fields over; renaming tags match a type to itself, but skip tags must be honoured.
 func canAssignWholeStruct(ctx *Context, dstType, srcType reflect.Type, tagName string) bool {
 	if dstType != srcType ||
-		ctx.SkipZeroFields ||
+		ctx.skipZeroFields ||
 		ctx.fieldMask != nil {
 		return false
 	}
@@ -376,7 +376,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 	if err != nil {
 		return nil, fieldError(err, srcStructType, dstStructType, sf.Name, df.Name)
 	}
-	if ctx.IgnoreNonCopyableTypes && (sm.required || dm.required) {
+	if ctx.ignoreNonCopyableTypes && (sm.required || dm.required) {
 		if _, isSkip := cp.(skipPlan); isSkip {
 			if dm.required {
 				return nil, newRequiredFieldError(dstStructType, dm.field.Name)
@@ -436,7 +436,7 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 	} else {
 		src, err = src.FieldByIndexErr(p.srcIndex)
 		if err != nil {
-			if !ctx.SkipZeroFields { // Merge keeps dst when the src side is absent
+			if !ctx.skipZeroFields { // Merge keeps dst when the src side is absent
 				fieldSetZero(dst, p.dstIndex)
 			}
 			return nil //nolint:nilerr
@@ -448,7 +448,7 @@ func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *Context) (err error) {
 
 // store copies the field value src into its field of the struct dst.
 func (p *fieldPlan) store(dst, src reflect.Value, ctx *Context) error {
-	if ctx.SkipZeroFields && src.IsZero() {
+	if ctx.skipZeroFields && src.IsZero() {
 		return nil
 	}
 

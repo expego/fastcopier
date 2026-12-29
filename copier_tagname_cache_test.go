@@ -22,12 +22,11 @@ type tnAltOuterSrc struct{ In tnAltSrc }
 
 type tnAltOuterDst struct{ In tnAltDst }
 
-// An Option may set the exported Context.TagName directly. Plans built under that tag must not be
-// stored in the global cache, whose key has no tag name, or later calls without it reuse them.
-func TestCustomOptionTagNameStaysOutOfGlobalCache(t *testing.T) {
+// Plans built under a per-call tag must not be stored in the global cache, whose key has no tag name.
+func TestWithTagNameStaysOutOfGlobalCache(t *testing.T) {
 	fastcopier.ClearCache()
 	defer fastcopier.ClearCache()
-	altTag := func(ctx *fastcopier.Context) { ctx.TagName = "alt" }
+	altTag := fastcopier.WithTagName("alt")
 
 	var a tnAltDst
 	if err := fastcopier.Copy(&a, &tnAltSrc{Name: "n", Desc: "d"}, altTag); err != nil {

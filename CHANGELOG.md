@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **The fields of `Context` are unexported,** so only this package builds options: replace a custom option that sets `CopyBetweenPtrAndValue`, `IgnoreNonCopyableTypes`, `SkipZeroFields`, `PreserveSharing`, `CircularRef` or `TagName` with `WithCopyBetweenPtrAndValue`, `WithIgnoreNonCopyableTypes`, `WithSkipZeroFields`, `WithPreserveSharing`, `WithCircularReferencePolicy` or `WithTagName`.
 - **`MustRegister` is now `MustPrepare`:** it registers nothing, it builds and checks the plan. The panic message starts with `fastcopier.MustPrepare:`.
 - **`Map` takes its type parameters as `[Dst, Src]`,** like `TagsFor` and `RegisterCopier`: replace `Map[User, UserDTO](users)` with `Map[UserDTO](users)`.
 - `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too.

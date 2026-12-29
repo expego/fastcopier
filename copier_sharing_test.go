@@ -258,7 +258,7 @@ func TestPreserveSharing_SameAddressDifferentType(t *testing.T) {
 
 func TestPreserveSharing_ResetClearsMemo(t *testing.T) {
 	ctx := newContext()
-	ctx.PreserveSharing = true
+	ctx.preserveSharing = true
 	ctx.prepare()
 	var dst shPair
 	src := buildShPair()
@@ -273,7 +273,7 @@ func TestPreserveSharing_ResetClearsMemo(t *testing.T) {
 		t.Fatal("memo was not used")
 	}
 	ctx.reset()
-	if len(ctx.memo) != 0 || ctx.PreserveSharing {
+	if len(ctx.memo) != 0 || ctx.preserveSharing {
 		t.Fatalf("reset left %d memo entries", len(ctx.memo))
 	}
 }

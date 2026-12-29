@@ -41,7 +41,7 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 
 The table `plans` is an atomic pointer to an open-addressing table of immutable entries.
 A key is `planKey`: the address of each type descriptor plus `flags`.
-Flags hold `CopyBetweenPtrAndValue`, `IgnoreNonCopyableTypes`, `SkipZeroFields`, `PreserveSharing`, `WithNilOnZero` and whether a field mask applies.
+Flags hold `copyBetweenPtrAndValue`, `ignoreNonCopyableTypes`, `skipZeroFields`, `preserveSharing`, `nilOnZero` and whether a field mask applies.
 A tag name is not in the key, so `WithTagName` makes the call private: it neither reads nor publishes the table.
 `WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays. The plans down to it carry the mask bit and are never published.
 The bit and the mask are dropped for that struct's fields, for plans through a map, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
@@ -77,7 +77,7 @@ Virtual tags reach only the dst fields of a listed struct pair. `TagsFor` requir
 
 `newPlan` picks by kind, first match wins: a registered copier, scalar or func, channel, interface, pointer, struct, map, slice or array.
 
-- Leaf: `skipPlan` (non-copyable with `IgnoreNonCopyableTypes`), `assignPlan`, `opaquePlan` (struct with no settable field, such as `time.Time`), `convertPlan`, `chanPlan`.
+- Leaf: `skipPlan` (non-copyable with `WithIgnoreNonCopyableTypes`), `assignPlan`, `opaquePlan` (struct with no settable field, such as `time.Time`), `convertPlan`, `chanPlan`.
 - Pointer: `ptrPlan` (pointer to pointer), `derefPlan`, `addrPlan`. `deferredPlan` stands in for a plan under construction.
 - Interface: `ifaceSrcPlan` picks the plan for the concrete type at run time. `ifaceDstPlan` clones the concrete value first.
 - Composite: `structPlan` with a `fieldPlan` per field, `slicePlan`, `mapPlan`, `structToMapPlan`, `mapToStructPlan`.
