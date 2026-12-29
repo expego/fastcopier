@@ -21,7 +21,7 @@ type mapEntry struct {
 	srcIndex []int
 }
 
-func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	m := dst
 	if dst.IsNil() || !ctx.skipZeroFields {
 		m = reflect.MakeMapWithSize(dst.Type(), len(p.fields))
@@ -47,7 +47,7 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 // drops reports whether el would leave a dst of dstType untouched, so that the field gets no entry.
-func drops(ctx *Context, el plan, dstType reflect.Type, src reflect.Value) bool {
+func drops(ctx *copyCtx, el plan, dstType reflect.Type, src reflect.Value) bool {
 	for range maxPtrChain {
 		switch p := realPlan(el).(type) {
 		case skipPlan:
@@ -81,7 +81,7 @@ func drops(ctx *Context, el plan, dstType reflect.Type, src reflect.Value) bool 
 }
 
 // atEntry adds the src field and its map key to the path of an engine error.
-func atEntry(ctx *Context, err error, dst, src reflect.Value, e *mapEntry) error {
+func atEntry(ctx *copyCtx, err error, dst, src reflect.Value, e *mapEntry) error {
 	if !ctx.owns(err) {
 		return err
 	}
@@ -90,7 +90,7 @@ func atEntry(ctx *Context, err error, dst, src reflect.Value, e *mapEntry) error
 	return ctx.own(fieldError(err, srcType, dst.Type(), name, unwrapIface(e.key).String()))
 }
 
-func (p *structToMapPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
+func (p *structToMapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	keyType, valType := dstType.Key(), dstType.Elem()
 	if !strType.ConvertibleTo(keyType) {
 		if ctx.ignoreNonCopyableTypes {

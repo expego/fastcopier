@@ -32,7 +32,7 @@ func selfRing(n int) *SelfNode {
 	return first
 }
 
-// deepNext puts end below more pointers than a Context tracks without its map.
+// deepNext puts end below more pointers than a copyCtx tracks without its map.
 func deepNext(end *SelfNode) *SelfNode {
 	for range maxPathDepth + 4 {
 		end = &SelfNode{Next: end}

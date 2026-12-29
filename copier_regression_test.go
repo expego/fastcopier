@@ -19,7 +19,7 @@ func copyOf[T any](src T, opts ...Option) (T, error) {
 
 var regSkip = WithCircularReferencePolicy(CircularRefSkip)
 
-// deepMap puts end below more maps than a Context tracks without its spill map.
+// deepMap puts end below more maps than a copyCtx tracks without its spill map.
 func deepMap(end map[string]any) map[string]any {
 	for range maxPathDepth + 4 {
 		end = map[string]any{"m": end}

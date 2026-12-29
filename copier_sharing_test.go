@@ -300,7 +300,7 @@ func TestPreserveSharing_ResetDropsLargeMemo(t *testing.T) {
 	}
 	ctx.reset()
 	if ctx.memo != nil {
-		t.Fatalf("pooled Context kept a %d-entry memo", len(ctx.memo))
+		t.Fatalf("pooled copyCtx kept a %d-entry memo", len(ctx.memo))
 	}
 }
 

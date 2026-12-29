@@ -59,7 +59,7 @@ func isFlatType(t reflect.Type) bool { return kindsIn(t)&^flatKinds == 0 }
 func needsAggTrack(t reflect.Type) bool { return kindsIn(t)&loopKinds != 0 }
 
 const (
-	// flagBit* are bit positions in Context.flags, which is part of every plan key.
+	// flagBit* are bit positions in copyCtx.flags, which is part of every plan key.
 	flagBitFieldMask              = 0 // plans above the outermost struct of a masked call; never published
 	flagBitCopyBetweenPtrAndValue = 1
 	flagBitNilOnZero              = 2
@@ -71,7 +71,7 @@ const (
 // defaultFlags is ctx.flags of an option-free call.
 const defaultFlags uint8 = 1 << flagBitCopyBetweenPtrAndValue
 
-func (ctx *Context) prepare() {
+func (ctx *copyCtx) prepare() {
 	t := plans.Load()
 	ctx.defTag, ctx.planGen = t.tag, t.gen
 	// Plans built under a per-call tag key must not be published, as their key does not hold it.
@@ -100,16 +100,16 @@ func (ctx *Context) prepare() {
 }
 
 // sharing reports whether this call preserves pointer sharing; Merge semantics take precedence.
-func (ctx *Context) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
+func (ctx *copyCtx) sharing() bool { return ctx.flags&(1<<flagBitPreserveSharing) != 0 }
 
 // dropMask ends the field mask: plans resolved from here on copy in full and have the usual keys.
-func (ctx *Context) dropMask() {
+func (ctx *copyCtx) dropMask() {
 	ctx.fieldMask = nil
 	ctx.flags &^= 1 << flagBitFieldMask
 }
 
 // suspendMask drops the mask for the plans below one struct and returns it; restore brings it back.
-func (ctx *Context) suspendMask() (mask map[string]struct{}, restore func()) {
+func (ctx *copyCtx) suspendMask() (mask map[string]struct{}, restore func()) {
 	mask, flags := ctx.fieldMask, ctx.flags
 	ctx.maskUsed = ctx.maskUsed || mask != nil
 	ctx.dropMask()
@@ -123,7 +123,7 @@ func selected(mask map[string]struct{}, key string) bool {
 }
 
 // resolveRoot is resolvePlan for the root pair; it fails if WithFields met no struct, as everything would be copied.
-func resolveRoot(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func resolveRoot(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	p, err := resolvePlan(ctx, dstType, srcType)
 	if err == nil && ctx.fieldMask != nil && !ctx.maskUsed {
 		return nil, fmt.Errorf("%w: WithFields: no struct with fields to select in %v → %v", ErrValueInvalid, srcType, dstType)
@@ -132,7 +132,7 @@ func resolveRoot(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 }
 
 // resolvePlan returns the plan for (dstType, srcType), building it on first use.
-func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func resolvePlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	key := keyFor(dstType, srcType, ctx.flags)
 	if !ctx.private {
 		if e := ctx.cachedPlan(key); e != nil {
@@ -149,14 +149,14 @@ func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	return ctx.buildPlan(key, dstType, srcType)
 }
 
-// builtPlan is a plan only its Context can see. Until its build ends, plan is nil or a deferredPlan that stands in for it.
+// builtPlan is a plan only its copyCtx can see. Until its build ends, plan is nil or a deferredPlan that stands in for it.
 type builtPlan struct {
 	plan plan
 	n    int // position in build order
 }
 
 // buildPlan builds key's plan; the outermost build publishes all plans it needed at once.
-func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan, error) {
+func (ctx *copyCtx) buildPlan(key planKey, dstType, srcType reflect.Type) (plan, error) {
 	if ctx.built == nil {
 		ctx.built = make(map[planKey]builtPlan, 8)
 	}
@@ -190,7 +190,7 @@ func (ctx *Context) buildPlan(key planKey, dstType, srcType reflect.Type) (plan,
 
 // registeredPlanFor finds a user-registered copier, which outranks the reflection engine.
 // Merge, WithFields, sharing and field tags cannot be honoured by registered functions, so they skip it.
-func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool) {
+func registeredPlanFor(ctx *copyCtx, dstType, srcType reflect.Type) (plan, bool) {
 	if ctx.skipZeroFields || ctx.fieldMask != nil || ctx.sharing() {
 		return nil, false
 	}
@@ -206,7 +206,7 @@ func registeredPlanFor(ctx *Context, dstType, srcType reflect.Type) (plan, bool)
 
 // plainFlat reports whether one Set copies a t-to-t pair: t is flat and no registered copier applies to it or inside it.
 // It is checked at every plan build and not remembered by type, as a copier can be registered at any time.
-func (ctx *Context) plainFlat(t reflect.Type) bool {
+func (ctx *copyCtx) plainFlat(t reflect.Type) bool {
 	if flat := isFlatType(t); !flat || !customRegistry.flat.Load() {
 		return flat
 	}
@@ -227,17 +227,17 @@ func (ctx *Context) plainFlat(t reflect.Type) bool {
 }
 
 // zeroCheckNeeded reports whether t must be walked, as one Set would copy a struct's zero or masked fields too.
-func (ctx *Context) zeroCheckNeeded(t reflect.Type) bool {
+func (ctx *copyCtx) zeroCheckNeeded(t reflect.Type) bool {
 	return (ctx.skipZeroFields || ctx.fieldMask != nil) && kindsIn(t)&kindsOf(reflect.Struct) != 0
 }
 
 // plainCopy reports whether one Set is all it takes to copy a t-to-t pair under tag.
-func (ctx *Context) plainCopy(t reflect.Type, tag string) bool {
+func (ctx *copyCtx) plainCopy(t reflect.Type, tag string) bool {
 	return ctx.plainFlat(t) && !ctx.zeroCheckNeeded(t) && !typeHasTag(t, tag)
 }
 
 // newPlan builds the plan for one type pair.
-func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func newPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	if p, ok := registeredPlanFor(ctx, dstType, srcType); ok {
 		return p, nil
 	}
@@ -274,10 +274,10 @@ func isList(k reflect.Kind) bool { return k == reflect.Slice || k == reflect.Arr
 // buildablePlan is a plan that resolves its nested plans in init.
 type buildablePlan interface {
 	plan
-	init(ctx *Context, dstType, srcType reflect.Type) error
+	init(ctx *copyCtx, dstType, srcType reflect.Type) error
 }
 
-func initPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (plan, error) {
+func initPlan(ctx *copyCtx, dstType, srcType reflect.Type, p buildablePlan) (plan, error) {
 	if err := p.init(ctx, dstType, srcType); err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func initPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (pla
 }
 
 // initMapPlan builds a map to map plan, whose values have no outermost struct to mask.
-func initMapPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func initMapPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	used := ctx.maskUsed
 	_, restore := ctx.suspendMask()
 	ctx.maskUsed = used
@@ -294,7 +294,7 @@ func initMapPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 }
 
 // newScalarPlan handles scalar and func source types.
-func newScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func newScalarPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	if dstType == srcType {
 		return defaultAssignPlan, nil
 	}
@@ -310,7 +310,7 @@ func newScalarPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 }
 
 // newPointerPlan handles pairs where at least one side is a pointer.
-func newPointerPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func newPointerPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	toPointer, fromPointer := dstType.Kind() == reflect.Pointer, srcType.Kind() == reflect.Pointer
 	switch {
 	case toPointer && fromPointer:
@@ -348,7 +348,7 @@ func onlyPointers(t reflect.Type) bool {
 }
 
 // newStructPlan handles struct → struct.
-func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func newStructPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	// Reflection cannot set unexported fields one by one, so all-unexported types are copied whole.
 	if dstType == srcType && isOpaqueStruct(srcType) {
 		return defaultOpaquePlan, nil
@@ -362,7 +362,7 @@ func newStructPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	return initPlan(ctx, dstType, srcType, &structPlan{})
 }
 
-func nonCopyable(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+func nonCopyable(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	if ctx.ignoreNonCopyableTypes {
 		return defaultSkipPlan, nil
 	}

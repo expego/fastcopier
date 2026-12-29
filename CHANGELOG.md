@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- **The fields of `Context` are unexported,** so only this package builds options: replace a custom option that sets `CopyBetweenPtrAndValue`, `IgnoreNonCopyableTypes`, `SkipZeroFields`, `PreserveSharing`, `CircularRef` or `TagName` with `WithCopyBetweenPtrAndValue`, `WithIgnoreNonCopyableTypes`, `WithSkipZeroFields`, `WithPreserveSharing`, `WithCircularReferencePolicy` or `WithTagName`.
+- **`Context` is no longer exported,** so only this package builds options: replace a custom option that sets its `CopyBetweenPtrAndValue`, `IgnoreNonCopyableTypes`, `SkipZeroFields`, `PreserveSharing`, `CircularRef` or `TagName` with `WithCopyBetweenPtrAndValue`, `WithIgnoreNonCopyableTypes`, `WithSkipZeroFields`, `WithPreserveSharing`, `WithCircularReferencePolicy` or `WithTagName`.
 - **`WithNilOnZero(true)` keeps structs:** a `dst` field that leads, through pointers or an interface, to a struct with settable fields is no longer set to nil when that struct is zero, so the option is no longer the exact equal of `,nilonzero` on every field. Empty scalars, slices and maps still become nil, as does a pointer to a zero `time.Time` or array, and the result of a registered copier is judged by the same rule. Tag a field `,nilonzero` to keep the old behaviour there.
 - **`MustRegister` is now `MustPrepare`:** it registers nothing, it builds and checks the plan. The panic message starts with `fastcopier.MustPrepare:`.
 - **`Map` takes its type parameters as `[Dst, Src]`,** like `TagsFor` and `RegisterCopier`: replace `Map[User, UserDTO](users)` with `Map[UserDTO](users)`.

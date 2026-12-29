@@ -13,7 +13,7 @@ type mapPlan struct {
 	typed          typedMapFn // native copier for common flat map types
 }
 
-func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *mapPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
 		return nil // copying a map onto itself; the fresh dst map would empty src too
 	}
@@ -42,7 +42,7 @@ func (p *mapPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return nil
 }
 
-func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) {
+func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *copyCtx) (err error) {
 	var kBuf, vBuf reflect.Value
 	if p.keyBuf != nil && src.Len() > 0 {
 		var h int
@@ -126,7 +126,7 @@ func pointerShaped(t reflect.Type) bool {
 	return false
 }
 
-func (p *mapPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+func (p *mapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	srcKey, srcVal := srcType.Key(), srcType.Elem()
 
 	if dstType == srcType && ctx.plainFlat(srcKey) && ctx.plainFlat(srcVal) {
@@ -153,7 +153,7 @@ type mapEntryPlan struct {
 }
 
 // newMapEntryPlan returns nil when src can go into the map as it is.
-func newMapEntryPlan(ctx *Context, dstType, srcType reflect.Type) (*mapEntryPlan, error) {
+func newMapEntryPlan(ctx *copyCtx, dstType, srcType reflect.Type) (*mapEntryPlan, error) {
 	cp, err := resolvePlan(ctx, dstType, srcType)
 	if err != nil || cp == plan(defaultAssignPlan) {
 		return nil, err
@@ -161,23 +161,23 @@ func newMapEntryPlan(ctx *Context, dstType, srcType reflect.Type) (*mapEntryPlan
 	return &mapEntryPlan{dstType: dstType, elem: cp}, nil
 }
 
-func (e *mapEntryPlan) copy(src reflect.Value, ctx *Context) (reflect.Value, error) {
+func (e *mapEntryPlan) copy(src reflect.Value, ctx *copyCtx) (reflect.Value, error) {
 	dst := reflect.New(e.dstType).Elem()
 	return dst, ctx.copyDetached(e.elem, dst, src)
 }
 
-// scratchBuf is a map-iteration buffer kept on a pooled Context.
+// scratchBuf is a map-iteration buffer kept on a pooled copyCtx.
 type scratchBuf struct {
 	t    reflect.Type
 	v    reflect.Value
 	busy bool
 }
 
-// maxScratchBufs bounds what a pooled Context retains; a linear scan beats a map at this size.
+// maxScratchBufs bounds what a pooled copyCtx retains; a linear scan beats a map at this size.
 const maxScratchBufs = 16
 
 // takeBuf returns a zeroed addressable value of type t and a handle for giveBuf (-1: not retained).
-func (ctx *Context) takeBuf(t reflect.Type) (reflect.Value, int) {
+func (ctx *copyCtx) takeBuf(t reflect.Type) (reflect.Value, int) {
 	for i := range ctx.bufs {
 		if b := &ctx.bufs[i]; !b.busy && b.t == t {
 			b.busy = true
@@ -192,8 +192,8 @@ func (ctx *Context) takeBuf(t reflect.Type) (reflect.Value, int) {
 	return v, len(ctx.bufs) - 1
 }
 
-// giveBuf zeroes the buffer so the pooled Context does not pin source data, then frees it.
-func (ctx *Context) giveBuf(i int) {
+// giveBuf zeroes the buffer so the pooled copyCtx does not pin source data, then frees it.
+func (ctx *copyCtx) giveBuf(i int) {
 	if i < 0 {
 		return
 	}

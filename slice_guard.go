@@ -109,7 +109,7 @@ type slicePeers struct{ dst, src uint16 }
 
 // guardSlices blocks reuse of every dst array that overlaps another dst slice, any src slice or an array field.
 // It returns the number of dst slices holding capacity; structs beyond guardSlicesMax report 1, as they do not count.
-func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int) {
+func (ctx *copyCtx) guardSlices(p *structPlan, dst, src reflect.Value) (live int) {
 	g := &ctx.guard
 	g.active = true
 	g.root = addrSpan(dst, p.dstSize)
@@ -154,7 +154,7 @@ func (ctx *Context) guardSlices(p *structPlan, dst, src reflect.Value) (live int
 }
 
 // guardAll is guardSlices for structs too large for peer masks: it compares every pair.
-func (ctx *Context) guardAll(p *structPlan, dst, src reflect.Value, srcRoot memSpan) {
+func (ctx *copyCtx) guardAll(p *structPlan, dst, src reflect.Value, srcRoot memSpan) {
 	dspans, sspans := make([]memSpan, len(p.dstSlices)), make([]memSpan, len(p.srcSlices))
 	for i := range dspans {
 		dspans[i] = p.dstSlices[i].span(dst)
@@ -218,7 +218,7 @@ func sharesSpan(dspans []memSpan, i int, sspans []memSpan) bool {
 
 // covered reports whether the guard already compared dst's array with src's: both headers lie in its root structs.
 // A registered copier may have pointed a header at other memory since, so it ends this.
-func (ctx *Context) covered(dst, src reflect.Value) bool {
+func (ctx *copyCtx) covered(dst, src reflect.Value) bool {
 	g := &ctx.guard
 	return g.src.start != 0 && !ctx.copierRan && src.Kind() == reflect.Slice && dst.CanAddr() && src.CanAddr() &&
 		g.root.holdsAddr(dst.UnsafeAddr()) && g.src.holdsAddr(src.UnsafeAddr())
@@ -290,10 +290,10 @@ func (g *sliceGuard) holds(v reflect.Value) bool {
 	return g.root.start <= v.UnsafeAddr() && v.UnsafeAddr() < g.root.end
 }
 
-func (ctx *Context) unguardSlices() { ctx.guard = sliceGuard{} }
+func (ctx *copyCtx) unguardSlices() { ctx.guard = sliceGuard{} }
 
 // blocked reports whether dst's array was found shared with another slice of this call.
-func (ctx *Context) blocked(dst reflect.Value) bool {
+func (ctx *copyCtx) blocked(dst reflect.Value) bool {
 	g := &ctx.guard
 	if g.n == 0 || g.n > maxBlockedSpans {
 		return g.n != 0
@@ -312,7 +312,7 @@ func (ctx *Context) blocked(dst reflect.Value) bool {
 
 // detachShared gives each blocked slice in v, or every slice when own is set, its own copy of the elements.
 // Slices inside those elements are shared too, so they are copied as well; own maps each slice header to its copy and ends cycles.
-func (ctx *Context) detachShared(v reflect.Value, own map[[2]any]reflect.Value) {
+func (ctx *copyCtx) detachShared(v reflect.Value, own map[[2]any]reflect.Value) {
 	switch v.Kind() { //nolint:exhaustive
 	case reflect.Struct:
 		for i := range v.NumField() {

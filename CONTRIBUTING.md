@@ -33,8 +33,8 @@ go test -cover ./...
 
 ### Adding a plan for a new type pair
 
-1. Implement the unexported `plan` interface (`Copy(dst, src reflect.Value, ctx *Context) error`).
-2. If the plan has nested plans, build them in an `init(ctx *Context, dstType, srcType reflect.Type) error` method.
+1. Implement the unexported `plan` interface (`Copy(dst, src reflect.Value, ctx *copyCtx) error`).
+2. If the plan has nested plans, build them in an `init(ctx *copyCtx, dstType, srcType reflect.Type) error` method.
 3. Return the plan from `newPlan` in `engine.go`, which picks a plan by the kinds of the two types.
 4. Add the plan to `inspector.root` in `inspect.go`, and to `inspector.nested` if it has inner plans, so that `Inspect` shows it.
 

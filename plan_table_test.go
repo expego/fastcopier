@@ -102,7 +102,7 @@ func TestPlanTable_RegistrationWinsAfterCaching(t *testing.T) {
 // ptHookPlan is a registered plan that runs hook when the copy around it reaches it.
 type ptHookPlan struct{ hook func() }
 
-func (p ptHookPlan) Copy(_, _ reflect.Value, _ *Context) error { p.hook(); return nil }
+func (p ptHookPlan) Copy(_, _ reflect.Value, _ *copyCtx) error { p.hook(); return nil }
 
 func TestPlanTable_RegistrationDuringCopy(t *testing.T) {
 	type hooked struct{ V int }

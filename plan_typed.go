@@ -9,7 +9,7 @@ import (
 type typedMapFn func(dst, src reflect.Value) bool
 
 // typedSliceFn copies src into dst with native make/copy; false means the caller must use the generic path.
-type typedSliceFn func(dst, src reflect.Value, ctx *Context) bool
+type typedSliceFn func(dst, src reflect.Value, ctx *copyCtx) bool
 
 // typedMaps and typedSlices hold the native copiers of common flat types.
 var (
@@ -45,7 +45,7 @@ func typedMap[K comparable, V any](dst, src reflect.Value) bool {
 	return ok
 }
 
-func typedSlice[E any](dst, src reflect.Value, ctx *Context) bool {
+func typedSlice[E any](dst, src reflect.Value, ctx *copyCtx) bool {
 	if !src.CanInterface() || !dst.CanInterface() || !dst.CanAddr() {
 		return false
 	}

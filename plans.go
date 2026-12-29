@@ -6,29 +6,29 @@ import (
 	"reflect"
 )
 
-// plan executes a copy from src to dst using the provided per-call Context.
+// plan executes a copy from src to dst using the provided per-call copyCtx.
 type plan interface {
-	Copy(dst, src reflect.Value, ctx *Context) error
+	Copy(dst, src reflect.Value, ctx *copyCtx) error
 }
 
 // skipPlan is a no-op that silently ignores non-copyable fields.
 type skipPlan struct{}
 
-func (skipPlan) Copy(_, _ reflect.Value, _ *Context) error { return nil }
+func (skipPlan) Copy(_, _ reflect.Value, _ *copyCtx) error { return nil }
 
 var defaultSkipPlan = skipPlan{}
 
 // assignPlan copies src directly to dst (identical types).
 type assignPlan struct{}
 
-func (assignPlan) Copy(dst, src reflect.Value, _ *Context) error { dst.Set(src); return nil }
+func (assignPlan) Copy(dst, src reflect.Value, _ *copyCtx) error { dst.Set(src); return nil }
 
 var defaultAssignPlan = assignPlan{}
 
 // opaquePlan copies a struct whose fields are all unexported (e.g. time.Time) as one value.
 type opaquePlan struct{}
 
-func (opaquePlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (opaquePlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if ctx.skipZeroFields && src.IsZero() {
 		return nil
 	}
@@ -41,7 +41,7 @@ var defaultOpaquePlan = opaquePlan{}
 // convertPlan copies src to dst with a type conversion.
 type convertPlan struct{}
 
-func (convertPlan) Copy(dst, src reflect.Value, _ *Context) error {
+func (convertPlan) Copy(dst, src reflect.Value, _ *copyCtx) error {
 	switch { // Convert allocates its result, so values of one kind are set directly
 	case src.CanInt() && dst.CanInt():
 		dst.SetInt(src.Int())
@@ -64,11 +64,11 @@ var defaultConvertPlan = convertPlan{}
 // chanPlan copies a channel by reference.
 type chanPlan struct{}
 
-func (chanPlan) Copy(dst, src reflect.Value, _ *Context) error { dst.Set(src); return nil }
+func (chanPlan) Copy(dst, src reflect.Value, _ *copyCtx) error { dst.Set(src); return nil }
 
 var defaultChanPlan = chanPlan{}
 
-// maxPathDepth is how many in-progress values a Context tracks linearly before spilling to a map.
+// maxPathDepth is how many in-progress values a copyCtx tracks linearly before spilling to a map.
 const maxPathDepth = 16
 
 // pathKey identifies a pointer, map or slice being copied. The address is not enough, as a value and its first part share one.
@@ -88,7 +88,7 @@ func listKey(v reflect.Value) pathKey {
 }
 
 // enter records key as being copied; callers must pair it with leave. It reports false if key already is, which closes a cycle.
-func (ctx *Context) enter(key pathKey) bool {
+func (ctx *copyCtx) enter(key pathKey) bool {
 	if ctx.onPath(key) || ctx.skipZeroFields && ctx.runaway() {
 		return false
 	}
@@ -104,7 +104,7 @@ func (ctx *Context) enter(key pathKey) bool {
 	return true
 }
 
-func (ctx *Context) onPath(key pathKey) bool {
+func (ctx *copyCtx) onPath(key pathKey) bool {
 	for i := range ctx.path[:ctx.depth] {
 		if ctx.path[i] == key {
 			return true
@@ -118,7 +118,7 @@ func (ctx *Context) onPath(key pathKey) bool {
 }
 
 // leave undoes enter; key is on the stack top or, past maxPathDepth, in the map.
-func (ctx *Context) leave(key pathKey) {
+func (ctx *copyCtx) leave(key pathKey) {
 	if ctx.depth > 0 && ctx.path[ctx.depth-1] == key {
 		ctx.depth--
 		return
@@ -127,10 +127,10 @@ func (ctx *Context) leave(key pathKey) {
 }
 
 // mark returns the path length, to unwind to.
-func (ctx *Context) mark() int { return ctx.depth + len(ctx.deepPath) }
+func (ctx *copyCtx) mark() int { return ctx.depth + len(ctx.deepPath) }
 
 // unwind drops the entries added since mark after an error that does not end the call.
-func (ctx *Context) unwind(mark int) {
+func (ctx *copyCtx) unwind(mark int) {
 	ctx.depth = min(mark, maxPathDepth)
 	for key, i := range ctx.deepPath {
 		if i >= mark-ctx.depth {
@@ -140,7 +140,7 @@ func (ctx *Context) unwind(mark int) {
 }
 
 // cycleError returns the error for the cycle that key closes, or nil if the caller's policy is to skip it.
-func (ctx *Context) cycleError(key pathKey) error {
+func (ctx *copyCtx) cycleError(key pathKey) error {
 	switch {
 	case ctx.watch.endless: // cutting would go on for as long as src grows
 		return fmt.Errorf("%w: Merge adds to its own source, which shares memory with the destination", ErrCircularReference)
@@ -153,7 +153,7 @@ func (ctx *Context) cycleError(key pathKey) error {
 }
 
 // cut ends the copy of a value that closes a cycle: dst becomes zero, or the copy fails.
-func (ctx *Context) cut(key pathKey, dst reflect.Value) error {
+func (ctx *copyCtx) cut(key pathKey, dst reflect.Value) error {
 	err := ctx.cycleError(key)
 	if err == nil {
 		dst.SetZero()
@@ -175,7 +175,7 @@ type memoCopy struct {
 }
 
 // remember records the dst copy of a src pointee for the rest of this call.
-func (ctx *Context) remember(key memoKey, dst reflect.Value) {
+func (ctx *copyCtx) remember(key memoKey, dst reflect.Value) {
 	if ctx.memo == nil {
 		ctx.memo = make(map[memoKey]memoCopy, 8)
 	}
@@ -183,7 +183,7 @@ func (ctx *Context) remember(key memoKey, dst reflect.Value) {
 }
 
 // forget drops all but the first n copies after an error that does not end the call, as the later ones can lead to a half-built one.
-func (ctx *Context) forget(n int) {
+func (ctx *copyCtx) forget(n int) {
 	if len(ctx.memo) > n {
 		maps.DeleteFunc(ctx.memo, func(_ memoKey, c memoCopy) bool { return c.n >= n })
 	}
@@ -197,7 +197,7 @@ type ptrPlan struct {
 	track bool        // the pointee can lead back to this pointer
 }
 
-func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if p.share {
 		return p.copyShared(dst, src, ctx)
 	}
@@ -237,7 +237,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 // copyShared records the dst pointee before recursing so a cycle closes on the in-progress copy.
-func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
+func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *copyCtx) error {
 	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
 		return nil // copying a pointer onto itself; keeping it also keeps sharing with sibling fields
 	}
@@ -259,7 +259,7 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *Context) error {
 	return nil
 }
 
-func (p *ptrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+func (p *ptrPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	p.share = ctx.sharing()
 	p.track = !isFlatType(srcType.Elem())
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem())
@@ -274,7 +274,7 @@ type derefPlan struct {
 	endless bool // src never ends in a value, as in type P *P, and elem leads back to this plan
 }
 
-func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *derefPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if src.IsNil() {
 		dst.SetZero()
 		return nil
@@ -290,7 +290,7 @@ func (p *derefPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return p.elem.Copy(dst, src, ctx)
 }
 
-func (p *derefPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+func (p *derefPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	p.track = !isFlatType(srcType.Elem())
 	p.endless = onlyPointers(srcType)
 	p.elem, err = resolvePlan(ctx, dstType, srcType.Elem())
@@ -302,7 +302,7 @@ type addrPlan struct {
 	elem plan
 }
 
-func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *addrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	// A map that closes a cycle is cut here, so that dst gets nil and not a pointer to an empty value.
 	if src.Kind() == reflect.Map && ctx.circularRef == CircularRefSkip && ctx.onPath(listKey(src)) {
 		dst.SetZero()
@@ -322,7 +322,7 @@ func (p *addrPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	return nil
 }
 
-func (p *addrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error) {
+func (p *addrPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType)
 	return
 }
@@ -330,11 +330,11 @@ func (p *addrPlan) init(ctx *Context, dstType, srcType reflect.Type) (err error)
 // deferredPlan stands in for a plan that is still being built when a type refers back to itself.
 type deferredPlan struct{ plan plan }
 
-func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *deferredPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	return p.plan.Copy(dst, src, ctx)
 }
 
-func (p *deferredPlan) copyFresh(dst, src reflect.Value, ctx *Context) error {
+func (p *deferredPlan) copyFresh(dst, src reflect.Value, ctx *copyCtx) error {
 	return copyPlanFresh(p.plan, dst, src, ctx)
 }
 
@@ -347,7 +347,7 @@ func realPlan(p plan) plan {
 }
 
 // copyPlanFresh runs p on a zero dst, using its fresh-dst path when it has one.
-func copyPlanFresh(p plan, dst, src reflect.Value, ctx *Context) error {
+func copyPlanFresh(p plan, dst, src reflect.Value, ctx *copyCtx) error {
 	if fc, ok := p.(freshCopier); ok {
 		return fc.copyFresh(dst, src, ctx)
 	}
@@ -355,7 +355,7 @@ func copyPlanFresh(p plan, dst, src reflect.Value, ctx *Context) error {
 }
 
 // mergeInto runs p on an old dst pointee, which src may reach even if the pointer to it lies in new memory.
-func (ctx *Context) mergeInto(p plan, dst, src reflect.Value) error {
+func (ctx *copyCtx) mergeInto(p plan, dst, src reflect.Value) error {
 	outer := ctx.detached
 	ctx.detached = false
 	err := p.Copy(dst, src, ctx)
@@ -364,7 +364,7 @@ func (ctx *Context) mergeInto(p plan, dst, src reflect.Value) error {
 }
 
 // copyDetached runs p on a zero dst that is linked into the caller's dst only after it returns.
-func (ctx *Context) copyDetached(p plan, dst, src reflect.Value) error {
+func (ctx *copyCtx) copyDetached(p plan, dst, src reflect.Value) error {
 	outer := ctx.detached
 	ctx.detached = true
 	err := copyPlanFresh(p, dst, src, ctx)
@@ -383,7 +383,7 @@ func unwrapIface(v reflect.Value) reflect.Value {
 // ifaceSrcPlan copies from an interface src to a concrete dst.
 type ifaceSrcPlan struct{}
 
-func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if src = unwrapIface(src); !src.IsValid() {
 		dst.SetZero()
 		return nil
@@ -400,7 +400,7 @@ type ifaceDstPlan struct {
 	check bool // src is an interface type whose values may not implement dst's
 }
 
-func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
+func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
 		return nil // copying an interface onto itself; replacing its value would break sharing with sibling fields
 	}

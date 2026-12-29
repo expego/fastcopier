@@ -34,7 +34,7 @@ func (w *mergeWatch) note(v reflect.Value) {
 }
 
 // runaway counts one value entered by a Merge and reports whether src grows without end.
-func (ctx *Context) runaway() bool {
+func (ctx *copyCtx) runaway() bool {
 	w := &ctx.watch
 	w.steps++
 	if depth := ctx.mark(); w.steps >= w.maxSteps || depth >= w.maxDepth {
