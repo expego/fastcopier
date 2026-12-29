@@ -3,9 +3,10 @@ package fastcopier
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
-// nzTagged and nzPlain are twins: the tag on one must equal the option on the other.
+// nzTagged and nzPlain are twins: the tag on one must equal the option on the other, pointers to structs aside.
 type nzTagged[T any] struct {
 	F T `fastcopier:",nilonzero"`
 	N int
@@ -78,10 +79,8 @@ func nzParity[T any](zero, full T) func(*testing.T) {
 }
 
 func TestWithNilOnZero_MatchesTag(t *testing.T) {
-	type in struct{ P *int }
 	zero, one := 0, 1
 	t.Run("pointer", nzParity(&zero, &one))
-	t.Run("pointer to struct", nzParity(&in{}, &in{&one}))
 	t.Run("interface", nzParity[any](0, 1))
 	t.Run("slice", nzParity([]int{}, []int{1}))
 	t.Run("slice of pointers", nzParity([]*int{}, []*int{&zero}))
@@ -125,9 +124,9 @@ func TestWithNilOnZero(t *testing.T) {
 			got, err := Clone(holder{Deep: []*nzKinds{&empty, nil}, Items: [1]nzKinds{empty}, u: 2}, on)
 			return got, err
 		}, holder{Deep: []*nzKinds{{}, nil}, u: 2}, nil},
-		{"nil fields leave a zero struct, which nils its pointer", func() (any, error) {
+		{"nil fields leave a zero struct, which keeps its pointer", func() (any, error) {
 			return copyOnto(outer{}, outer{&in{&zero}}, on)
-		}, outer{}, nil},
+		}, outer{&in{}}, nil},
 		{"onto a dst with arrays to reuse", func() (any, error) {
 			return copyOnto(full(), empty, on)
 		}, nzKinds{}, nil},
@@ -136,7 +135,7 @@ func TestWithNilOnZero(t *testing.T) {
 		}, nzKinds{P: &zero}, nil},
 		{"after a registered copier", func() (any, error) {
 			return copyOnto(struct{ P *nzCopied }{}, struct{ P *nzCopied }{&nzCopied{1}}, on)
-		}, struct{ P *nzCopied }{}, nil},
+		}, struct{ P *nzCopied }{&nzCopied{}}, nil},
 		{"map to struct", func() (any, error) {
 			return copyOnto(full(), map[string]any{"P": &zero, "S": []int{}, "A": 0}, on)
 		}, nzKinds{}, nil},
@@ -157,6 +156,60 @@ func TestWithNilOnZero(t *testing.T) {
 			}
 			return n > 0 && plans.Load().n == n, err
 		}, true, nil},
+	})
+}
+
+type nzBox struct {
+	P *int
+	N int
+}
+
+type nzStructs struct {
+	P, NilP   *nzBox
+	PP, NilPP **nzBox
+	A, V, AN  any
+	Deep      *struct{ In *nzBox }
+	T         *time.Time
+	Arr       *[1]int
+	Empty     *struct{}
+	Keep      *nzBox `fastcopier:",keepzero"`
+	Tag       *nzBox `fastcopier:",nilonzero"`
+}
+
+func TestWithNilOnZero_KeepsStructs(t *testing.T) {
+	on, zero := WithNilOnZero(true), 0
+	box := func() *nzBox { return &nzBox{P: &zero} }
+	pbox, nilBox, empty := box(), (*nzBox)(nil), &nzBox{}
+	src := nzStructs{
+		P: box(), PP: &pbox, NilPP: &nilBox, A: box(), V: *box(), AN: nilBox,
+		Deep: &struct{ In *nzBox }{box()},
+		T:    &time.Time{}, Arr: &[1]int{}, Empty: &struct{}{}, Keep: box(), Tag: box(),
+	}
+	want := nzStructs{
+		P: &nzBox{}, PP: &empty, A: &nzBox{}, V: nzBox{},
+		Deep: &struct{ In *nzBox }{&nzBox{}}, Keep: &nzBox{},
+	}
+	asMap := map[string]any{}
+	for i, v := 0, reflect.ValueOf(src); i < v.NumField(); i++ {
+		asMap[v.Type().Field(i).Name] = v.Field(i).Interface()
+	}
+	type out struct{ P *nzBox }
+	type in struct {
+		P *nzBox
+		X int
+	}
+	tagged := WithFieldTags(TagsFor[out, in](map[string]string{"P": ",nilonzero"}))
+	type num *int
+	RegisterCopier(func(dst *num, _ *num) error { *dst = new(int); return nil })
+	runRegCases(t, []regCase{
+		{"copy", func() (any, error) { return copyOnto(nzStructs{}, src, on) }, want, nil},
+		{"clone", func() (any, error) { return Clone(src, on) }, want, nil},
+		{"merge", func() (any, error) { return mergeInto(nzStructs{}, src, on) }, want, nil},
+		{"map to struct", func() (any, error) { return copyOnto(nzStructs{}, asMap, on) }, want, nil},
+		{"WithFieldTags", func() (any, error) { return copyOnto(out{}, in{P: box()}, on, tagged) }, out{}, nil},
+		{"copier result", func() (any, error) {
+			return copyOnto(struct{ N num }{}, struct{ N num }{&zero}, on)
+		}, struct{ N num }{}, nil},
 	})
 }
 

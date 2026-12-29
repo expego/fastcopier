@@ -136,6 +136,10 @@ func oTwin(t reflect.Type, virtual, nilZero bool) reflect.Type {
 				v = ",keepzero"
 			}
 		}
+		// The option spares pointers to structs; no fuzz type chains pointers or puts a struct in an interface.
+		if f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct {
+			return v
+		}
 		switch f.Type.Kind() { //nolint:exhaustive
 		case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 			if nilZero && !keep && !strings.HasSuffix(v, ",nilonzero") {

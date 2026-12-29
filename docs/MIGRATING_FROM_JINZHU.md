@@ -160,7 +160,8 @@ err := fastcopier.Copy(&out, &user, userTags, fastcopier.WithNilOnZero(true))
 ```
 
 - The keys are Go field names declared directly in the `dst` type, and the tags apply only to copies from that `src` type.
-- `WithNilOnZero(true)` sets `dst` pointer, interface, slice and map fields to nil when the copied value is zero or empty, also a pointer to `0`, `false` or `""`.
+- `WithNilOnZero(true)` sets `dst` pointer, interface, slice and map fields to nil when the copied value is zero or empty, also a pointer to `0`, `false` or `""`. It keeps a pointer to a struct with settable fields, even a zero one, which the `,nilonzero` tag would nil.
+- The result of a registered copier is judged by the same rule.
 - `,keepzero` excludes one field from `WithNilOnZero`.
 
 The limits are in [Struct tags](../README.md#struct-tags).

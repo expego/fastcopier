@@ -404,20 +404,34 @@ func mayCallCopier(p plan) bool {
 
 // makeFieldPlan builds the copy step for one field pair; callers have already applied the skip and required tags.
 func (ctx *Context) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
+	nils, keepStructs := ctx.nilsOnZero(dm)
 	return &fieldPlan{
-		elem:         cp,
-		dstIndex:     dm.index,
-		dstNilOnZero: ctx.nilsOnZero(dm),
-		srcIndex:     sm.index,
-		srcKey:       sm.key,
-		dstKey:       dm.key,
+		elem:           cp,
+		dstIndex:       dm.index,
+		dstNilOnZero:   nils,
+		dstKeepStructs: keepStructs,
+		srcIndex:       sm.index,
+		srcKey:         sm.key,
+		dstKey:         dm.key,
 	}
 }
 
-// nilsOnZero reports whether dm's field becomes nil when its copied value is zero or empty.
-func (ctx *Context) nilsOnZero(dm *fieldMeta) bool {
-	return dm.nilOnZero || ctx.nilOnZero && !dm.keepZero && nillableKinds&(1<<dm.field.Type.Kind()) != 0
+// nilsOnZero reports whether dm's field can become nil when its copied value is zero or empty.
+// keepStructs is set where only the option asks for it, as that spares pointers to structs.
+func (ctx *Context) nilsOnZero(dm *fieldMeta) (nils, keepStructs bool) {
+	if dm.nilOnZero {
+		return true, false
+	}
+	t := dm.field.Type
+	if !ctx.nilOnZero || dm.keepZero || nillableKinds&(1<<t.Kind()) == 0 {
+		return false, false
+	}
+	// A pointer straight to a struct is never nil'ed, so it needs no check during the copy.
+	return t.Kind() != reflect.Pointer || !hasSettableFields(t.Elem()), true
 }
+
+// hasSettableFields reports whether t is a struct that is more than one opaque value.
+func hasSettableFields(t reflect.Type) bool { return t.Kind() == reflect.Struct && hasSettableField(t) }
 
 // fieldPlan copies a single src field to a dst field within their parent structs.
 type fieldPlan struct {
@@ -425,6 +439,7 @@ type fieldPlan struct {
 	nested         *structPlan // by-value struct field a whole Set already copied; only its references need fixing
 	dstIndex       []int
 	dstNilOnZero   bool
+	dstKeepStructs bool
 	byValue        bool // dst is a struct or array field
 	srcIndex       []int
 	srcKey, dstKey string // tag-resolved keys, for Inspect
@@ -470,7 +485,7 @@ func (p *fieldPlan) store(dst, src reflect.Value, ctx *Context) error {
 	}
 
 	if p.dstNilOnZero {
-		nilOnZeroValue(dst)
+		nilOnZeroValue(dst, p.dstKeepStructs)
 	}
 	return nil
 }

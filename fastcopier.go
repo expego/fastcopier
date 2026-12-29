@@ -55,7 +55,7 @@ type Context struct {
 	// fieldTags, when non-nil, holds the virtual tags of WithFieldTags and the plans built with them.
 	fieldTags *fieldTagSet
 
-	// nilOnZero tags every nillable dst field ",nilonzero".
+	// nilOnZero nils empty nillable dst fields; unlike the ",nilonzero" tag it keeps pointers to structs.
 	nilOnZero bool
 
 	// fieldMask, when non-nil, names the keys (after tag resolution) copied in the outermost struct.
@@ -122,7 +122,7 @@ func WithPreserveSharing(flag bool) Option {
 	return func(ctx *Context) { ctx.preserveSharing = flag }
 }
 
-// WithNilOnZero treats every nillable dst struct field as tagged ",nilonzero", so a pointer to a meaningful zero also becomes nil, unless the field is tagged ",keepzero".
+// WithNilOnZero sets dst struct fields holding an empty scalar, slice or map to nil, keeping pointers to structs with settable fields and fields tagged ",keepzero".
 func WithNilOnZero(flag bool) Option {
 	return func(ctx *Context) { ctx.nilOnZero = flag }
 }
