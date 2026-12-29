@@ -109,7 +109,7 @@ A pointer that src and dst only share is not a hit, because the call did not mak
 
 A dst slice with enough capacity is resized in place, unless `reusable` says no: its array overlaps src's array, or `ctx.blocked` finds it shared.
 A struct with dst slices runs `guardSlices` once, at the outermost struct. It blocks every dst array that overlaps another dst slice, any src slice, or the dst or src struct itself (slices of an array field).
-A map to struct copy runs it too and then compares dst's arrays with the slices that are the map's values (`guardValues`). Structs in those values add their own guard.
+A map to struct copy runs it too, but does not compare dst's arrays with the map's values. Structs in those values add their own guard.
 It compares only pairs whose element types can share an array without `unsafe` (`canShare`): convertible slice types, or one type holding by value an array of the other (`[]int` into `Items[0].Arr`).
 Sharing built with `unsafe` across other element types (a `[]byte` over a `[]uint32`) is therefore not detected.
 `reusable` skips its own overlap check when both headers lie in the guarded dst and src structs, which must not overlap: the guard already compared them, and a header only keeps its array or gets a new one.

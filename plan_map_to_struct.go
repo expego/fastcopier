@@ -36,9 +36,7 @@ func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 		return p.copyFields(dst, src, ctx)
 	}
 	outer := ctx.guard
-	if ctx.guardSlices(&p.lists, dst, src) > 0 && p.track {
-		ctx.guardValues(&p.lists, dst, src)
-	}
+	ctx.guardSlices(&p.lists, dst, src)
 	if ctx.guard.n == 0 {
 		ctx.guard = sliceGuard{} // structs in the values guard themselves
 	}
