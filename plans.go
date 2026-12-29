@@ -362,7 +362,7 @@ func (p *ifaceSrcPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	}
 	plan, err := resolvePlan(ctx, dst.Type(), src.Type())
 	if err != nil {
-		return err
+		return ctx.own(err)
 	}
 	return plan.Copy(dst, src, ctx)
 }
@@ -383,12 +383,12 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 	srcType := src.Type()
 	if p.check && !srcType.AssignableTo(dst.Type()) {
 		_, err := nonCopyable(ctx, dst.Type(), srcType)
-		return err
+		return ctx.own(err)
 	}
 	cloned := reflect.New(srcType).Elem()
 	plan, err := resolvePlan(ctx, srcType, srcType)
 	if err != nil {
-		return err
+		return ctx.own(err)
 	}
 	if err = ctx.copyDetached(plan, cloned, src); err != nil {
 		return err

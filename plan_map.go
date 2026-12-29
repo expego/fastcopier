@@ -63,7 +63,7 @@ func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *Context) (err error) 
 			}
 			if p.checkKey && !k.Comparable() {
 				if _, err = nonCopyable(ctx, k.Type(), src.Type().Key()); err != nil {
-					return err
+					return ctx.own(err)
 				}
 				continue
 			}

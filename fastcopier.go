@@ -82,6 +82,9 @@ type Context struct {
 
 	guard sliceGuard
 
+	// pathErr is the engine's last CopyError of this call, the only one whose path may grow.
+	pathErr *CopyError
+
 	// copierRan is set once a registered copier ran in this call: it can repoint slice headers the guard checked.
 	copierRan bool
 
@@ -240,6 +243,7 @@ func (ctx *Context) reset() {
 	ctx.flags = 0
 	ctx.detached = false
 	ctx.copierRan = false
+	ctx.pathErr = nil
 	ctx.defTag = ""
 	ctx.building = false // only left set if a build panicked
 	if len(ctx.built) > 0 {

@@ -1,7 +1,6 @@
 package fastcopier
 
 import (
-	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -85,7 +84,7 @@ func (p *structPlan) fixup(dst, src reflect.Value, ctx *Context) error {
 			err = fp.Copy(dst, src, ctx)
 		}
 		if err != nil {
-			return err
+			return ctx.atField(err, dst, src, fp)
 		}
 	}
 	return nil
@@ -105,7 +104,7 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 		}
 		for _, fp := range p.deepFields {
 			if err := fp.Copy(dst, src, ctx); err != nil {
-				return err
+				return ctx.atField(err, dst, src, fp)
 			}
 		}
 		return nil
@@ -113,7 +112,7 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *Context) error {
 
 	for _, fp := range p.fields {
 		if err := fp.Copy(dst, src, ctx); err != nil {
-			return err
+			return ctx.atField(err, dst, src, fp)
 		}
 	}
 	return nil
@@ -375,11 +374,7 @@ func (p *structPlan) buildFieldPlan(ctx *Context, dstStructType, srcStructType r
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)
 	if err != nil {
-		// Keep only the sentinel of a nested CopyError; this level adds its own field context.
-		if ce, ok := errors.AsType[*CopyError](err); ok {
-			err = ce.Err
-		}
-		return nil, newFieldCopyError(err, srcStructType, dstStructType, sf.Name, df.Name)
+		return nil, fieldError(err, srcStructType, dstStructType, sf.Name, df.Name)
 	}
 	if ctx.IgnoreNonCopyableTypes && (sm.required || dm.required) {
 		if _, isSkip := cp.(skipPlan); isSkip {

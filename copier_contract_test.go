@@ -158,7 +158,7 @@ func TestCopyError_Message(t *testing.T) {
 		{Copy(new(int), "x"), "type is not copyable: string -> int", ErrTypeNonCopyable},
 		{Copy(&Dst{}, &Src{}), `type is not copyable: fastcopier.Src -> fastcopier.Dst (field "V")`, ErrTypeNonCopyable},
 		{Copy(&struct{ In Dst }{}, &struct{ In Src }{}),
-			`type is not copyable: struct { In fastcopier.Src } -> struct { In fastcopier.Dst } (field "In")`, ErrTypeNonCopyable},
+			`type is not copyable: struct { In fastcopier.Src } -> struct { In fastcopier.Dst } (field "In.V")`, ErrTypeNonCopyable},
 		{&CopyError{Err: ErrTypeNonCopyable, SrcType: "A", DstType: "B", DstField: "F"}, `type is not copyable: A -> B (field "F")`, ErrTypeNonCopyable},
 		{Copy(&Req{}, &struct{}{}), "field requires copying: struct field 'fastcopier.Req[V]' requires copying", ErrFieldRequireCopying},
 		{Copy(&SelfNode{}, ring), "circular reference detected: pointer cycle", ErrCircularReference},
@@ -174,6 +174,111 @@ func TestCopyError_Message(t *testing.T) {
 	}
 	if dst, err := Map[Src, Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
 		t.Errorf("Map: got %v, %v", dst, err)
+	}
+}
+
+type pathLeaf struct{ Note struct{ Str string } }
+type pathLeafV struct{ Note *string }
+
+func TestCopyError_Path(t *testing.T) {
+	type mid struct{ Leaf pathLeaf }
+	type midV struct{ Leaf *pathLeafV }
+	type top struct{ Items []mid }
+	type topV struct{ Items []*midV }
+	type anyElem struct{ V any }
+	type strElem struct{ V *string }
+	type boxed struct{ Items []anyElem }
+	type boxedV struct{ Items []strElem }
+	type ch struct{ C chan int }
+	type ren struct {
+		A pathLeaf `fastcopier:"x"`
+	}
+	type renV struct {
+		B struct {
+			Memo *string `fastcopier:"Note"`
+		} `fastcopier:"x"`
+	}
+	type ring struct {
+		Next *ring
+		V    any
+	}
+	type ringV struct {
+		Next *ringV
+		V    *string
+	}
+	type req struct {
+		X string `fastcopier:",required"`
+	}
+	type memo struct{ Memo *string }
+	tags := WithFieldTags(TagsFor[memo, pathLeaf](map[string]string{"Memo": "Note"}))
+	nested := top{[]mid{{}}}
+	for name, tt := range map[string]struct {
+		dst, src           any
+		opts               []Option
+		srcField, dstField string
+	}{
+		"nested":            {&struct{ In pathLeafV }{}, &struct{ In pathLeaf }{}, nil, "In.Note", "In.Note"},
+		"slice, pointer":    {&topV{}, &nested, nil, "Items.Leaf.Note", "Items.Leaf.Note"},
+		"map value":         {&struct{ M map[string]pathLeafV }{}, &struct{ M map[string]pathLeaf }{}, nil, "M.Note", "M.Note"},
+		"embedded":          {&struct{ In struct{ pathLeafV } }{}, &struct{ In struct{ pathLeaf } }{}, nil, "In.Note", "In.Note"},
+		"renamed":           {&renV{}, &ren{}, nil, "A.Note", "B.Memo"},
+		"field tags":        {&struct{ In memo }{}, &struct{ In pathLeaf }{}, []Option{tags}, "In.Note", "In.Memo"},
+		"interface src":     {&boxedV{}, &boxed{[]anyElem{{1.5}}}, nil, "Items.V", "Items.V"},
+		"interface dst":     {&struct{ In struct{ V error } }{}, &struct{ In anyElem }{anyElem{1}}, nil, "In.V", "In.V"},
+		"recursive":         {&ringV{}, &ring{Next: &ring{Next: &ring{V: 1.5}}}, nil, "Next.Next.V", "Next.Next.V"},
+		"struct to map":     {&struct{ In map[string]string }{}, &struct{ In ch }{}, nil, "In.C", "In.C"},
+		"struct to map run": {&struct{ In map[string]*string }{}, &struct{ In anyElem }{anyElem{1.5}}, nil, "In.V", "In.V"},
+		"map to struct":     {&struct{ In req }{}, &struct{ In map[string]chan int }{map[string]chan int{"X": nil}}, nil, "In.X", "In.X"},
+		"map to struct run": {&struct{ In req }{}, &struct{ In map[string]any }{map[string]any{"X": 1.5}}, nil, "In.X", "In.X"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 2 {
+				err := Copy(tt.dst, tt.src, tt.opts...)
+				ce, ok := errors.AsType[*CopyError](err)
+				if !ok || ce.SrcField != tt.srcField || ce.DstField != tt.dstField {
+					t.Fatalf("got %v (%+v), want fields %s, %s", err, ce, tt.srcField, tt.dstField)
+				}
+				wantSrc, wantDst := reflect.TypeOf(tt.src).Elem().String(), reflect.TypeOf(tt.dst).Elem().String()
+				if ce.SrcType != wantSrc || ce.DstType != wantDst {
+					t.Fatalf("got types %s -> %s, want %s -> %s", ce.SrcType, ce.DstType, wantSrc, wantDst)
+				}
+			}
+		})
+	}
+}
+
+type pathTop struct{ Items []struct{ Leaf pathLeaf } }
+
+func TestCopyError_PathFromPlanBuild(t *testing.T) {
+	type dst struct{ Items []struct{ Leaf pathLeafV } }
+	_, err := Inspect(&dst{}, &pathTop{})
+	want := `type is not copyable: fastcopier.pathTop -> fastcopier.dst (field "Items.Leaf.Note")`
+	if err == nil || err.Error() != want {
+		t.Errorf("Inspect: got %v, want %s", err, want)
+	}
+	defer func() {
+		if r := recover(); r != "fastcopier.MustRegister: "+want {
+			t.Errorf("MustRegister: got %v", r)
+		}
+	}()
+	MustRegister(&dst{}, &pathTop{})
+}
+
+func TestCopyError_FromCopierIsUnchanged(t *testing.T) {
+	type src struct{ N int }
+	type dst struct{ N int }
+	var own error
+	RegisterCopier(func(*dst, *src) error {
+		own = Copy(&pathLeafV{}, &pathLeaf{})
+		return own
+	})
+	for name, err := range map[string]error{
+		"field":     Copy(&struct{ In dst }{}, &struct{ In src }{}),
+		"interface": Copy(&struct{ In []dst }{}, &struct{ In any }{[]src{{}}}),
+	} {
+		if ce, ok := err.(*CopyError); !ok || ce.SrcField != "Note" {
+			t.Errorf("%s: got %v, want the copier's own error", name, err)
+		}
 	}
 }
 
