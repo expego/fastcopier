@@ -24,6 +24,9 @@ type mergeWatch struct {
 
 // note remembers a pointee made by a Merge, which src can only reach by growing.
 func (w *mergeWatch) note(v reflect.Value) {
+	if v.Type().Elem().Size() == 0 {
+		return // all zero-size values share one address, also those in src
+	}
 	if w.copies < keepMade || w.copies%64 == 0 {
 		w.made = append(w.made, pointerKey(v))
 	}
@@ -60,6 +63,8 @@ func graphOf(v reflect.Value, visits int) map[pathKey]bool {
 		graph[key] = true
 		return len(graph) > n
 	}
+	// Lists of two types can share an array, and only one of them may export what it holds.
+	list := func(v reflect.Value) pathKey { return pathKey{v.Pointer(), typePtr(v.Type()), v.Len()} }
 	for todo := []reflect.Value{v}; len(todo) > 0 && visits > 0; visits-- {
 		v, todo = todo[0], todo[1:]
 		switch v.Kind() { //nolint:exhaustive
@@ -75,14 +80,14 @@ func graphOf(v reflect.Value, visits int) map[pathKey]bool {
 				}
 			}
 		case reflect.Slice, reflect.Array:
-			if isFlatType(v.Type().Elem()) || v.Kind() == reflect.Slice && !isNew(listKey(v)) {
+			if isFlatType(v.Type().Elem()) || v.Kind() == reflect.Slice && !isNew(list(v)) {
 				continue
 			}
 			for i := range min(v.Len(), visits) {
 				todo = append(todo, v.Index(i))
 			}
 		case reflect.Map:
-			for it, n := v.MapRange(), 0; n < visits && it.Next() && (n > 0 || isNew(listKey(v))); n++ {
+			for it, n := v.MapRange(), 0; n < visits && it.Next() && (n > 0 || isNew(list(v))); n++ {
 				todo = append(todo, it.Key(), it.Value())
 			}
 		}
