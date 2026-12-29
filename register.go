@@ -52,6 +52,9 @@ func (p *registeredFuncPlan[Dst, Src]) ctxFree() bool { return true }
 func (p *registeredFuncPlan[Dst, Src]) Copy(dst, src reflect.Value, ctx *Context) error {
 	if ctx != nil {
 		ctx.copierRan = true
+		if ctx.borrowed { // fn may reuse the arrays it finds in dst
+			ctx.detachShared(dst, make(map[[2]any]reflect.Value))
+		}
 	}
 	// dst is addressable: it comes from reflect.ValueOf(dstPtr).Elem().
 	dstPtr := (*Dst)(dst.Addr().UnsafePointer())

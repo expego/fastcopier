@@ -13,7 +13,7 @@ import (
 )
 
 // Recursive types and cycles, checked against gRef, a small model of the README rules.
-// Left out as known limits: Merge between overlapping cyclic graphs, undetected dst sharing.
+// Left out as known limits: Merge between overlapping cyclic graphs, dst sharing between a field and an element.
 
 type GSNode struct {
 	ID    int
@@ -363,8 +363,32 @@ func (c gCase) build() (*GSNode, any, map[string]int) {
 	}
 	if c.prefill {
 		(&gRef{}).copy(reflect.ValueOf(dst).Elem(), reflect.ValueOf(gBuild(g, false, 2)).Elem())
+		gKnot(g, reflect.ValueOf(dst).Elem())
 	}
 	return src, dst, g.st
+}
+
+// gKnot makes slices of the tree dst share arrays, also with the slice that holds them.
+// Kids are shared only between elements, as sharing between a field and an element is not detected.
+func gKnot(g *fzGen, dst reflect.Value) {
+	nodes := []reflect.Value{dst}
+	if next := dst.FieldByName("Next"); !next.IsNil() {
+		nodes = append(nodes, next.Elem())
+	}
+	roots := len(nodes)
+	for i := 0; i < len(nodes); i++ {
+		for vals, j := nodes[i].FieldByName("Vals"), 0; j < vals.Len(); j++ {
+			nodes = append(nodes, vals.Index(j))
+		}
+	}
+	for range g.n(4) {
+		a, b := g.n(len(nodes)), g.n(len(nodes))
+		nodes[a].FieldByName("Vals").Set(nodes[b].FieldByName("Vals"))
+		if a >= roots && b >= roots {
+			nodes[a].FieldByName("Kids").Set(nodes[b].FieldByName("Kids"))
+		}
+		g.hit("dst-knot")
+	}
 }
 
 func (c gCase) reference(src *GSNode, dst any) *gRef {
@@ -457,5 +481,5 @@ func FuzzDifferentialGraphs(f *testing.F) {
 // TestDifferentialGraphsSweep makes plain go test exercise the recursive shapes deterministically.
 func TestDifferentialGraphsSweep(t *testing.T) {
 	sweep(t, 11, 3000, 40, 200, checkGraphs, "virtual", "nil-on-zero", "merge", "share", "fields", "cycle-error",
-		"cycle-cut", "prefill", "cross", "clone", "back-edge", "slice-cycle", "any-cycle")
+		"cycle-cut", "prefill", "cross", "clone", "back-edge", "slice-cycle", "any-cycle", "dst-knot")
 }

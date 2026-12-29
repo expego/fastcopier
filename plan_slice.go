@@ -13,7 +13,7 @@ type slicePlan struct {
 	fresh    freshCopier   // elem, when it can exploit the zero elements of a freshly allocated array
 	bulkCopy bool          // elements are flat: one reflect.Copy
 	track    bool          // elements can lead back to this slice without a pointer
-	nested   bool          // dst's elements can hold src, so dst always gets a new array
+	nested   bool          // dst's elements can hold src or dst, so dst always gets a new array
 	keep     bool          // the copy can leave parts of dst's elements alone, so a new array starts with them
 	empty    reflect.Value // shared zero-cap non-nil dst slice; avoids a header alloc per empty copy
 	typed    typedSliceFn  // native copier for common flat slice types
@@ -56,12 +56,18 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 		p.resize(dst, src, 0, ctx)
 		return nil
 	}
-	if reusable(dst, src, srcLen, ctx) && (!p.nested || ctx.detached) {
+	if !p.nested && reusable(dst, src, srcLen, ctx) {
 		dst.SetLen(srcLen)
 		return p.copyRange(dst, src, srcLen, ctx)
 	}
 	if !ctx.detached {
 		return p.copyThenLink(dst, src, srcLen, ctx)
+	}
+	if ctx.borrowed && p.keep && dst.Cap() >= srcLen {
+		old := dst.Slice(0, srcLen) // a longer src can bring back elements past len
+		grow(dst, srcLen)
+		reflect.Copy(dst, old)
+		return p.copyRange(dst, src, srcLen, ctx)
 	}
 	grow(dst, srcLen)
 	if p.fresh != nil {
@@ -74,13 +80,13 @@ func (p *slicePlan) copyElems(dst, src reflect.Value, srcLen int, ctx *Context) 
 func (p *slicePlan) copyThenLink(dst, src reflect.Value, n int, ctx *Context) error {
 	tmp, h := ctx.takeBuf(dst.Type()) // a pooled header avoids an allocation
 	defer ctx.giveBuf(h)
-	ctx.detached = true
 	if p.keep && reusable(dst, src, n, ctx) {
 		tmp.Set(dst)
-		ctx.detachShared(tmp, make(map[[2]any]reflect.Value))
+		ctx.borrowed = true
 	}
+	ctx.detached = true
 	err := p.copyElems(tmp, src, n, ctx)
-	ctx.detached = false
+	ctx.detached, ctx.borrowed = false, false
 	if err == nil {
 		dst.Set(tmp)
 	}
@@ -140,7 +146,7 @@ func (p *slicePlan) resize(dst, src reflect.Value, n int, ctx *Context) {
 
 // reusable reports whether dst's array can hold n elements and no other slice of the call shares it.
 func reusable(dst, src reflect.Value, n int, ctx *Context) bool {
-	return dst.Cap() >= n && (ctx.covered(dst, src) || !overlaps(dst, src)) && !ctx.blocked(dst)
+	return dst.Cap() >= n && !ctx.borrowed && (ctx.covered(dst, src) || !overlaps(dst, src)) && !ctx.blocked(dst)
 }
 
 // grow gives dst a new array of n zero elements.
@@ -208,7 +214,7 @@ func (p *slicePlan) init(ctx *Context, dstType, srcType reflect.Type) (err error
 	p.track = needsAggTrack(srcElem)
 	p.keep = ctx.skipZeroFields || dstElem != srcElem
 	for _, t := range heldTypes(dstElem) {
-		p.nested = p.nested || isList(t.Kind()) && t.Elem() == srcElem
+		p.nested = p.nested || isList(t.Kind()) && (t.Elem() == srcElem || t.Elem() == dstElem)
 		p.keep = p.keep || t.Kind() == reflect.Struct && (ctx.fieldMask != nil || typeHasSkipTag(t, ctx.effectiveTagName()))
 	}
 	p.elem, err = resolvePlan(ctx, dstElem, srcElem)

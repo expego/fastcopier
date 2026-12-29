@@ -104,10 +104,12 @@ Sharing built with `unsafe` across other element types (a `[]byte` over a `[]uin
 `reusable` skips its own overlap check when both headers lie in the guarded dst and src structs, which must not overlap: the guard already compared them, and a header only keeps its array or gets a new one.
 A registered copier can repoint headers, so after one runs (`copierRan`) every check is made again.
 Blocked slices get their own array. Past 8 blocked arrays, all are blocked. A struct with slices in array fields and more than 64 slices in total gets copies of all its dst slices.
-If dst elements can hold src's list (`Kids []Node`, flag `nested`), dst always gets a new array, filled before it is linked.
+If dst elements can hold src's or dst's list (`Kids []Node`, flag `nested`), dst always gets a new array, filled before it is linked.
+Where the copy can leave parts of an element alone (`keep`), the new array starts as a shallow copy of the old elements. `ctx.borrowed` is then set, and every slice below gets a new array the same way, level by level.
+So the old arrays are only read, and it does not matter that dst's slices share them or lead back to themselves.
 
 It protects against sharing between slices and array fields of the structs of one call. What the guard misses is listed in [README, edge-case details](README.md#copy-semantics).
-A registered copier cannot see the guard, so `detachShared` first gives shared dst slices their own copy.
+A registered copier cannot see the guard or `borrowed`, so `detachShared` first gives shared or borrowed dst slices their own copy.
 
 ## Fresh and whole-struct copies
 
@@ -128,6 +130,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 
 - No allocation on the hot paths: flat struct and slice copies, `Merge`, `Clone` of flat types, plan lookup.
 - Every flat shortcut respects tags: `typeHasTag` for `Set` and `reflect.Copy`, `typeHasSkipTag` for `assignWhole`, and registered copiers through `plainFlat`.
+- While `ctx.borrowed` is set, no dst array is written: `reusable` says no.
 - Dst is linked only after it is filled, because src may reach dst. See `ptrPlan`, `mapPlan`, `copyThenLink`.
 - Every plan of a build is complete before the first is published, and a stale generation publishes nothing.
 - A new option that changes a plan gets a flag bit in `Context.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new Context field is cleared in `reset`.

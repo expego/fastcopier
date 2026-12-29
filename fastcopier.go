@@ -88,6 +88,9 @@ type Context struct {
 	// detached is set while filling fresh memory not yet linked into dst, which src therefore cannot reach.
 	detached bool
 
+	// borrowed is set while dst elements start as shallow copies of old ones, whose arrays must stay as they are.
+	borrowed bool
+
 	flags uint8
 
 	// defTag and planGen snapshot the plan table's default tag and generation at prepare.
@@ -233,6 +236,7 @@ func (ctx *Context) reset() {
 	ctx.copyBetweenPtrAndValue = true
 	ctx.flags = 0
 	ctx.detached = false
+	ctx.borrowed = false
 	ctx.copierRan = false
 	ctx.pathErr = nil
 	ctx.defTag = ""
