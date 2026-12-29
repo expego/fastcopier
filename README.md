@@ -155,7 +155,7 @@ func main() {
 |--------|--------|
 | `WithSkipZeroFields(true)` | Skip zero-value source fields (what `Merge` does) |
 | `WithPreserveSharing(true)` | Keep shared pointers shared and rebuild pointer cycles |
-| `WithNilOnZero(true)` | Treat every `dst` pointer, interface, slice and map field as tagged `,nilonzero`, except those tagged `,keepzero` |
+| `WithNilOnZero(true)` | Set empty scalars, slices and maps in `dst` pointer, interface, slice and map fields to nil, keeping pointers to structs; `,keepzero` exempts a field |
 | `WithFieldTags(TagsFor[Dst, Src](tags))` | Tag the fields of `Dst` from code, for types you cannot tag; build it once and reuse it |
 | `WithCircularReferencePolicy(CircularRefSkip)` | Zero the back-reference instead of returning an error |
 | `WithCopyBetweenPtrAndValue(false)` | Disallow copies between values and pointers (allowed by default) |
@@ -178,7 +178,14 @@ type Source struct {
 
 Add `,required` to fail when a field cannot be copied. A `WithFields` call that leaves out a `,required` field of the outermost `dst` struct fails too. Add `,nilonzero` to a `dst` pointer, interface, slice or map field to set it to nil when the copied value is zero or empty.
 
-`WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves. A pointer to a meaningful zero (`0`, `false`, `""`) or to a struct with only zero fields also becomes nil; tag that field `,keepzero` to keep it. `,keepzero` covers that field only, not fields of a struct below it, does not cancel an explicit `,nilonzero`, and does nothing without the option. With `WithPreserveSharing`, tag and option can also nil a back-reference to a struct that is not filled yet.
+`WithNilOnZero(true)` does that for every such field, at every depth, but not for slice, array or map elements themselves, and with one difference from the tag: it never nils a pointer to a struct that has settable fields.
+
+- A field that leads to such a struct, through one or more pointers or as the content of an interface, keeps it, even when all its fields are zero. The option still applies to the fields inside. A nil pointer further down the chain still counts as empty.
+- A struct without settable fields, such as `time.Time` or `netip.Addr`, is one value, so a pointer to a zero one becomes nil, as do a pointer to a zero array and a pointer to a meaningful zero (`0`, `false`, `""`); tag such a field `,keepzero` to keep it.
+- The result of a registered copier is judged by the same rule as any other value.
+- `,nilonzero` written on a field still nils a pointer to a zero struct, with or without the option.
+
+ `,keepzero` covers that field only, not fields of a struct below it, does not cancel an explicit `,nilonzero`, and does nothing without the option. With `WithPreserveSharing`, the tag can also nil a back-reference to a struct that is not filled yet.
 
 The default tag key is `fastcopier`, so it does not clash with `jinzhu/copier` tags. To reuse those, call `fastcopier.SetDefaultTagName("copier")` once at startup; see [Migrating from jinzhu/copier](docs/MIGRATING_FROM_JINZHU.md).
 
@@ -332,6 +339,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - Write `Map[UserDTO](users)`: the type parameters are now `[Dst, Src]`, not `[Src, Dst]`.
 - Rename `MustRegister` to `MustPrepare`, and replace `MustRegisterWithFields(dst, src, "Name")` with `MustPrepare(dst, src, WithFields("Name"))`.
 - Drop `WithGlobalCache`.
+- `WithNilOnZero(true)` now keeps a pointer to a zero struct, also inside an interface. Tag a field `,nilonzero` where you relied on it becoming nil; `,keepzero` marks that only kept such a struct can go.
 - Replace a custom option that sets a `Context` field with the matching `With...` function; the fields are unexported.
 
 ### From v0.2
