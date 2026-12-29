@@ -13,7 +13,7 @@ import (
 )
 
 // Recursive types and cycles, checked against gRef, a small model of the README rules.
-// Left out as known limits: Merge between overlapping cyclic graphs, undetected dst sharing, the map[*K]V key panic.
+// Left out as known limits: Merge between overlapping cyclic graphs, undetected dst sharing.
 
 type GSNode struct {
 	ID    int

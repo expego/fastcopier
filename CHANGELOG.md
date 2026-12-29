@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.
 - A nil map now fails a `,required` field like an empty map does.
 - A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry.
+- Copying `map[*K]V` to `map[K]V` no longer panics when an interface in the key holds an empty array of an unhashable type: it returns `ErrTypeNonCopyable`, or skips the entry with `WithIgnoreNonCopyableTypes`. An unhashable key made by a registered copier is treated the same.
 
 ## [0.3.0] - 2026-12-28
 

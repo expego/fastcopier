@@ -40,6 +40,7 @@ func TestCopy_ErrorContract(t *testing.T) {
 	listCycle := &PtrList{L: make([]*PtrList, 1)}
 	listCycle.L[0] = listCycle
 	one := 1
+	unhashable := [0]struct{ F []int }{} // reflect.Value.Comparable says true
 
 	tests := []struct {
 		name string
@@ -78,6 +79,15 @@ func TestCopy_ErrorContract(t *testing.T) {
 		}, ErrCircularReference},
 		{"map to ptr cycle", func() error { type P **P; return Copy(new(P), map[string]int{}) }, ErrTypeNonCopyable},
 		{"unhashable key behind ptr", func() error { return Copy(&map[IfaceSrc]int{}, map[*IfaceSrc]int{{V: []int{1}}: 1}) }, ErrTypeNonCopyable},
+		{"empty array of an unhashable type in a key", func() error { return Copy(&map[IfaceSrc]int{}, map[*IfaceSrc]int{{V: unhashable}: 1}) }, ErrTypeNonCopyable},
+		{"the same below an array, skipped", func() error {
+			return Copy(&map[[1]IfaceSrc]int{}, map[*[1]IfaceSrc]int{{{V: [1]any{unhashable}}}: 1}, WithIgnoreNonCopyableTypes(true))
+		}, nil},
+		{"unhashable key from a copier", func() error {
+			type key struct{ V any }
+			RegisterCopier(func(dst, _ *key) error { dst.V = []int{1}; return nil })
+			return Copy(&map[key]int{}, map[key]int{{}: 1})
+		}, ErrTypeNonCopyable},
 		{"required dst missing", func() error { return Copy(&ReqDst{}, &struct{ Name string }{"x"}) }, ErrFieldRequireCopying},
 		{"required dst skipped as non-copyable", func() error {
 			return Copy(&ReqChanDst{}, &FnSrc{}, WithIgnoreNonCopyableTypes(true))
