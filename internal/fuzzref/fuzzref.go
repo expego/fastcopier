@@ -82,6 +82,7 @@ type Opts struct {
 type ptrKey struct {
 	p uintptr
 	t reflect.Type
+	n int // length of a slice or map, 0 for a pointer
 }
 
 type dumper struct {
@@ -119,12 +120,10 @@ func (d *dumper) val(v reflect.Value) {
 		}
 		fmt.Fprintf(&d.sb, "<%s>", v.Elem().Type())
 		d.val(v.Elem())
-	case reflect.Slice:
-		d.slice(v)
+	case reflect.Slice, reflect.Map:
+		d.aggregate(v)
 	case reflect.Array:
 		d.elems(v, v.Len())
-	case reflect.Map:
-		d.mapv(v)
 	case reflect.Struct:
 		d.structv(v)
 	case reflect.Chan, reflect.Func, reflect.UnsafePointer:
@@ -139,7 +138,7 @@ func (d *dumper) ptr(v reflect.Value) {
 		d.sb.WriteString("nil")
 		return
 	}
-	k := ptrKey{v.Pointer(), v.Type()}
+	k := ptrKey{p: v.Pointer(), t: v.Type()}
 	if d.o.Graph {
 		if i, ok := d.labels[k]; ok {
 			fmt.Fprintf(&d.sb, "@%d", i)
@@ -159,6 +158,24 @@ func (d *dumper) ptr(v reflect.Value) {
 	d.sb.WriteString("&")
 	d.val(v.Elem())
 	delete(d.path, k)
+}
+
+// aggregate marks a slice or map that holds itself, which needs no pointer.
+func (d *dumper) aggregate(v reflect.Value) {
+	if !v.IsNil() {
+		k := ptrKey{v.Pointer(), v.Type(), v.Len()}
+		if d.path[k] {
+			d.sb.WriteString("@cycle")
+			return
+		}
+		d.path[k] = true
+		defer delete(d.path, k)
+	}
+	if v.Kind() == reflect.Map {
+		d.mapv(v)
+		return
+	}
+	d.slice(v)
 }
 
 func (d *dumper) slice(v reflect.Value) {
@@ -235,7 +252,7 @@ func walkPtrs(v reflect.Value, out map[uintptr]struct{}, seen map[ptrKey]bool) {
 		if v.IsNil() {
 			return
 		}
-		k := ptrKey{v.Pointer(), v.Type()}
+		k := ptrKey{p: v.Pointer(), t: v.Type()}
 		if seen[k] {
 			return
 		}
@@ -274,7 +291,7 @@ func scribble(v reflect.Value, seen map[ptrKey]bool) {
 		if v.IsNil() {
 			return
 		}
-		k := ptrKey{v.Pointer(), v.Type()}
+		k := ptrKey{p: v.Pointer(), t: v.Type()}
 		if seen[k] {
 			return
 		}
