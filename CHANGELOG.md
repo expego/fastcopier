@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Removed
 
+- `WithGlobalCache` and `Context.UseGlobalCache`: drop them, as plans are cached by default; `WithTagName` still keeps its plans out of the cache.
 - `MustRegisterWithFields`: use `MustPrepare(dst, src, WithFields(...))`, which checks and caches the same.
 
 ### Changed

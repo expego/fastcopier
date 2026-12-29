@@ -74,7 +74,7 @@ func (ctx *Context) prepare() {
 	t := plans.Load()
 	ctx.defTag, ctx.planGen = t.tag, t.gen
 	// Plans built under a per-call tag key must not be published, as their key does not hold it.
-	ctx.private = !ctx.UseGlobalCache || ctx.TagName != ""
+	ctx.private = ctx.TagName != ""
 
 	// Built in a local and stored once: prepare must stay within the inlining budget.
 	var f uint8

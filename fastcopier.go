@@ -40,9 +40,6 @@ type Context struct {
 	// IgnoreNonCopyableTypes silently skips non-copyable types instead of returning an error (default: false).
 	IgnoreNonCopyableTypes bool
 
-	// UseGlobalCache controls whether the global plan cache is used (default: true).
-	UseGlobalCache bool
-
 	// CircularRef controls behaviour when a pointer cycle is detected (default: CircularRefError).
 	CircularRef CircularRefPolicy
 
@@ -118,11 +115,6 @@ func WithCopyBetweenPtrAndValue(flag bool) Option {
 // WithIgnoreNonCopyableTypes sets whether non-copyable types are silently skipped.
 func WithIgnoreNonCopyableTypes(flag bool) Option {
 	return func(ctx *Context) { ctx.IgnoreNonCopyableTypes = flag }
-}
-
-// WithGlobalCache sets whether the global plan cache is used.
-func WithGlobalCache(flag bool) Option {
-	return func(ctx *Context) { ctx.UseGlobalCache = flag }
 }
 
 // WithPreserveSharing makes pointers shared in src stay shared in dst and rebuilds pointer cycles.
@@ -239,7 +231,6 @@ func (ctx *Context) reset() {
 	ctx.IgnoreNonCopyableTypes = false
 	ctx.CircularRef = CircularRefError
 	ctx.CopyBetweenPtrAndValue = true
-	ctx.UseGlobalCache = true
 	ctx.flags = 0
 	ctx.detached = false
 	ctx.copierRan = false
@@ -273,7 +264,6 @@ func WithTagName(tag string) Option {
 	return func(ctx *Context) {
 		if tag != "" {
 			ctx.TagName = tag
-			ctx.UseGlobalCache = false
 		}
 	}
 }

@@ -342,7 +342,7 @@ func TestCopy_OptionSemantics(t *testing.T) {
 		{"empty tag name falls back", []Option{WithTagName("")}, all},
 		{"fields subset", []Option{WithFields("Age")}, Dst{Name: "old", Age: 3, City: "old"}},
 		{"fields none copies all", []Option{WithFields()}, all},
-		{"no global cache", []Option{WithGlobalCache(false)}, all},
+		{"private plans", []Option{WithTagName(DefaultTagName)}, all},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

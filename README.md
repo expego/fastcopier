@@ -162,7 +162,6 @@ func main() {
 | `WithIgnoreNonCopyableTypes(true)` | Skip non-copyable types instead of returning an error |
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
-| `WithGlobalCache(false)` | Do not use the plan cache |
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
