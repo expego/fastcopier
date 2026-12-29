@@ -369,30 +369,41 @@ func (c oCase) types() (subject, reference reflect.Type) {
 
 type oSpan struct{ lo, hi uintptr }
 
-// oSpans lists the memory of every pointee, slice array and map reachable from v.
+// oSpans lists the memory of every pointee, slice array and map reachable from v, which may be cyclic.
 func oSpans(v reflect.Value, out []oSpan) []oSpan {
+	var own oSpan
 	switch v.Kind() { //nolint:exhaustive
 	case reflect.Pointer:
 		if !v.IsNil() {
-			out = oSpans(v.Elem(), append(out, oSpan{v.Pointer(), v.Pointer() + v.Type().Elem().Size()}))
+			own = oSpan{v.Pointer(), v.Pointer() + v.Type().Elem().Size()}
 		}
-	case reflect.Interface:
+	case reflect.Slice:
+		if v.Cap() > 0 {
+			own = oSpan{v.Pointer(), v.Pointer() + uintptr(v.Cap())*v.Type().Elem().Size()}
+		}
+	case reflect.Map:
+		if !v.IsNil() {
+			own = oSpan{v.Pointer(), v.Pointer() + 1}
+		}
+	}
+	if own.lo != 0 {
+		if slices.Contains(out, own) {
+			return out
+		}
+		out = append(out, own)
+	}
+	switch v.Kind() { //nolint:exhaustive
+	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
 			out = oSpans(v.Elem(), out)
 		}
 	case reflect.Slice, reflect.Array:
-		if v.Kind() == reflect.Slice && v.Cap() > 0 {
-			out = append(out, oSpan{v.Pointer(), v.Pointer() + uintptr(v.Cap())*v.Type().Elem().Size()})
-		}
 		for i := range v.Len() {
 			out = oSpans(v.Index(i), out)
 		}
 	case reflect.Map:
-		if !v.IsNil() {
-			out = append(out, oSpan{v.Pointer(), v.Pointer() + 1})
-			for it := v.MapRange(); it.Next(); {
-				out = oSpans(it.Value(), out)
-			}
+		for it := v.MapRange(); it.Next(); {
+			out = oSpans(it.Value(), out)
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
