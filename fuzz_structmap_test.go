@@ -29,15 +29,6 @@ type SMRec struct {
 	M map[string]int
 }
 
-type SMIntsEmb struct{ E int }
-
-type SMInts struct {
-	SMIntsEmb
-	A int `fastcopier:"a"`
-	N int8
-	Z int `fastcopier:"-"`
-}
-
 type SMBox struct {
 	One  SMRec
 	Opt  *SMRec
@@ -64,9 +55,8 @@ const (
 	smAnyToBox
 	smRecToAny
 	smAnyToRec
-	smIntsToTyped
 	smTypedToRec
-	smRecToTyped // a string field cannot go into map[string]int
+	smRecToTyped // a string field cannot go into map[string]int64
 	smShapes
 )
 
@@ -74,29 +64,32 @@ type smCase struct {
 	data                               []byte
 	shape                              int
 	nilZero, merge, share, tags, stale bool
+	ignore                             bool // only for the one shape that has fields to drop
 	mask                               []string
 }
 
 func smDecode(data []byte) smCase {
 	g := &fzGen{b: data, st: map[string]int{}}
-	bits := g.n(32)
+	bits := g.n(64)
 	c := smCase{shape: g.n(smShapes), nilZero: bits&1 != 0, merge: bits&2 != 0, share: bits&4 != 0, tags: bits&8 != 0, stale: bits&16 != 0}
-	// The mask is left off a struct↔map root, which ignores it: only a struct to struct root has an outermost struct.
-	if m := g.n(32); m >= 16 && c.shape <= smMapsToBox {
-		for i, f := range []string{"One", "Opt", "Many", "By"} {
-			if m&(1<<i) != 0 || f == "One" && m == 16 {
-				c.mask = append(c.mask, f)
-			}
+	c.ignore = bits&32 != 0 && c.shape == smRecToTyped
+	box := []string{"One", "Opt", "Many", "By"}
+	keys := [smShapes][]string{box, box, box, smKeys, smKeys, smKeys, smKeys}[c.shape]
+	on, picked := g.n(2) == 1, g.n(256)
+	for i, key := range keys {
+		// The required field mostly stays in, as a mask without it only fails.
+		if on && (picked&(1<<i) != 0 || key == "R" && g.n(4) > 0) {
+			c.mask = append(c.mask, key)
 		}
 	}
 	c.data = data[min(g.i, len(data)):]
 	return c
 }
 
-type smGen struct {
-	g     *fzGen
-	merge bool
-}
+// smKeeps reports whether mask lets key be copied.
+func smKeeps(mask []string, key string) bool { return mask == nil || slices.Contains(mask, key) }
+
+type smGen struct{ g *fzGen }
 
 func (s smGen) ptr() *int {
 	if k := s.g.n(3); k > 0 {
@@ -135,15 +128,15 @@ func (s smGen) value(field reflect.Type) any {
 	}
 	v := reflect.ValueOf(s.rec()).FieldByName(map[reflect.Kind]string{reflect.Int: "A", reflect.String: "S",
 		reflect.Pointer: "P", reflect.Slice: "L", reflect.Map: "M"}[field.Kind()])
-	// Under Merge a typed nil in an any is not a zero map value and overwrites dst, so none is made.
-	if s.merge && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Slice || v.Kind() == reflect.Map) && v.IsNil() {
-		return nil
-	}
 	return v.Interface()
 }
 
-// entries is a map for SMRec; with required, R is there and fits, as a skipped nested struct is left partly filled.
-func (s smGen) entries(required bool) map[string]any {
+// entries is a map for SMRec, now and then nil; R mostly fits, so that most copies of a box succeed.
+func (s smGen) entries() map[string]any {
+	if s.g.n(8) == 7 {
+		s.g.hit("nil-map")
+		return nil
+	}
 	m := map[string]any{"H": "h", "A": 9}
 	for i, key := range smKeys {
 		f, _ := reflect.TypeFor[SMRec]().FieldByName(smFields[i])
@@ -151,7 +144,7 @@ func (s smGen) entries(required bool) map[string]any {
 			m[key] = s.value(f.Type)
 		}
 	}
-	if required {
+	if s.g.n(8) > 0 {
 		m["R"] = s.g.n(2)
 	}
 	return m
@@ -181,46 +174,46 @@ func (s smGen) box() SMBox {
 	return b
 }
 
-// maps is a src for SMBox. A nil map is kept from Opt, Many and By elements: it passes ",required" unchecked.
+// maps is a src for SMBox.
 func (s smGen) maps() MBox {
-	b := MBox{Opt: s.entries(false)}
-	if s.g.n(3) > 0 {
-		b.One = s.entries(true)
-	}
+	b := MBox{One: s.entries(), Opt: s.entries()}
 	if k := s.g.n(4); k > 0 {
 		b.Many = make([]map[string]any, k-1)
 		for i := range b.Many {
-			b.Many[i] = s.entries(false)
+			b.Many[i] = s.entries()
 		}
 	}
 	if k := s.g.n(3); k > 0 {
 		b.By = map[string]map[string]any{}
 		for _, key := range []string{"a", "b"}[:k-1] {
-			b.By[key] = s.entries(false)
+			b.By[key] = s.entries()
 		}
 	}
 	return b
 }
 
-// smPut adds the entry of every exported, unskipped field of a struct to the map m, replacing m unless merging.
-func smPut(m, rec reflect.Value, keys, fields []string, merge bool) {
+// smPut adds the entry of every unmasked field of a struct to the map m, replacing m unless merging.
+// A field that cannot go into the map is left out, as the option to ignore it asks.
+func smPut(m, rec reflect.Value, keys, fields, mask []string, merge bool) {
 	if m.IsNil() || !merge {
 		m.Set(reflect.MakeMap(m.Type()))
 	}
+	elem := m.Type().Elem()
 	for i, key := range keys {
-		if f := rec.FieldByName(fields[i]); !merge || !f.IsZero() {
-			v := reflect.ValueOf(fuzzref.Ref(f.Interface()))
-			m.SetMapIndex(reflect.ValueOf(key), v.Convert(valueType(m.Type().Elem(), v.Type())))
+		f := rec.FieldByName(fields[i])
+		if !smKeeps(mask, key) || merge && f.IsZero() {
+			continue
+		}
+		v := reflect.ValueOf(fuzzref.Ref(f.Interface()))
+		if elem.Kind() == reflect.Int64 && v.Kind() == reflect.Pointer {
+			if v = v.Elem(); !v.IsValid() {
+				v = reflect.Zero(elem)
+			}
+		}
+		if v.CanConvert(elem) {
+			m.SetMapIndex(reflect.ValueOf(key), v.Convert(elem))
 		}
 	}
-}
-
-// valueType is the type a value of type t is converted to before it enters a map of elem.
-func valueType(elem, t reflect.Type) reflect.Type {
-	if elem.Kind() == reflect.Interface {
-		return t
-	}
-	return elem
 }
 
 // smStore sets dst to the map value v and reports false when v does not fit it.
@@ -258,11 +251,18 @@ func smStore(dst, v reflect.Value, merge bool) bool {
 	return true
 }
 
-// smFill is the map to struct rule for SMRec.
-func (c smCase) smFill(dst *SMRec, m any) error {
-	src, out := reflect.ValueOf(m), reflect.ValueOf(dst).Elem()
+// smFill is the map to struct rule for SMRec; a map that fails leaves dst as it was.
+func (c smCase) smFill(dst *SMRec, m any, mask []string) error {
+	if !smKeeps(mask, "R") {
+		return fastcopier.ErrFieldRequireCopying
+	}
+	rec := *dst // no rule below writes into what a field holds
+	src, out := reflect.ValueOf(m), reflect.ValueOf(&rec).Elem()
 	var missing error
 	for i, key := range smKeys {
+		if !smKeeps(mask, key) {
+			continue
+		}
 		v := src.MapIndex(reflect.ValueOf(key))
 		f, _ := out.Type().FieldByName(smFields[i])
 		required := f.Tag.Get("fastcopier") == ",required"
@@ -284,6 +284,9 @@ func (c smCase) smFill(dst *SMRec, m any) error {
 			(&gRef{nilZero: c.nilZero}).nilIfEmpty(out.FieldByIndex(f.Index), string(f.Tag))
 		}
 	}
+	if missing == nil {
+		*dst = rec
+	}
 	return missing
 }
 
@@ -291,7 +294,7 @@ func (c smCase) smFill(dst *SMRec, m any) error {
 func (c smCase) toBox(dst *SMBox, get func(string) reflect.Value, fromMap bool) error {
 	for _, name := range []string{"One", "Opt", "Many", "By"} {
 		v := get(name)
-		if !v.IsValid() || c.mask != nil && !slices.Contains(c.mask, name) || c.merge && v.IsZero() {
+		if !v.IsValid() || !smKeeps(c.mask, name) || c.merge && v.IsZero() {
 			continue
 		}
 		if v.Kind() == reflect.Interface {
@@ -312,38 +315,33 @@ func (c smCase) toBox(dst *SMBox, get func(string) reflect.Value, fromMap bool) 
 func (c smCase) toBoxField(dst *SMBox, name string, v any) error {
 	switch m := v.(type) {
 	case map[string]any:
-		if m == nil {
-			return nil // a nil map leaves a struct as it is
-		}
 		if name == "One" {
-			return c.smFill(&dst.One, m)
+			return c.smFill(&dst.One, m, nil)
 		}
 		r := &SMRec{}
-		if err := c.smFill(r, m); err != nil {
+		if err := c.smFill(r, m, nil); err != nil {
 			return err
 		}
 		dst.Opt = r
 	case []map[string]any:
-		if m == nil {
-			dst.Many = nil
-			return nil
+		var out []SMRec
+		if m != nil {
+			out = make([]SMRec, len(m))
 		}
-		out := make([]SMRec, len(m))
 		for i := range m {
-			if err := c.smFill(&out[i], m[i]); err != nil {
+			if err := c.smFill(&out[i], m[i], nil); err != nil {
 				return err
 			}
 		}
 		dst.Many = out
 	case map[string]map[string]any:
-		if m == nil {
-			dst.By = nil
-			return nil
+		var out map[string]SMRec
+		if m != nil {
+			out = map[string]SMRec{}
 		}
-		out := map[string]SMRec{}
 		for k := range m {
 			var r SMRec
-			if err := c.smFill(&r, m[k]); err != nil {
+			if err := c.smFill(&r, m[k], nil); err != nil {
 				return err
 			}
 			out[k] = r
@@ -356,12 +354,12 @@ func (c smCase) toBoxField(dst *SMBox, name string, v any) error {
 // toMaps is the struct to struct copy of SMBox into MBox.
 func (c smCase) toMaps(dst *MBox, src SMBox) {
 	put := func(m *map[string]any, r SMRec) {
-		smPut(reflect.ValueOf(m).Elem(), reflect.ValueOf(r), smKeys, smFields, c.merge)
+		smPut(reflect.ValueOf(m).Elem(), reflect.ValueOf(r), smKeys, smFields, nil, c.merge)
 	}
 	in, out := reflect.ValueOf(src), reflect.ValueOf(dst).Elem()
 	for i := range in.NumField() {
 		name, f := in.Type().Field(i).Name, in.Field(i)
-		if c.mask != nil && !slices.Contains(c.mask, name) || c.merge && f.IsZero() {
+		if !smKeeps(c.mask, name) || c.merge && f.IsZero() {
 			continue
 		}
 		d := out.FieldByName(name)
@@ -392,7 +390,7 @@ func (c smCase) toMaps(dst *MBox, src SMBox) {
 
 // build returns src and dst for the shape; equal calls give equal values.
 func (c smCase) build() (src, dst any, st map[string]int) {
-	s := smGen{g: &fzGen{b: c.data, st: map[string]int{}}, merge: c.merge}
+	s := smGen{g: &fzGen{b: c.data, st: map[string]int{}}}
 	switch c.shape {
 	case smBoxToMaps:
 		src, dst = new(s.box()), &MBox{}
@@ -406,12 +404,10 @@ func (c smCase) build() (src, dst any, st map[string]int) {
 		}
 	case smRecToAny:
 		src, dst = new(s.rec()), new(map[string]any)
-	case smIntsToTyped:
-		src, dst = &SMInts{SMIntsEmb{s.g.n(2)}, s.g.n(2), int8(s.g.n(2)), 5}, new(map[string]int)
 	case smRecToTyped:
-		src, dst = new(s.rec()), new(map[string]int)
+		src, dst = new(s.rec()), new(map[string]int64)
 	case smAnyToRec:
-		src, dst = s.entries(false), &SMRec{}
+		src, dst = s.entries(), &SMRec{}
 	default:
 		src, dst = smTyped(s), &SMRec{}
 	}
@@ -422,6 +418,9 @@ func (c smCase) build() (src, dst any, st map[string]int) {
 }
 
 func smTyped(s smGen) map[string]int {
+	if s.g.n(8) == 7 {
+		return nil
+	}
 	m := map[string]int{}
 	for _, key := range smKeys {
 		if s.g.n(4) > 0 {
@@ -441,8 +440,8 @@ func smStale(dst any) {
 		d.One = stale
 	case *map[string]any:
 		*d = map[string]any{"stale": 1}
-	case *map[string]int:
-		*d = map[string]int{"stale": 1}
+	case *map[string]int64:
+		*d = map[string]int64{"stale": 1}
 	}
 }
 
@@ -457,28 +456,29 @@ func (c smCase) reference(dst, src any) error {
 		}
 		return c.toBox(d, reflect.ValueOf(src).Elem().FieldByName, false)
 	case *SMRec:
-		return c.smFill(d, src)
+		return c.smFill(d, src, c.mask)
 	case *map[string]any:
-		smPut(reflect.ValueOf(d).Elem(), reflect.ValueOf(src).Elem(), smKeys, smFields, c.merge)
-	case *map[string]int:
-		if c.shape == smRecToTyped {
+		smPut(reflect.ValueOf(d).Elem(), reflect.ValueOf(src).Elem(), smKeys, smFields, c.mask, c.merge)
+	case *map[string]int64:
+		if !c.ignore && slices.ContainsFunc([]string{"S", "L", "M"}, func(k string) bool { return smKeeps(c.mask, k) }) {
 			return fastcopier.ErrTypeNonCopyable
 		}
-		smPut(reflect.ValueOf(d).Elem(), reflect.ValueOf(src).Elem(), []string{"E", "a", "N"}, []string{"E", "A", "N"}, c.merge)
+		smPut(reflect.ValueOf(d).Elem(), reflect.ValueOf(src).Elem(), smKeys, smFields, c.mask, c.merge)
 	}
 	return nil
 }
 
 func (c smCase) subject(dst, src any) error {
 	opts := []fastcopier.Option{fastcopier.WithNilOnZero(c.nilZero), fastcopier.WithPreserveSharing(c.share),
-		fastcopier.WithFields(c.mask...)}
+		fastcopier.WithFields(c.mask...), fastcopier.WithIgnoreNonCopyableTypes(c.ignore)}
 	if c.tags {
 		opts = append(opts, smNoTags)
 	}
+	run := fastcopier.Copy
 	if c.merge {
-		return fastcopier.Merge(dst, src, opts...)
+		run = fastcopier.Merge
 	}
-	return fastcopier.Copy(dst, src, opts...)
+	return run(dst, src, opts...)
 }
 
 func checkStructMap(t *testing.T, data []byte) map[string]int {
@@ -522,7 +522,7 @@ func smCheckSharing(t *testing.T, c smCase, src, dst any) {
 	t.Helper()
 	r, ok := src.(*SMRec)
 	d, isMap := dst.(*map[string]any)
-	if !ok || !isMap || r.EP == nil || r.EP != r.P {
+	if !ok || !isMap || r.EP == nil || r.EP != r.P || !smKeeps(c.mask, "EP") || !smKeeps(c.mask, "P") {
 		return
 	}
 	if same := (*d)["EP"] == (*d)["P"]; same != (c.share && !c.merge) {
@@ -531,10 +531,10 @@ func smCheckSharing(t *testing.T, c smCase, src, dst any) {
 }
 
 func (c smCase) count(st map[string]int) {
-	st[[]string{"box-to-maps", "maps-to-box", "any-to-box", "rec-to-any", "any-to-rec", "ints-to-typed",
-		"typed-to-rec", "rec-to-typed"}[c.shape]]++
+	st[[]string{"box-to-maps", "maps-to-box", "any-to-box", "rec-to-any", "any-to-rec", "typed-to-rec",
+		"rec-to-typed"}[c.shape]]++
 	for name, on := range map[string]bool{
-		"nil-on-zero": c.nilZero, "merge": c.merge, "share": c.share, "fields": c.mask != nil, "tags": c.tags, "stale": c.stale,
+		"nil-on-zero": c.nilZero, "merge": c.merge, "share": c.share, "fields": c.mask != nil, "tags": c.tags, "stale": c.stale, "ignore": c.ignore,
 	} {
 		if on {
 			st[name]++
@@ -552,6 +552,6 @@ func FuzzDifferentialStructMap(f *testing.F) {
 // TestDifferentialStructMapSweep makes plain go test exercise struct↔map deterministically.
 func TestDifferentialStructMapSweep(t *testing.T) {
 	sweep(t, 13, 4000, 100, 200, checkStructMap, "box-to-maps", "maps-to-box", "any-to-box", "rec-to-any", "any-to-rec",
-		"ints-to-typed", "typed-to-rec", "error", "misfit", "nil-on-zero", "merge", "share", "fields",
-		"tags", "stale", "shared-pointer")
+		"typed-to-rec", "rec-to-typed", "error", "misfit", "nil-on-zero", "merge", "share", "fields",
+		"tags", "stale", "shared-pointer", "nil-map", "ignore")
 }

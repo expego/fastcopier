@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 )
 
 // mapToStructPlan copies map[string]V → struct.
 type mapToStructPlan struct {
-	fields []mapField
-	track  bool // values can lead back to this map without a pointer
+	fields   []mapField // required ones first, so that one that fails leaves the others unwritten
+	required int        // how many are required
+	track    bool       // values can lead back to this map without a pointer
 }
 
 // mapField fills one dst field from the map entry that has its key.
@@ -21,9 +23,6 @@ type mapField struct {
 }
 
 func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
-	if src.IsNil() {
-		return nil
-	}
 	if p.track && src.Len() > 0 {
 		key := listKey(src)
 		if !ctx.enter(key) {
@@ -35,6 +34,9 @@ func (p *mapToStructPlan) Copy(dst, src reflect.Value, ctx *Context) error {
 }
 
 func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (missing error) {
+	if p.required > 1 && p.lacksKey(src) {
+		dst = scratch(dst)
+	}
 	mark := ctx.mark()
 	for i := range p.fields {
 		f := &p.fields[i]
@@ -42,6 +44,9 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 		if !val.IsValid() {
 			if f.required && missing == nil {
 				missing = newRequiredFieldError(dst.Type(), f.dstKey)
+				if i == 0 {
+					dst = scratch(dst) // nothing is written yet
+				}
 			}
 			continue
 		}
@@ -58,6 +63,19 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *Context) (miss
 	}
 	return missing
 }
+
+// lacksKey reports whether src has no entry for one of the required fields.
+func (p *mapToStructPlan) lacksKey(src reflect.Value) bool {
+	for i := range p.fields[:p.required] {
+		if !src.MapIndex(p.fields[i].key).IsValid() {
+			return true
+		}
+	}
+	return false
+}
+
+// scratch stands in for a dst that must stay untouched, as the other entries can still hold errors to return.
+func scratch(dst reflect.Value) reflect.Value { return reflect.New(dst.Type()).Elem() }
 
 // atKey adds the map key and its field to the path of an engine error.
 func atKey(ctx *Context, err error, dst, src reflect.Value, f *mapField) error {
@@ -84,21 +102,16 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 
 	p.track = needsAggTrack(srcType.Elem())
 	dst := parseStructFields(dstType, ctx.effectiveTagName(), true, nil)
+	mask, restore := ctx.suspendMask()
+	defer restore()
 	for _, dm := range dst.list {
-		if !dm.field.IsExported() {
-			continue
-		}
-		f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
-		f.fieldPlan = fieldPlan{dstIndex: dm.index, dstKey: dm.key}
-		f.dstNilOnZero, f.dstKeepStructs = ctx.nilsOnZero(dm)
-		f.elem, f.err = resolvePlan(ctx, dm.field.Type, srcType.Elem())
 		switch {
-		case f.err == nil && dm.required && f.elem == plan(defaultSkipPlan):
-			f.err = newRequiredFieldError(dstType, dm.key)
-		case f.elem == plan(defaultAssignPlan):
-			f.elem = nil // a plain Set needs no call through the interface
+		case !dm.field.IsExported():
+		case selected(mask, dm.key):
+			p.addField(ctx, dstType, srcType, dm)
+		case dm.required:
+			return newRequiredFieldError(dstType, dm.field.Name)
 		}
-		p.fields = append(p.fields, f)
 	}
 	for _, dm := range dst.lost {
 		if dst.byKey[dm.key] == nil {
@@ -106,4 +119,24 @@ func (p *mapToStructPlan) init(ctx *Context, dstType, srcType reflect.Type) erro
 		}
 	}
 	return nil
+}
+
+// addField plans the copy of the map entry that fills dm's field.
+func (p *mapToStructPlan) addField(ctx *Context, dstType, srcType reflect.Type, dm *fieldMeta) {
+	f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
+	f.fieldPlan = fieldPlan{dstIndex: dm.index, dstKey: dm.key}
+	f.dstNilOnZero, f.dstKeepStructs = ctx.nilsOnZero(dm)
+	f.elem, f.err = resolvePlan(ctx, dm.field.Type, srcType.Elem())
+	switch {
+	case f.err == nil && dm.required && f.elem == plan(defaultSkipPlan):
+		f.err = newRequiredFieldError(dstType, dm.key)
+	case f.elem == plan(defaultAssignPlan):
+		f.elem = nil // a plain Set needs no call through the interface
+	}
+	if !f.required {
+		p.fields = append(p.fields, f)
+		return
+	}
+	p.fields = slices.Insert(p.fields, p.required, f)
+	p.required++
 }

@@ -248,3 +248,90 @@ func TestCopyMapNestedBeyondScratchLimit(t *testing.T) {
 		t.Errorf("pooled Context retains %d buffers, want <= %d", len(ctx.bufs), maxScratchBufs)
 	}
 }
+
+type (
+	ruleUser struct{ Name, Secret string }
+	ruleBase struct{ ID, Age int }
+	ruleEmb  struct {
+		ruleBase
+		Nick string `fastcopier:"nick"`
+		In   ruleUser
+	}
+	ruleReq struct {
+		V   int
+		Req int `fastcopier:",required"`
+	}
+	ruleTwo struct {
+		V      int
+		A, Req int `fastcopier:",required"`
+	}
+	ruleOuter struct {
+		In  ruleReq
+		Opt *ruleReq
+		Two ruleTwo
+	}
+)
+
+func TestStructMapRules(t *testing.T) {
+	type m = map[string]any
+	u, full := ruleUser{"n", "s"}, m{"Name": "n", "Secret": "s"}
+	name, merge, ignore := WithFields("Name"), WithSkipZeroFields(true), WithIgnoreNonCopyableTypes(true)
+	emb := ruleEmb{ruleBase{1, 2}, "k", u}
+	old := ruleOuter{In: ruleReq{1, 2}, Opt: &ruleReq{1, 2}, Two: ruleTwo{1, 2, 3}}
+	kept := func() *ruleOuter { d := old; d.Opt = &ruleReq{1, 2}; return &d }
+	for _, tc := range []struct {
+		name           string
+		dst, src, want any
+		err            error
+		opts           []Option
+	}{
+		{"mask map to struct", &ruleUser{}, full, &ruleUser{Name: "n"}, nil, []Option{name}},
+		{"mask struct to map", &m{}, &u, &m{"Name": "n"}, nil, []Option{name}},
+		{"mask merge to map", &m{"Secret": 1}, &u, &m{"Name": "n", "Secret": 1}, nil, []Option{name, merge}},
+		{"mask slice to structs", &[]ruleUser{}, []m{full}, &[]ruleUser{{Name: "n"}}, nil, []Option{name}},
+		{"mask slice to maps", &[]m{}, []ruleUser{u}, &[]m{{"Name": "n"}}, nil, []Option{name}},
+		{"mask pointer", new(*ruleUser), full, ptrTo(&ruleUser{Name: "n"}), nil, []Option{name}},
+		{"mask renamed and embedded", &m{}, &emb, &m{"ID": 1, "nick": "k"}, nil, []Option{WithFields("ID", "nick", "Nick")}},
+		{"mask keeps nested whole", &ruleEmb{}, m{"ID": 1, "In": full}, &ruleEmb{In: u}, nil, []Option{WithFields("In")}},
+		{"mask keeps nested whole to map", &m{}, &emb, &m{"In": u}, nil, []Option{WithFields("In")}},
+		{"mask leaves map values", &map[string]m{}, map[string]ruleUser{"k": u}, &map[string]m{"k": full}, nil, []Option{name}},
+		{"mask without required", &ruleReq{}, m{"V": 1, "Req": 2}, &ruleReq{}, ErrFieldRequireCopying, []Option{WithFields("V")}},
+		{"missing key skips", kept(), m{"In": m{"V": 5}, "Opt": m{"V": 5}, "Two": m{"V": 5, "A": 5}}, kept(), nil, nil},
+		{"missing key skips merge", kept(), m{"In": m{"V": 5}, "Opt": m{"V": 5}}, kept(), nil, []Option{merge}},
+		{"required misfit skips", kept(), m{"In": m{"V": 5, "Req": "x"}}, kept(), nil, nil},
+		{"nil map root", &ruleReq{}, m(nil), &ruleReq{}, ErrFieldRequireCopying, nil},
+		{"nil map elem", &[]ruleReq{}, []m{nil}, &[]ruleReq{}, ErrFieldRequireCopying, nil},
+		{"nil map nested", kept(), m{"In": m(nil), "Opt": m(nil)}, kept(), nil, nil},
+		{"nil map without required", &ruleUser{"a", "b"}, m(nil), &ruleUser{"a", "b"}, nil, nil},
+		{"dropped writes no entry", &map[string]int{"Name": 7}, &u, &map[string]int{}, nil, []Option{ignore}},
+		{"dropped keeps under merge", &map[string]int{"Name": 7}, &u, &map[string]int{"Name": 7}, nil, []Option{ignore, merge}},
+		{"dropped behind pointer and any", &map[string]int{}, struct {
+			P    *string
+			A, B any
+		}{new(string), "x", 1}, &map[string]int{"B": 1}, nil, []Option{ignore}},
+		{"merge writes present entries", &ruleEmb{ruleBase{1, 2}, "k", u}, m{"ID": 0, "Age": nil, "nick": ""}, &ruleEmb{ruleBase{0, 2}, "", u}, nil, []Option{merge}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Copy(tc.dst, tc.src, tc.opts...)
+			if !errors.Is(err, tc.err) || err == nil && !reflect.DeepEqual(tc.dst, tc.want) {
+				t.Errorf("err = %v, want %v; dst = %+v, want %+v", err, tc.err, tc.dst, tc.want)
+			}
+		})
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+func TestStructMapMaskPrepare(t *testing.T) {
+	ip, err := Inspect(&[]map[string]any{}, []ruleUser{}, WithFields("Name"))
+	if err != nil || !reflect.DeepEqual(ip.Skipped, []string{"Secret"}) {
+		t.Errorf("Inspect: err = %v, plan = %v", err, ip)
+	}
+	MustPrepare(&map[string]int{}, &ruleEmb{}, WithFields("ID"))
+	defer func() {
+		if recover() == nil {
+			t.Error("MustPrepare accepted a mask without a required field")
+		}
+	}()
+	MustPrepare(&ruleReq{}, map[string]any{}, WithFields("V"))
+}

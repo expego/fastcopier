@@ -594,10 +594,10 @@ func TestRegressionWithFieldsDepth(t *testing.T) {
 			return copyOnto(map[string]wfIn(nil), map[string]wfIn{"k": in}, WithFields("A"))
 		}, want: map[string]wfIn{"k": in}},
 		{name: "map to struct", run: func() (any, error) {
-			return copyOnto(wfOut{}, map[string]wfIn{"In": in}, WithFields("A"))
+			return copyOnto(wfOut{}, map[string]wfIn{"In": in}, WithFields("In"))
 		}, want: wfOut{In: in}},
 		{name: "struct to map", run: func() (any, error) {
-			return copyOnto(map[string]any(nil), struct{ In wfIn }{in}, WithFields("A"))
+			return copyOnto(map[string]any(nil), struct{ In wfIn }{in}, WithFields("In"))
 		}, want: map[string]any{"In": in}},
 		{name: "interface element", run: func() (any, error) {
 			return copyOnto([]any(nil), []any{in}, WithFields("A"))

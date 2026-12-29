@@ -128,6 +128,10 @@ func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath,
 		w.nested(p.elem, dstType, srcType.Elem(), at, copied)
 	case *addrPlan:
 		w.nested(p.elem, dstType.Elem(), srcType, at, copied)
+	case *structToMapPlan:
+		for _, index := range p.masked {
+			w.ip.Skipped = append(w.ip.Skipped, at.src+selectorPath(srcType, index))
+		}
 	case *slicePlan:
 		w.nested(p.elem, dstType.Elem(), srcType.Elem(), at, nil)
 	case *mapPlan:

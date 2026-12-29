@@ -20,6 +20,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`Inspect` covers nested structs:** `Fields` and `Skipped` hold dotted paths such as `Items.Leaf.Note`, so a check on `Skipped` can now find fields that were silently dropped before. `Skipped` lists every exported `src` field with no effect on `dst`, including those a `WithFields` mask leaves out, and no longer lists an embedded struct whose promoted fields are copied; ambiguous ones are named `Left.Ref`. `FieldMapping.SrcField` and `DstField` are Go field names, not tag names, and `String()` says `skipped (not copied)`.
 - `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too.
 
+### Fixed
+
+- `WithFields` now applies when one side of the outermost pair is a map; before, every field was copied. A mask that leaves out a `,required` field of a `dst` struct fails, as for struct to struct.
+- A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.
+- A nil map now fails a `,required` field like an empty map does.
+- A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry.
+
 ## [0.3.0] - 2026-12-28
 
 This is the first supported release.

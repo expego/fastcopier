@@ -107,6 +107,19 @@ func (ctx *Context) dropMask() {
 	ctx.flags &^= 1 << flagBitFieldMask
 }
 
+// suspendMask drops the mask for the plans below one struct and returns it; restore brings it back.
+func (ctx *Context) suspendMask() (mask map[string]struct{}, restore func()) {
+	mask, flags := ctx.fieldMask, ctx.flags
+	ctx.dropMask()
+	return mask, func() { ctx.fieldMask, ctx.flags = mask, flags }
+}
+
+// selected reports whether mask lets the field with key be copied.
+func selected(mask map[string]struct{}, key string) bool {
+	_, ok := mask[key]
+	return ok || mask == nil
+}
+
 // resolvePlan returns the plan for (dstType, srcType), building it on first use.
 func resolvePlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	key := keyFor(dstType, srcType, ctx.flags)
@@ -234,11 +247,11 @@ func newPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
 	case srcKind == reflect.Struct && dstKind == reflect.Struct:
 		return newStructPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Struct && dstKind == reflect.Map:
-		return initMapPlan(ctx, dstType, srcType, &structToMapPlan{})
+		return initPlan(ctx, dstType, srcType, &structToMapPlan{})
 	case srcKind == reflect.Map && dstKind == reflect.Map:
-		return initMapPlan(ctx, dstType, srcType, &mapPlan{})
+		return initMapPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Map && dstKind == reflect.Struct:
-		return initMapPlan(ctx, dstType, srcType, &mapToStructPlan{})
+		return initPlan(ctx, dstType, srcType, &mapToStructPlan{})
 	case isList(srcKind) && isList(dstKind):
 		return initPlan(ctx, dstType, srcType, &slicePlan{})
 	}
@@ -260,12 +273,11 @@ func initPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (pla
 	return p, nil
 }
 
-// initMapPlan is initPlan for a plan through a map, where the field mask ends.
-func initMapPlan(ctx *Context, dstType, srcType reflect.Type, p buildablePlan) (plan, error) {
-	mask, flags := ctx.fieldMask, ctx.flags
-	ctx.dropMask()
-	defer func() { ctx.fieldMask, ctx.flags = mask, flags }()
-	return initPlan(ctx, dstType, srcType, p)
+// initMapPlan builds a map to map plan, whose values have no outermost struct to mask.
+func initMapPlan(ctx *Context, dstType, srcType reflect.Type) (plan, error) {
+	_, restore := ctx.suspendMask()
+	defer restore()
+	return initPlan(ctx, dstType, srcType, &mapPlan{})
 }
 
 // newScalarPlan handles scalar and func source types.

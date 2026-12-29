@@ -132,9 +132,8 @@ func (p *structPlan) init(ctx *Context, dstType, srcType reflect.Type) error {
 		!typeHasTag(dstType, p.tagName) && !p.hasArrays)
 
 	// The mask selects this struct's fields only, so their plans are built without it.
-	mask, flags := ctx.fieldMask, ctx.flags
-	ctx.dropMask()
-	defer func() { ctx.fieldMask, ctx.flags = mask, flags }()
+	mask, restore := ctx.suspendMask()
+	defer restore()
 	for _, sm := range p.src.list {
 		if err := p.initField(ctx, dstType, srcType, sm.key, mask); err != nil {
 			return err
@@ -180,10 +179,8 @@ func (p *structPlan) initSlices(dstType, srcType reflect.Type, whole bool) {
 
 // initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
 func (p *structPlan) initField(ctx *Context, dstType, srcType reflect.Type, key string, mask map[string]struct{}) error {
-	if mask != nil {
-		if _, ok := mask[key]; !ok {
-			return nil
-		}
+	if !selected(mask, key) {
+		return nil
 	}
 
 	sm, dm := p.src.byKey[key], p.dst.byKey[key]
