@@ -83,7 +83,7 @@ Virtual tags reach only the dst fields of a listed struct pair. `TagsFor` requir
 - Leaf: `skipPlan` (non-copyable with `WithIgnoreNonCopyableTypes`), `assignPlan`, `opaquePlan` (struct with no settable field, such as `time.Time`), `convertPlan`.
   Maps ask `drops` before a copy if a value ends in a `skipPlan`, so that it gets no entry, and `ptrPlan` does so for the value of an interface, so that dst keeps its pointer; `mayDrop` rules that out at plan build.
 - Pointer: `ptrPlan` (pointer to pointer), `derefPlan`, `addrPlan`. `deferredPlan` stands in for a plan under construction.
-- Interface: `ifaceSrcPlan` picks the plan for the concrete type at run time. `ifaceDstPlan` clones the concrete value first.
+- Interface: `ifaceSrcPlan` picks the plan for the concrete type at run time. `ifaceDstPlan` clones the concrete value first, unless one `Set` copies it: a value in an interface never changes, so both sides then share it.
 - Composite: `structPlan` with a `fieldPlan` per field, `slicePlan`, `mapPlan`, `structToMapPlan`, `mapToStructPlan`.
 - Registered: `registeredFuncPlan`.
 
@@ -136,7 +136,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 ## Native scalar copiers
 
 A pointer to a common scalar is made with `new` instead of `reflect.New` (`typedPtrs`), if src has the same kind and the inner plan is not a registered copier. `Merge` has none, as it writes through old pointers.
-For a field that a zero makes nil, the native copier checks src before it allocates. Other fields do so (`nilFirst`) only where an empty src can neither fail nor reach a copier or the sharing memo.
+For a field that a zero makes nil, the native copier checks src before it allocates. Other fields do so (`early`) only where an empty src can neither fail nor reach a copier or the sharing memo.
 `structPlan.copy` makes the simplest copies itself (`fieldOp`): a plain scalar with `setPlain`, which sets by kind, and a scalar to pointer. Every other field, a promoted one and all fields under `Merge` go through `fieldPlan.Copy`.
 
 ## Registered copiers

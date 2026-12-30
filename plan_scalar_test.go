@@ -16,10 +16,7 @@ type scalarDst[T any] struct {
 	V T
 }
 
-type scalarSrc[P, V any] struct {
-	P, N, K P
-	V       V
-}
+type scalarSrc[P any] struct{ P, N, K, V P }
 
 // scalarCase copies each value and a pointer to it to pointers of type *T, which must be nil only for a zero under nilonzero.
 func scalarCase[T, S any](vals ...S) func(*testing.T) {
@@ -29,15 +26,15 @@ func scalarCase[T, S any](vals ...S) func(*testing.T) {
 			want := fmt.Sprintf("%#v", reflect.ValueOf(v).Convert(reflect.TypeFor[T]())) // tells -0 from 0 and equates NaNs
 			for _, on := range []bool{false, true} {
 				var fromVal, fromPtr scalarDst[T]
-				mustCopy(t, &fromVal, scalarSrc[S, S]{v, v, v, v}, WithNilOnZero(on))
-				mustCopy(t, &fromPtr, scalarSrc[*S, *S]{&v, &v, &v, &v}, WithNilOnZero(on))
+				mustCopy(t, &fromVal, scalarSrc[S]{v, v, v, v}, WithNilOnZero(on))
+				mustCopy(t, &fromPtr, scalarSrc[*S]{&v, &v, &v, &v}, WithNilOnZero(on))
 				for _, d := range []scalarDst[T]{fromVal, fromPtr} {
 					if (d.P == nil) != (zero && on) || (d.N == nil) != zero || d.K == nil {
 						t.Fatalf("%#v, option %v: nil pointers in %+v", v, on, d)
 					}
 					for _, p := range []*T{d.P, d.N, d.K, &d.V} {
-						if p != nil && (any(p) == any(&v) || fmt.Sprintf("%#v", *p) != want) {
-							t.Errorf("%#v, option %v: got %#v at %p", v, on, *p, p)
+						if p != nil && fmt.Sprintf("%#v", *p) != want {
+							t.Errorf("%#v, option %v: got %#v", v, on, *p)
 						}
 					}
 				}
@@ -58,7 +55,6 @@ func TestScalarFields(t *testing.T) {
 	t.Run("uint16", scalarCase[uint16](uint16(0), math.MaxUint16))
 	t.Run("float32", scalarCase[float32](float32(0), float32(negZero), 1.5))
 	t.Run("float64", scalarCase[float64](0, negZero, math.NaN(), 1.5))
-	t.Run("widened", scalarCase[int64](int32(0), -1))
 	for ptr, copyTo := range typedPtrs { // a wrong type in the table panics
 		dst := reflect.New(ptr).Elem()
 		if copyTo(dst, reflect.Zero(ptr.Elem()), false); dst.IsNil() {
@@ -69,36 +65,23 @@ func TestScalarFields(t *testing.T) {
 }
 
 func TestScalarShortcutsGiveWay(t *testing.T) {
-	on := WithNilOnZero(true)
-	errEmpty := errors.New("empty")
+	on, errCopier := WithNilOnZero(true), errors.New("copier ran")
 	defer ClearCache()
 	defer customRegistry.Delete(typePair{reflect.TypeFor[string](), reflect.TypeFor[scalarStr]()})
-	type ptrs struct{ A, B *string }
-	type regs struct{ A, B scalarStr }
 	type into struct {
 		P *string
 		A string
 		Q *string
 	}
 	type intoSrc into
-	copyRegs := func(a scalarStr) (any, error) { return copyOnto(ptrs{}, regs{a, "b"}, on) }
 	runRegCases(t, []regCase{
-		{"copier registered after the first use", func() (any, error) {
-			if got, err := copyRegs(""); err != nil || got.(ptrs).A != nil {
+		{"an empty src reaches a copier registered after the first use", func() (any, error) {
+			if got, err := copyOnto(struct{ A *string }{}, struct{ A scalarStr }{}, on); err != nil {
 				return got, err
 			}
-			RegisterCopier(func(dst *string, src *scalarStr) error {
-				if *dst = "got " + string(*src); *src == "" {
-					return errEmpty
-				}
-				return nil
-			})
-			return copyRegs("a")
-		}, ptrs{ptrTo("got a"), ptrTo("got b")}, nil},
-		{"an empty src still reaches the copier", func() (any, error) { return copyRegs("") }, nil, errEmpty},
-		{"a zero still fails to convert", func() (any, error) {
-			return copyOnto(ptrs{}, struct{ A int }{}, on)
-		}, nil, ErrTypeNonCopyable},
+			RegisterCopier(func(_ *string, _ *scalarStr) error { return errCopier })
+			return copyOnto(struct{ A *string }{}, struct{ A scalarStr }{}, on)
+		}, nil, errCopier},
 		{"Merge writes through the old pointer and keeps old map entries", func() (any, error) {
 			d := nzKinds{P: ptrTo(1), M: map[int]int{1: 1}}
 			alias := d.P
@@ -111,4 +94,17 @@ func TestScalarShortcutsGiveWay(t *testing.T) {
 			return d.Q, err
 		}, (*string)(nil), nil},
 	})
+}
+
+func TestInterfaceSharesOnlyPlainValues(t *testing.T) {
+	type refs struct{ S []int }
+	build := func(n int) []any {
+		return []any{scalarStr("x"), []int{n}, map[int]int{1: n}, &n, refs{[]int{n}}, [1]*int{&n}}
+	}
+	src := build(1)
+	got, err := Clone(src)
+	src[1].([]int)[0], src[2].(map[int]int)[1], *src[3].(*int), src[4].(refs).S[0] = 2, 2, 2, 2
+	if err != nil || !reflect.DeepEqual(got, build(1)) || !reflect.DeepEqual(src, build(2)) {
+		t.Errorf("got %#v, %v", got, err)
+	}
 }

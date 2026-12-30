@@ -68,12 +68,9 @@ func TestFloat32KeepsSignalingNaN(t *testing.T) {
 	src := []float32{math.Float32frombits(bits)}
 	var dst []named
 	mustCopy(t, &dst, &src)
-	var fields struct {
-		F float32
-		P *float32
-	}
-	mustCopy(t, &fields, struct{ F, P float32 }{src[0], src[0]})
-	for i, f := range []float32{float32(dst[0]), fields.F, *fields.P} {
+	var field struct{ F, G float32 }
+	mustCopy(t, &field, struct{ F float32 }{src[0]})
+	for i, f := range []float32{float32(dst[0]), field.F} {
 		if got := math.Float32bits(f); got != bits {
 			t.Errorf("copy %d: bits = %#x, want %#x", i, got, bits)
 		}

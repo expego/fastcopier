@@ -52,6 +52,8 @@ func (convertPlan) Copy(dst, src reflect.Value, _ *copyCtx) error {
 		dst.SetFloat(src.Float())
 	case src.Kind() == reflect.String && dst.Kind() == reflect.String:
 		dst.SetString(src.String())
+	case dst.Kind() == reflect.Interface:
+		dst.Set(src)
 	default:
 		dst.Set(src.Convert(dst.Type()))
 	}
@@ -407,11 +409,16 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 		_, err := nonCopyable(ctx, dst.Type(), srcType)
 		return ctx.own(err)
 	}
-	cloned := reflect.New(srcType).Elem()
 	plan, err := resolvePlan(ctx, srcType, srcType)
 	if err != nil {
 		return ctx.own(err)
 	}
+	switch plan.(type) {
+	case assignPlan, opaquePlan:
+		dst.Set(src) // the value in an interface never changes, so both sides can share it
+		return nil
+	}
+	cloned := reflect.New(srcType).Elem()
 	if err = ctx.copyDetached(plan, cloned, src); err != nil {
 		return err
 	}

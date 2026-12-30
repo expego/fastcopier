@@ -27,6 +27,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`WithFields` fails on an unknown name:** every name must be the key of an exported field of the outermost `src` or `dst` struct (only of the struct, when the other side is a map), or the call returns `ErrValueInvalid`, listing the unknown names, before `dst` is written. Before, such a name was ignored, so a typo copied less than asked, or nothing.
 - `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too, also for a `map[any]V`. An error for a value in an interface now has such a path too, so its `SrcType` and `DstType` are the root types and no longer those of the value. The message names both pairs: `main.Top -> main.TopV (field "Items.Note": int -> string)`.
 
+### Performance
+
+Results do not change. Measured on an Apple M4:
+
+- Scalars copied to pointers, or from pointer to pointer, take about 45% and 30% less time. A struct of 60 fields, half of them pointers in `dst`, takes 0.9 instead of 1.8 µs.
+- With `WithNilOnZero` or `,nilonzero`, a zero scalar or an empty slice or map is no longer copied before the field becomes nil. The same struct with 3 of 4 fields empty takes 0.8 instead of 2.1 µs, and 16 instead of 31 allocations.
+- Plain scalar fields between different struct types take about 35% less time (5 fields: 110 to 73 ns), and `Merge` of them 25% less.
+- Scalars and other values without references in an `any` are shared by `src` and `dst` and no longer boxed again: cloning a nested `map[string]any` takes about 18% less time and 23 instead of 41 allocations.
+
 ### Fixed
 
 - `Merge` no longer runs without end, until the stack or memory is used up, when `src` reaches `dst` and so grows while it is read: it returns `ErrCircularReference`, whatever the circular reference policy.
