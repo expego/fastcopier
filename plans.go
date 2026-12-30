@@ -17,7 +17,7 @@ func (skipPlan) Copy(_, _ reflect.Value, _ *copyCtx) error { return nil }
 
 var defaultSkipPlan = skipPlan{}
 
-// assignPlan copies src directly to dst (identical types).
+// assignPlan sets dst to src, as one Set copies the value or, for a func or channel, shares it.
 type assignPlan struct{}
 
 func (assignPlan) Copy(dst, src reflect.Value, _ *copyCtx) error { dst.Set(src); return nil }
@@ -59,13 +59,6 @@ func (convertPlan) Copy(dst, src reflect.Value, _ *copyCtx) error {
 }
 
 var defaultConvertPlan = convertPlan{}
-
-// chanPlan copies a channel by reference.
-type chanPlan struct{}
-
-func (chanPlan) Copy(dst, src reflect.Value, _ *copyCtx) error { dst.Set(src); return nil }
-
-var defaultChanPlan = chanPlan{}
 
 // maxPathDepth is how many in-progress values a copyCtx tracks linearly before spilling to a map.
 const maxPathDepth = 16

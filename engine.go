@@ -278,7 +278,7 @@ func newPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 	case scalarKinds&(1<<srcKind) > 0 && (dstKind != reflect.Pointer || !ctx.copyBetweenPtrAndValue):
 		return newScalarPlan(ctx, dstType, srcType)
 	case srcKind == reflect.Chan && dstKind == reflect.Chan && srcType.AssignableTo(dstType):
-		return defaultChanPlan, nil
+		return defaultAssignPlan, nil
 	case dstKind == reflect.Interface && (srcKind == reflect.Interface || srcType.AssignableTo(dstType)):
 		return &ifaceDstPlan{check: !srcType.AssignableTo(dstType)}, nil
 	case dstKind == reflect.Interface:

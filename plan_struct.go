@@ -270,7 +270,7 @@ func (p *structPlan) finish() {
 // staleSafe reports whether p overwrites a by-value field regardless of what dst held before.
 func staleSafe(p plan) bool {
 	switch q := p.(type) {
-	case assignPlan, opaquePlan, chanPlan, *ptrPlan, *mapPlan, *ifaceDstPlan:
+	case assignPlan, opaquePlan, *ptrPlan, *mapPlan, *ifaceDstPlan:
 		return true
 	case *slicePlan:
 		return q.empty.IsValid() || q.bulkCopy // only a slice dst has an empty value

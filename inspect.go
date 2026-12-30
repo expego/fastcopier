@@ -112,7 +112,7 @@ func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 	case *structPlan:
 		w.seen[walkKey{customKey: customKey{dstType: dstType, srcType: srcType}, masked: w.masked}] = true
 		w.structFields(p, dstType, srcType, fieldPath{}, nil)
-	case assignPlan, opaquePlan, chanPlan, convertPlan, skipPlan,
+	case assignPlan, opaquePlan, convertPlan, skipPlan,
 		*slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
 		w.ip.addWhole(srcType, dstType, planAction(pl))
 		w.nested(pl, dstType, srcType, fieldPath{}, nil)
@@ -277,7 +277,7 @@ func (s *skipScan) report(index []int) {
 // planAction returns the action of a plan; a nil field plan is a plain Set.
 func planAction(p plan) string {
 	switch p.(type) {
-	case nil, assignPlan, opaquePlan, chanPlan:
+	case nil, assignPlan, opaquePlan:
 		return ActionAssign
 	case convertPlan:
 		return ActionConvert
