@@ -385,6 +385,11 @@ func (p *structPlan) buildFieldPlan(ctx *copyCtx, dstStructType, srcStructType r
 		}
 	}
 	fp := ctx.makeFieldPlan(dm, sm, cp)
+	if ap, ok := cp.(*addrPlan); ok {
+		fp.typed = ap.typed
+	}
+	// Merge writes a zero through an old pointer and keeps the entries of an old map.
+	fp.early = fp.typed != nil || fp.dstNilOnZero && !ctx.skipZeroFields && emptyGivesNil(cp, df.Type, sf.Type)
 	fp.byValue = df.Type.Kind() == reflect.Struct || df.Type.Kind() == reflect.Array
 	return fp, nil
 }
@@ -438,7 +443,9 @@ type fieldPlan struct {
 	dstIndex       []int
 	dstNilOnZero   bool
 	dstKeepStructs bool
-	byValue        bool // dst is a struct or array field
+	byValue        bool       // dst is a struct or array field
+	early          bool       // typed is set, or an empty src makes dst nil without a copy
+	typed          typedPtrFn // elem's native copier, called without going through elem
 	srcIndex       []int
 }
 
@@ -470,6 +477,17 @@ func (p *fieldPlan) store(dst, src reflect.Value, ctx *copyCtx) error {
 		dst = fieldByIndexInit(dst, p.dstIndex)
 	}
 
+	if p.early {
+		if p.typed != nil {
+			p.typed(dst, src, p.dstNilOnZero)
+			return nil
+		}
+		if isEmpty(src) {
+			dst.SetZero()
+			return nil
+		}
+	}
+
 	if p.elem != nil {
 		if p.byValue && ctx.guard.n > 0 && !sameAddr(dst, src) && mayCallCopier(p.elem) {
 			ctx.detachShared(dst, nil) // a copier cannot see which dst arrays are shared
@@ -485,4 +503,30 @@ func (p *fieldPlan) store(dst, src reflect.Value, ctx *copyCtx) error {
 		nilOnZeroValue(dst, p.dstKeepStructs)
 	}
 	return nil
+}
+
+// emptyGivesNil reports whether p copies every empty src, see isEmpty, to a zero or empty dst without an error.
+func emptyGivesNil(p plan, dstType, srcType reflect.Type) bool {
+	switch q := p.(type) {
+	case *addrPlan:
+		return keepsKind(q.elem, dstType.Elem(), srcType)
+	case *ptrPlan:
+		return !q.share && keepsKind(q.elem, dstType.Elem(), srcType.Elem()) // a shared copy must go into the memo
+	case *mapPlan:
+		return true
+	case *slicePlan:
+		return srcType.Kind() == reflect.Slice
+	}
+	return false
+}
+
+// isEmpty reports whether src is zero, points to a zero value or has no elements.
+func isEmpty(src reflect.Value) bool {
+	switch src.Kind() { //nolint:exhaustive
+	case reflect.Pointer:
+		return src.IsNil() || src.Elem().IsZero()
+	case reflect.Slice, reflect.Map:
+		return src.Len() == 0
+	}
+	return src.IsZero()
 }

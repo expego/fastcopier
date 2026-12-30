@@ -29,7 +29,7 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
 - `plan_slice.go`: `slicePlan`, slice reuse and resize.
 - `merge_watch.go`: ends a `Merge` that adds to its own src.
 - `slice_guard.go`: finds dst arrays shared with other slices of the call.
-- `plan_typed.go`: native copiers for a few common flat slice and map types.
+- `plan_typed.go`: native copiers for common flat slice and map types and for pointers to scalars.
 - `plan_map.go`, `plan_struct_to_map.go`, `plan_map_to_struct.go`: map plans.
 - `fields.go`: field keys, tags, embedded promotion (`parseStructFields`).
 - `field_tags.go`: `TagsFor`, `WithFieldTags` and the option's plan table.
@@ -132,6 +132,11 @@ When src and dst are the same type and nothing is skipped by tags, `Merge` or `W
 Under `Merge`, and above the outermost struct of a `WithFields` call, values that hold a struct are not assigned or bulk-copied either (`zeroCheckNeeded`).
 `freshOK` and `dynFresh` mark a struct that may also be copied whole when dst owns no arrays to reuse. Then `wholeFixup` sets dst to src and deep-copies only the reference fields, with no guard.
 `ctx.detached` says dst is new memory that src cannot reach, so slices and maps skip the link-after-fill step.
+
+## Native scalar copiers
+
+A pointer to a common scalar is made with `new` instead of `reflect.New` (`typedPtrs`), if src has the same kind and the inner plan is not a registered copier. `Merge` has none, as it writes through old pointers.
+For a field that a zero makes nil, the native copier checks src before it allocates. Other fields do so (`nilFirst`) only where an empty src can neither fail nor reach a copier or the sharing memo.
 
 ## Registered copiers
 

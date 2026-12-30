@@ -168,6 +168,7 @@ type ptrPlan struct {
 	share   bool        // reuse one dst copy per src pointee instead of cycle checks
 	mayDrop bool        // the pointee can be a skipped value, which must not leave a pointer to nothing
 	track   bool        // the pointee can lead back to this pointer
+	typed   typedPtrFn  // native copier for common scalars
 }
 
 func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
@@ -181,6 +182,10 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	}
 	if src.IsNil() {
 		dst.SetZero()
+		return nil
+	}
+	if p.typed != nil {
+		p.typed(dst, src.Elem(), false)
 		return nil
 	}
 	if p.track {
@@ -244,6 +249,7 @@ func (p *ptrPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) 
 		return err
 	}
 	p.fresh, _ = p.elem.(freshCopier)
+	p.typed = typedPtrFor(ctx, p.elem, dstType, srcType.Elem())
 	p.mayDrop = mayDrop(ctx, p.elem)
 	p.special = p.share || p.mayDrop
 	return nil
@@ -281,10 +287,15 @@ func (p *derefPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error
 
 // addrPlan copies V → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type addrPlan struct {
-	elem plan
+	elem  plan
+	typed typedPtrFn // native copier for common scalars
 }
 
 func (p *addrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
+	if p.typed != nil {
+		p.typed(dst, src, false)
+		return nil
+	}
 	// A map that closes a cycle is cut here, so that dst gets nil and not a pointer to an empty value.
 	if src.Kind() == reflect.Map && ctx.circularRef == CircularRefSkip && ctx.onPath(listKey(src)) {
 		dst.SetZero()
@@ -306,6 +317,7 @@ func (p *addrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 
 func (p *addrPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType)
+	p.typed = typedPtrFor(ctx, p.elem, dstType, srcType)
 	return
 }
 
