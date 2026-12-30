@@ -107,9 +107,8 @@ func atEntry(ctx *copyCtx, err error, dst, src reflect.Value, e *mapEntry) error
 	if !ctx.owns(err) {
 		return err
 	}
-	srcType := src.Type()
-	name := srcType.FieldByIndex(e.srcIndex).Name
-	return ctx.own(fieldError(err, srcType, dst.Type(), name, unwrapIface(e.key).String()))
+	srcType, dstType := src.Type(), dst.Type()
+	return ctx.own(fieldError(err, stepOf(srcType, srcType.FieldByIndex(e.srcIndex)), pathStep{dstType, unwrapIface(e.key).String(), dstType.Elem()}))
 }
 
 func (p *structToMapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
@@ -140,7 +139,7 @@ func (p *structToMapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) erro
 		val, err := newMapEntryPlan(ctx, valType, sm.field.Type)
 		if err != nil {
 			if _, ok := errors.AsType[*CopyError](err); ok {
-				err = fieldError(err, srcType, dstType, sm.field.Name, sm.key)
+				err = fieldError(err, stepOf(srcType, *sm.field), pathStep{dstType, sm.key, valType})
 			}
 			return err
 		}

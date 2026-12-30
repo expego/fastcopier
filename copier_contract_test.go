@@ -259,6 +259,8 @@ func TestCopyError_Path(t *testing.T) {
 		"recursive":         {&ringV{}, &ring{Next: &ring{Next: &ring{V: 1.5}}}, nil, "Next.Next.V", "Next.Next.V"},
 		"struct to map":     {&struct{ In map[string]string }{}, &struct{ In ch }{}, nil, "In.C", "In.C"},
 		"struct to map run": {&struct{ In map[string]*string }{}, &struct{ In anyElem }{anyElem{1.5}}, nil, "In.V", "In.V"},
+		"int map key":       {&struct{ In map[int]string }{}, &struct{ In ch }{}, nil, "In", "In"},
+		"required below":    {&struct{ In req }{}, &struct{ In struct{} }{}, nil, "In", "In"},
 		"any map key":       {&struct{ In map[any]int }{}, &struct{ In anyElem }{anyElem{[]int{1}}}, nil, "In.V", "In.V"},
 		"map to struct":     {&struct{ In req }{}, &struct{ In map[string]chan int }{map[string]chan int{"X": nil}}, nil, "In.X", "In.X"},
 		"map to struct run": {&struct{ In req }{}, &struct{ In map[string]any }{map[string]any{"X": 1.5}}, nil, "In.X", "In.X"},
@@ -271,6 +273,9 @@ func TestCopyError_Path(t *testing.T) {
 					t.Fatalf("got %v (%+v), want fields %s, %s", err, ce, tt.srcField, tt.dstField)
 				}
 				wantSrc, wantDst := reflect.TypeOf(tt.src).Elem().String(), reflect.TypeOf(tt.dst).Elem().String()
+				if ce.SrcFieldType == "" || ce.DstFieldType == "" {
+					t.Fatalf("got no field types in %+v", ce)
+				}
 				if ce.SrcType != wantSrc || ce.DstType != wantDst {
 					t.Fatalf("got types %s -> %s, want %s -> %s", ce.SrcType, ce.DstType, wantSrc, wantDst)
 				}

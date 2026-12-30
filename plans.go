@@ -400,6 +400,7 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if src.Kind() == reflect.Interface && sameAddr(dst, src) {
 		return nil // copying an interface onto itself; replacing its value would break sharing with sibling fields
 	}
+	boxed := src.Kind() == reflect.Interface
 	if src = unwrapIface(src); !src.IsValid() {
 		dst.SetZero()
 		return nil
@@ -415,8 +416,11 @@ func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	}
 	switch plan.(type) {
 	case assignPlan, opaquePlan:
-		dst.Set(src) // the value in an interface never changes, so both sides can share it
-		return nil
+		// Set shares a box, which never changes, and copies a variable. Part of any other value would keep all of it in memory.
+		if boxed || src.CanAddr() {
+			dst.Set(src)
+			return nil
+		}
 	}
 	cloned := reflect.New(srcType).Elem()
 	if err = ctx.copyDetached(plan, cloned, src); err != nil {

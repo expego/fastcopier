@@ -68,18 +68,24 @@ func newFieldCopyError(err error, srcType, dstType reflect.Type, srcField, dstFi
 }
 
 // fieldError returns a new error for err at a field pair of two enclosing types, ahead of any path err already has.
-func fieldError(err error, srcType, dstType reflect.Type, srcField, dstField string) *CopyError {
+func fieldError(err error, src, dst pathStep) *CopyError {
 	ce, ok := errors.AsType[*CopyError](err)
 	if !ok {
-		return newFieldCopyError(err, srcType, dstType, srcField, dstField)
+		ce = newCopyError(err, src.fieldType, dst.fieldType)
 	}
-	e := newFieldCopyError(ce.Err, srcType, dstType, joinPath(srcField, ce.SrcField), joinPath(dstField, ce.DstField))
+	e := newFieldCopyError(ce.Err, src.in, dst.in, joinPath(src.field, ce.SrcField), joinPath(dst.field, ce.DstField))
 	e.SrcFieldType, e.DstFieldType = ce.SrcFieldType, ce.DstFieldType
-	if ce.SrcField == "" && ce.DstField == "" {
-		e.SrcFieldType, e.DstFieldType = ce.SrcType, ce.DstType
-	}
 	return e
 }
+
+// pathStep is one side of a field pair: a field or map key, its type and the type that holds it.
+type pathStep struct {
+	in        reflect.Type
+	field     string
+	fieldType reflect.Type
+}
+
+func stepOf(in reflect.Type, f reflect.StructField) pathStep { return pathStep{in, f.Name, f.Type} }
 
 func joinPath(field, rest string) string {
 	if rest == "" {
@@ -108,7 +114,7 @@ func (ctx *copyCtx) atField(err error, dst, src reflect.Value, fp *fieldPlan) er
 		return err
 	}
 	dstType, srcType := dst.Type(), src.Type()
-	return ctx.own(fieldError(err, srcType, dstType, srcType.FieldByIndex(fp.srcIndex).Name, dstType.FieldByIndex(fp.dstIndex).Name))
+	return ctx.own(fieldError(err, stepOf(srcType, srcType.FieldByIndex(fp.srcIndex)), stepOf(dstType, dstType.FieldByIndex(fp.dstIndex))))
 }
 
 // newRequiredFieldError reports that a field tagged required cannot be copied.

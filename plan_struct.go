@@ -383,7 +383,7 @@ func (p *structPlan) buildFieldPlan(ctx *copyCtx, dstStructType, srcStructType r
 
 	cp, err := resolvePlan(ctx, df.Type, sf.Type)
 	if err != nil {
-		return nil, fieldError(err, srcStructType, dstStructType, sf.Name, df.Name)
+		return nil, fieldError(err, stepOf(srcStructType, *sf), stepOf(dstStructType, *df))
 	}
 	if ctx.ignoreNonCopyableTypes && (sm.required || dm.required) {
 		if _, isSkip := cp.(skipPlan); isSkip {
