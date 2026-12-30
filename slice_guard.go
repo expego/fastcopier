@@ -286,9 +286,7 @@ func holdsArrayOf(t, e reflect.Type, seen map[reflect.Type]bool) bool {
 }
 
 // holds reports whether v lies inside the guarded struct itself.
-func (g *sliceGuard) holds(v reflect.Value) bool {
-	return g.root.start <= v.UnsafeAddr() && v.UnsafeAddr() < g.root.end
-}
+func (g *sliceGuard) holds(v reflect.Value) bool { return g.root.holdsAddr(v.UnsafeAddr()) }
 
 func (ctx *copyCtx) unguardSlices() { ctx.guard = sliceGuard{} }
 

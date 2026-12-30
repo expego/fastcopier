@@ -23,7 +23,7 @@ func (p *slicePlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	if dst.Kind() != reflect.Slice {
 		return p.copyToArray(dst, src, ctx)
 	}
-	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() { // sameAddr, which is too big to inline
 		return nil // copying a slice onto itself; resize would clear src too
 	}
 	if src.Kind() == reflect.Slice && src.IsNil() {
