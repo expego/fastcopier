@@ -62,13 +62,17 @@ func TestTypedMap_Semantics(t *testing.T) {
 	}
 }
 
-func TestConvertFloat32KeepsSignalingNaN(t *testing.T) {
+func TestFloat32KeepsSignalingNaN(t *testing.T) {
 	type named float32
 	const bits = 0x7f800001
 	src := []float32{math.Float32frombits(bits)}
 	var dst []named
 	mustCopy(t, &dst, &src)
-	if got := math.Float32bits(float32(dst[0])); got != bits {
-		t.Errorf("bits = %#x, want %#x", got, bits)
+	var field struct{ F, G float32 }
+	mustCopy(t, &field, struct{ F float32 }{src[0]})
+	for i, f := range []float32{float32(dst[0]), field.F} {
+		if got := math.Float32bits(f); got != bits {
+			t.Errorf("copy %d: bits = %#x, want %#x", i, got, bits)
+		}
 	}
 }

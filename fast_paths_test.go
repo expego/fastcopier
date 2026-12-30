@@ -3,6 +3,7 @@ package fastcopier
 import (
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -161,6 +162,8 @@ func TestFastPathAllocs(t *testing.T) {
 	_, _ = Clone(flat)
 	_, _ = Clone(deep)
 	_ = Copy(&dst, &flat)
+	boxed := struct{ A, B any }{1000, time.Unix(1, 0)}
+	empty, nils, on := scalarSrc[string]{}, struct{ P, N *string }{}, WithNilOnZero(true)
 	cases := []struct {
 		name string
 		max  float64
@@ -170,6 +173,8 @@ func TestFastPathAllocs(t *testing.T) {
 		{"Clone flat", 0, func() { _, _ = Clone(flat) }},
 		// dst+src share one box; the slice and map are the only other allocations.
 		{"Clone deep", 4, func() { _, _ = Clone(deep) }},
+		{"Clone shares boxed scalars", 1, func() { _, _ = Clone(boxed) }},
+		{"zero fields that become nil", 0, func() { _ = Copy(&nils, &empty, on) }},
 	}
 	for _, c := range cases {
 		if got := testing.AllocsPerRun(50, c.fn); got > c.max {
@@ -210,6 +215,31 @@ func BenchmarkMerge_SliceOfFlat(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if err := Merge(&dst, &src); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkCopy_WideToPointers copies 60 scalars, two thirds of them zero, to a struct with pointers for every other one.
+func BenchmarkCopy_WideToPointers(b *testing.B) {
+	types := []reflect.Type{reflect.TypeFor[string](), reflect.TypeFor[int](), reflect.TypeFor[bool]()}
+	var from, to []reflect.StructField
+	for i := range 60 {
+		f := reflect.StructField{Name: "F" + strconv.Itoa(i), Type: types[i%len(types)]}
+		from = append(from, f)
+		if i%2 == 0 {
+			f.Type = reflect.PointerTo(f.Type)
+		}
+		to = append(to, f)
+	}
+	src, dst := reflect.New(reflect.StructOf(from)), reflect.New(reflect.StructOf(to))
+	for i := 0; i < len(from); i += len(types) {
+		src.Elem().Field(i).SetString("x")
+	}
+	d, s, on := dst.Interface(), src.Interface(), WithNilOnZero(true)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := Copy(d, s, on); err != nil {
 			b.Fatal(err)
 		}
 	}
