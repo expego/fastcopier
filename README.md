@@ -168,6 +168,8 @@ func main() {
 
 `WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. It does not fail if `WithIgnoreNonCopyableTypes` skips that pair, as then no field is copied. In fields it selects, values behind an `any` or in a map are copied whole.
 
+`WithFields` also fails with `ErrValueInvalid` on a name that neither struct of the outermost pair has, and writes nothing (`invalid value: WithFields: main.User and main.UserDTO have no field "Nmae"`). Names are keys after tag resolution, promoted and embedded ones included; unexported and `-` fields have none. Between a struct and a map only the struct's keys count, and an embedded struct is not one there. A name that only one side has is allowed. `WithFields()` with no names does nothing, so all fields are copied: check a list you build at run time for being empty.
+
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
 `WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type. A struct field, map value or map key that it drops writes no map entry: `Merge` keeps the entry `dst` has, and `Copy`, which always makes a new map, leaves the key out.
@@ -268,18 +270,19 @@ Copy main.Order → main.OrderDTO
   skipped (not copied): [Lines.Note]
 ```
 
-- `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`; for elements that cannot be copied (`[]S` to `[]int`), only the slice is listed, not the fields of `S`.
+- `FieldMapping.Action` is `ActionAssign` (`assign`), `ActionConvert` (`convert`), `ActionDeepCopy` (`deep-copy`) or `ActionSkip` (`skip`).
+- `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `ActionSkip`; for elements that cannot be copied (`[]S` to `[]int`), only the slice is listed, not the fields of `S`.
 - A struct pair is expanded only at its first place, so a later or recursive one is a single entry. The pair that `WithFields` applies to does not count as that place. An embedded pair counts as a pair of its own if its promoted fields are also copied elsewhere.
 - Nested pairs of one type are single entries, but `Skipped` lists what they leave out. Struct↔map pairs and registered copiers are single entries too. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
 - A registered copier for the root pair lists no fields.
 
 ## Errors
 
-Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved. The field is a dotted path from those types, such as `Items.Leaf.Note`; slices, arrays, map values and pointers add no segment. The message also names the two types at the end of the path, as inside an `any` they are known only at run time (`main.Top -> main.TopV (field "Items.Note": int -> string)`):
+Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved. The field is a dotted path from those types, such as `Items.Leaf.Note`; slices, arrays, map values and pointers add no segment. `SrcFieldType` and `DstFieldType` are the types at the end of the path, which inside an `any` are known only at run time, and equal `SrcType` and `DstType` without a path. The message names both pairs (`main.Top -> main.TopV (field "Items.Note": int -> string)`):
 
 ```go
 if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
-	fmt.Println(ce.SrcType, ce.DstType, ce.SrcField, ce.Err)
+	fmt.Println(ce.SrcType, ce.DstType, ce.SrcField, ce.SrcFieldType, ce.DstFieldType, ce.Err)
 }
 ```
 
@@ -379,11 +382,12 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - Drop `WithGlobalCache`.
 - `WithNilOnZero(true)` now keeps a pointer to a zero struct, also inside an interface. Tag a field `,nilonzero` where you relied on it becoming nil; `,keepzero` marks that only kept such a struct can go.
 - `Inspect` now covers nested structs, so a check such as `len(plan.Skipped) == 0` can start to fail on fields that were silently dropped before. `SrcField` and `DstField` are now Go field names, not tag names.
-- Change code that compares `CopyError.SrcField` or `DstField`: they now hold the full dotted path, so what was `Items` is `Items.Leaf.Note`. For a value in an `any`, `SrcType` and `DstType` are now the root types, not `int` and `string`; those are in the message.
+- Change code that compares `CopyError.SrcField` or `DstField`: they now hold the full dotted path, so what was `Items` is `Items.Leaf.Note`. For a value in an `any`, `SrcType` and `DstType` are now the root types, not `int` and `string`; those are now `SrcFieldType` and `DstFieldType`.
 - `Merge` can now return `ErrCircularReference` under `CircularRefSkip` too, when `src` reaches `dst` and grows while it is read; before, such a call ran until the stack or memory was used up.
 - `Context` is no longer exported: replace a custom option that sets one of its fields with the matching `With...` function.
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
 - `WithFields` now returns `ErrValueInvalid` where it finds no struct to select from, such as an `any`, `[]any` or a map copied to a map; before, it copied every field, also those you left out. Pass the struct itself, or drop the option to copy everything.
+- `WithFields` now returns `ErrValueInvalid` (and `MustPrepare` panics) on a name that no outermost struct has, such as a typo, a Go field name that a tag renames or a removed field; before, it was ignored. Fix or drop the name.
 - A nil map no longer passes a `,required` field: it fails like an empty map.
 - With `WithIgnoreNonCopyableTypes`, a dropped struct field, map value or map key no longer writes a zero map entry; read a missing key as dropped.
 

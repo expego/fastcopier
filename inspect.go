@@ -7,12 +7,12 @@ import (
 	"strings"
 )
 
-// Values of FieldMapping.Action.
+// Values of FieldMapping.Action: a plain set, a type conversion, a copy by a plan of its own, and no copy.
 const (
-	actionAssign   = "assign"
-	actionConvert  = "convert"
-	actionDeepCopy = "deep-copy"
-	actionSkip     = "skip"
+	ActionAssign   = "assign"
+	ActionConvert  = "convert"
+	ActionDeepCopy = "deep-copy"
+	ActionSkip     = "skip"
 )
 
 // FieldMapping describes how a single field will be copied from source to destination.
@@ -25,7 +25,7 @@ type FieldMapping struct {
 	SrcType string
 	// DstType is the Go type of the destination field.
 	DstType string
-	// Action describes what the copier will do: "assign", "convert", "deep-copy", or "skip".
+	// Action is what the copier will do: ActionAssign, ActionConvert, ActionDeepCopy or ActionSkip.
 	Action string
 }
 
@@ -278,12 +278,12 @@ func (s *skipScan) report(index []int) {
 func planAction(p plan) string {
 	switch p.(type) {
 	case nil, assignPlan, opaquePlan, chanPlan:
-		return actionAssign
+		return ActionAssign
 	case convertPlan:
-		return actionConvert
+		return ActionConvert
 	case skipPlan:
-		return actionSkip
+		return ActionSkip
 	default:
-		return actionDeepCopy
+		return ActionDeepCopy
 	}
 }

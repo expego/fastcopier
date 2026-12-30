@@ -1,6 +1,7 @@
 package fastcopier_test
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -174,7 +175,7 @@ func TestInspectMatchesCopy(t *testing.T) {
 		p.dst, p.src, p.tags = reflect.TypeOf(dst), reflect.TypeOf(src), tags
 		return p
 	}
-	mask := fastcopier.WithFields("ID", "Title", "Leaf", "PLeaves", "Ints", "EA", "Next", "Vals", "Name", "One", "Base")
+	names := []string{"ID", "Title", "Leaf", "PLeaves", "Ints", "EA", "Next", "Vals", "Name", "One", "Base"}
 	recTags := fastcopier.WithFieldTags(fastcopier.TagsFor[GDNode, GSNode](map[string]string{"Key": "ID", "Sec": "-"}))
 	for _, p := range []struct {
 		dst, src reflect.Type
@@ -187,6 +188,11 @@ func TestInspectMatchesCopy(t *testing.T) {
 		pair(map[string]any{}, SMRec{}, smNoTags), pair(map[string]int{}, SMInts{}, smNoTags),
 		pair(dst{}, src{}, nil), pair([]OSRoot{}, []OSRoot{}, oTags), pair([]*GSNode{}, []*GSNode{}, nil),
 	} {
+		// WithFields rejects a name the pair lacks.
+		known := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+			_, err := fastcopier.Inspect(reflect.New(p.dst).Interface(), reflect.New(p.src).Interface(), fastcopier.WithFields(name))
+			return errors.Is(err, fastcopier.ErrValueInvalid)
+		})
 		skipped := 0
 		for bits := range 32 {
 			opts := []fastcopier.Option{fastcopier.WithNilOnZero(bits&1 != 0), fastcopier.WithSkipZeroFields(bits&2 != 0),
@@ -195,7 +201,7 @@ func TestInspectMatchesCopy(t *testing.T) {
 				opts = append(opts, p.tags)
 			}
 			if bits&16 != 0 {
-				opts = append(opts, mask)
+				opts = append(opts, fastcopier.WithFields(known...))
 			}
 			skipped += iCheck(t, p.dst, p.src, opts)
 		}

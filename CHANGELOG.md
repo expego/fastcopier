@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `CopyError.SrcFieldType` and `DstFieldType`: the types of the values at the end of `SrcField` and `DstField`.
+- `ActionAssign`, `ActionConvert`, `ActionDeepCopy` and `ActionSkip`: the values of `FieldMapping.Action`.
+
 ### Removed
 
 - `WithGlobalCache` and `Context.UseGlobalCache`: drop them, as plans are cached by default; `WithTagName` still keeps its plans out of the cache.
@@ -19,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`Map` takes its type parameters as `[Dst, Src]`,** like `TagsFor` and `RegisterCopier`: replace `Map[User, UserDTO](users)` with `Map[UserDTO](users)`.
 - **`Inspect` covers nested structs:** `Fields` and `Skipped` hold dotted paths such as `Items.Leaf.Note`, so a check on `Skipped` can now find fields that were silently dropped before. `Skipped` lists every exported `src` field with no effect on `dst`, including those a `WithFields` mask leaves out or a pair of one type loses to a tag, and no longer lists an embedded struct whose promoted fields are copied; ambiguous ones are named `Left.Ref`. `FieldMapping.SrcField` and `DstField` are Go field names, not tag names, and `String()` says `skipped (not copied)`.
 - **`WithFields` fails when it finds no struct:** if the types lead to no struct to select fields from (from or to an `any` or `[]any`, map to map, scalars), `Copy`, `Clone`, `Map`, `Merge` and `Inspect` return `ErrValueInvalid` and `MustPrepare` panics. Before, the option was ignored and all fields were copied, also those the caller wanted to leave out. A pair that `WithIgnoreNonCopyableTypes` skips is not an error.
+- **`WithFields` fails on an unknown name:** every name must be the key of an exported field of the outermost `src` or `dst` struct (only of the struct, when the other side is a map), or the call returns `ErrValueInvalid`, listing the unknown names, before `dst` is written. Before, such a name was ignored, so a typo copied less than asked, or nothing.
 - `CopyError.SrcField` and `DstField` name the whole dotted path to the field that cannot be copied (`Items.Leaf.Note`), not only the outermost field; struct↔map errors now name the field too, also for a `map[any]V`. An error for a value in an interface now has such a path too, so its `SrcType` and `DstType` are the root types and no longer those of the value. The message names both pairs: `main.Top -> main.TopV (field "Items.Note": int -> string)`.
 
 ### Fixed

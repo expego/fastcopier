@@ -601,6 +601,10 @@ func TestRegressionWithFieldsDepth(t *testing.T) {
 		{name: "recursive type", run: func() (any, error) {
 			return copyOnto(wfNode{}, wfNode{"root", []wfNode{{Name: "kid", Kids: []wfNode{{Name: "leaf"}}}}}, WithFields("Kids"))
 		}, want: wfNode{Kids: []wfNode{{Name: "kid", Kids: []wfNode{{Name: "leaf"}}}}}},
+		{name: "unknown name", run: func() (any, error) { return copyOnto(wfOut{}, wfSrc(), WithFields("Name", "Nmae")) }, wantE: ErrValueInvalid},
+		{name: "name only dst has", run: func() (any, error) {
+			return copyOnto(struct{ A, B int }{}, struct{ A int }{1}, WithFields("B"))
+		}, want: struct{ A, B int }{}},
 		{name: "nested registered copier", run: func() (any, error) {
 			return copyOnto(struct{ X regABReg }{}, struct{ X regABReg }{regABReg{1, 2}}, WithFields("X"))
 		}, want: struct{ X regABReg }{regABReg{99, 99}}},
@@ -616,11 +620,14 @@ func TestRegressionWithFieldsDepth(t *testing.T) {
 func TestWithFields_NoStructFails(t *testing.T) {
 	var boxed any = ruleUser{"n", "s"}
 	name := WithFields("Name")
-	for _, src := range []any{&boxed, boxed, []any{boxed}, map[string]any{"k": boxed}, 1} {
+	for _, src := range []any{&boxed, boxed, []any{boxed}, map[string]any{"k": boxed}, 1, ruleBase{1, 2}} {
 		mustCopy(t, &[]ruleUser{}, []ruleUser(nil), name) // only types count; a masked call before must not matter
 		dst := reflect.New(reflect.TypeFor[any]())
-		if _, ok := src.(*any); ok {
+		switch src.(type) {
+		case *any:
 			dst = reflect.New(reflect.TypeFor[ruleUser]())
+		case ruleBase: // a struct, but without the name
+			dst = reflect.New(reflect.TypeFor[ruleBase]())
 		}
 		_, errInspect := Inspect(dst.Interface(), src, name)
 		_, errMap := Map[any]([]any{src}, name)
