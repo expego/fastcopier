@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `CopyError.SrcFieldType` and `DstFieldType`: the types of the values at the end of `SrcField` and `DstField`.
+
 ### Removed
 
 - `WithGlobalCache` and `Context.UseGlobalCache`: drop them, as plans are cached by default; `WithTagName` still keeps its plans out of the cache.

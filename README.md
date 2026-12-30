@@ -277,11 +277,11 @@ Copy main.Order → main.OrderDTO
 
 ## Errors
 
-Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved. The field is a dotted path from those types, such as `Items.Leaf.Note`; slices, arrays, map values and pointers add no segment. The message also names the two types at the end of the path, as inside an `any` they are known only at run time (`main.Top -> main.TopV (field "Items.Note": int -> string)`):
+Errors work with `errors.Is` (`ErrTypeNonCopyable`, `ErrCircularReference`, ...), and `*CopyError` carries the types and field involved. The field is a dotted path from those types, such as `Items.Leaf.Note`; slices, arrays, map values and pointers add no segment. `SrcFieldType` and `DstFieldType` are the types at the end of the path, which inside an `any` are known only at run time, and equal `SrcType` and `DstType` without a path. The message names both pairs (`main.Top -> main.TopV (field "Items.Note": int -> string)`):
 
 ```go
 if ce, ok := errors.AsType[*fastcopier.CopyError](err); ok {
-	fmt.Println(ce.SrcType, ce.DstType, ce.SrcField, ce.Err)
+	fmt.Println(ce.SrcType, ce.DstType, ce.SrcField, ce.SrcFieldType, ce.DstFieldType, ce.Err)
 }
 ```
 
@@ -381,7 +381,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - Drop `WithGlobalCache`.
 - `WithNilOnZero(true)` now keeps a pointer to a zero struct, also inside an interface. Tag a field `,nilonzero` where you relied on it becoming nil; `,keepzero` marks that only kept such a struct can go.
 - `Inspect` now covers nested structs, so a check such as `len(plan.Skipped) == 0` can start to fail on fields that were silently dropped before. `SrcField` and `DstField` are now Go field names, not tag names.
-- Change code that compares `CopyError.SrcField` or `DstField`: they now hold the full dotted path, so what was `Items` is `Items.Leaf.Note`. For a value in an `any`, `SrcType` and `DstType` are now the root types, not `int` and `string`; those are in the message.
+- Change code that compares `CopyError.SrcField` or `DstField`: they now hold the full dotted path, so what was `Items` is `Items.Leaf.Note`. For a value in an `any`, `SrcType` and `DstType` are now the root types, not `int` and `string`; those are now `SrcFieldType` and `DstFieldType`.
 - `Merge` can now return `ErrCircularReference` under `CircularRefSkip` too, when `src` reaches `dst` and grows while it is read; before, such a call ran until the stack or memory was used up.
 - `Context` is no longer exported: replace a custom option that sets one of its fields with the matching `With...` function.
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.

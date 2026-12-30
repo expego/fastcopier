@@ -30,11 +30,12 @@ type CopyError struct {
 	SrcField string
 	// DstField is the dotted destination field path from DstType, or empty for top-level errors.
 	DstField string
+	// SrcFieldType is the type of the value at the end of SrcField, its run-time type inside an interface, or SrcType without a path.
+	SrcFieldType string
+	// DstFieldType is the type of the value at the end of DstField, or DstType without a path.
+	DstFieldType string
 	// Err is the underlying sentinel error (e.g. ErrTypeNonCopyable).
 	Err error
-
-	// leafSrc and leafDst are the types at the end of the path, which an interface hides from the declared types.
-	leafSrc, leafDst string
 }
 
 func (e *CopyError) Error() string {
@@ -43,8 +44,8 @@ func (e *CopyError) Error() string {
 		if field == "" {
 			field = e.DstField
 		}
-		if e.leafSrc != "" {
-			return fmt.Sprintf("%v: %v -> %v (field %q: %v -> %v)", e.Err, e.SrcType, e.DstType, field, e.leafSrc, e.leafDst)
+		if e.SrcFieldType != "" && e.DstFieldType != "" {
+			return fmt.Sprintf("%v: %v -> %v (field %q: %v -> %v)", e.Err, e.SrcType, e.DstType, field, e.SrcFieldType, e.DstFieldType)
 		}
 		return fmt.Sprintf("%v: %v -> %v (field %q)", e.Err, e.SrcType, e.DstType, field)
 	}
@@ -56,7 +57,9 @@ func (e *CopyError) Unwrap() error { return e.Err }
 
 // newCopyError constructs a CopyError for a type-level failure (no field context).
 func newCopyError(err error, srcType, dstType reflect.Type) *CopyError {
-	return newFieldCopyError(err, srcType, dstType, "", "")
+	e := newFieldCopyError(err, srcType, dstType, "", "")
+	e.SrcFieldType, e.DstFieldType = e.SrcType, e.DstType
+	return e
 }
 
 // newFieldCopyError constructs a CopyError with field-level context.
@@ -71,9 +74,9 @@ func fieldError(err error, srcType, dstType reflect.Type, srcField, dstField str
 		return newFieldCopyError(err, srcType, dstType, srcField, dstField)
 	}
 	e := newFieldCopyError(ce.Err, srcType, dstType, joinPath(srcField, ce.SrcField), joinPath(dstField, ce.DstField))
-	e.leafSrc, e.leafDst = ce.leafSrc, ce.leafDst
+	e.SrcFieldType, e.DstFieldType = ce.SrcFieldType, ce.DstFieldType
 	if ce.SrcField == "" && ce.DstField == "" {
-		e.leafSrc, e.leafDst = ce.SrcType, ce.DstType
+		e.SrcFieldType, e.DstFieldType = ce.SrcType, ce.DstType
 	}
 	return e
 }

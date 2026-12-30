@@ -2,7 +2,9 @@ package fastcopier
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -194,8 +196,12 @@ func TestCopyError_Message(t *testing.T) {
 	}
 	err := Copy(&Dst{}, &Src{})
 	if ce, ok := errors.AsType[*CopyError](err); !ok || ce.SrcType != "fastcopier.Src" || ce.DstType != "fastcopier.Dst" ||
-		ce.SrcField != "V" || ce.DstField != "W" || ce.Err != ErrTypeNonCopyable { //nolint:errorlint // the sentinel itself
+		ce.SrcField != "V" || ce.DstField != "W" || ce.SrcFieldType != "chan int" || ce.DstFieldType != "func()" ||
+		ce.Err != ErrTypeNonCopyable { //nolint:errorlint // the sentinel itself
 		t.Errorf("got %+v, want a CopyError with both types and fields", ce)
+	}
+	if ce, ok := errors.AsType[*CopyError](Copy(new(int), "x")); !ok || ce.SrcFieldType != "string" || ce.DstFieldType != "int" {
+		t.Errorf("got %+v, want the field types of a CopyError without a path", ce)
 	}
 	if dst, err := Map[Dst]([]Src{{}}); dst != nil || !errors.Is(err, ErrTypeNonCopyable) {
 		t.Errorf("Map: got %v, %v", dst, err)
@@ -267,6 +273,9 @@ func TestCopyError_Path(t *testing.T) {
 				wantSrc, wantDst := reflect.TypeOf(tt.src).Elem().String(), reflect.TypeOf(tt.dst).Elem().String()
 				if ce.SrcType != wantSrc || ce.DstType != wantDst {
 					t.Fatalf("got types %s -> %s, want %s -> %s", ce.SrcType, ce.DstType, wantSrc, wantDst)
+				}
+				if end := fmt.Sprintf(": %s -> %s)", ce.SrcFieldType, ce.DstFieldType); !strings.HasSuffix(err.Error(), end) {
+					t.Fatalf("got %v, want field types %s", err, end)
 				}
 			}
 		})
