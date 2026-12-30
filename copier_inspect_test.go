@@ -226,6 +226,8 @@ func TestInspect_Nested(t *testing.T) {
 		{"field tags", &nsItemDTO{}, &nsItem{}, []fastcopier.Option{tags}, "[Leaf>Leaf Leaf.Note>Leaf.ID] [Leaf.ID]"},
 		{"mask", &twiceDTO{}, &twice{}, []fastcopier.Option{fastcopier.WithFields("B")},
 			"[B>B B.Leaf>B.Leaf B.Leaf.ID>B.Leaf.ID] [A B.Leaf.Note]"},
+		{"mask on a recursive type", &nsNodeDTO{}, &nsNode{}, []fastcopier.Option{fastcopier.WithFields("Next")},
+			"[Next>Next Next.Val>Next.Val Next.Next>Next.Next] [Val Lost Next.Lost]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := nsShape(t, tt.dst, tt.src, tt.options...); got != tt.want {

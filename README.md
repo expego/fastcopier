@@ -269,7 +269,7 @@ Copy main.Order → main.OrderDTO
 ```
 
 - `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`; for elements that cannot be copied (`[]S` to `[]int`), only the slice is listed, not the fields of `S`.
-- A struct pair is expanded only at its first place, so a later or recursive one is a single entry. An embedded pair counts as a pair of its own if its promoted fields are also copied elsewhere.
+- A struct pair is expanded only at its first place, so a later or recursive one is a single entry. The pair that `WithFields` applies to does not count as that place. An embedded pair counts as a pair of its own if its promoted fields are also copied elsewhere.
 - Nested pairs of one type are single entries, but `Skipped` lists what they leave out. Struct↔map pairs and registered copiers are single entries too. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
 - A registered copier for the root pair lists no fields.
 

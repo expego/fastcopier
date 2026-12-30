@@ -61,6 +61,7 @@ func (p *InspectPlan) String() string {
 // Inspect returns the copy plan for (dst, src) without copying; it uses the plan cache like Copy and is safe for concurrent use.
 //
 // A struct pair of two different types is expanded once, at its first place; a later or recursive place is one entry.
+// The struct pair WithFields applies to does not count as that place.
 // An embedded pair whose promoted fields are also copied elsewhere counts as a pair of its own.
 // Same-type pairs, registered copiers, struct↔map pairs and interfaces, whose contents are unknown before a copy, are one entry too.
 // Skipped still names what a same-type pair leaves out.
@@ -95,10 +96,11 @@ type inspector struct {
 	quiet  bool             // inside a same-type pair, which adds no entries to Fields
 }
 
-// walkKey is a pair and the src fields in it that the structs around it copy themselves, as these are not skipped there.
+// walkKey is a pair and what makes one place of it list other fields than the next.
 type walkKey struct {
 	customKey
-	copied string
+	copied string // the src fields in it that the structs around it copy themselves
+	masked bool
 }
 
 // fieldPath locates a struct pair below the root, as prefixes like "Items.Leaf.".
@@ -108,7 +110,7 @@ type fieldPath struct{ src, dst string }
 func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 	switch p := pl.(type) {
 	case *structPlan:
-		w.seen[walkKey{customKey: customKey{dstType: dstType, srcType: srcType}}] = true
+		w.seen[walkKey{customKey: customKey{dstType: dstType, srcType: srcType}, masked: w.masked}] = true
 		w.structFields(p, dstType, srcType, fieldPath{}, nil)
 	case assignPlan, opaquePlan, chanPlan, convertPlan, skipPlan,
 		*slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
@@ -125,7 +127,7 @@ func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 
 // nested adds the fields of the struct pairs pl leads to; copied holds the src fields the structs around it copy themselves.
 func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
-	key := walkKey{customKey: customKey{dstType: dstType, srcType: srcType}}
+	key := walkKey{customKey: customKey{dstType: dstType, srcType: srcType}, masked: w.masked}
 	if w.seen[key] {
 		return
 	}
