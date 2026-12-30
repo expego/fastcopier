@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - `CopyError.SrcFieldType` and `DstFieldType`: the types of the values at the end of `SrcField` and `DstField`.
+- `ActionAssign`, `ActionConvert`, `ActionDeepCopy` and `ActionSkip`: the values of `FieldMapping.Action`.
 
 ### Removed
 

@@ -51,9 +51,9 @@ func TestInspect(t *testing.T) {
 		dst, src     any
 		fields, skip string
 	}{
-		{"every action", &inDst{}, &inSrc{}, "[{UserName Name string string assign} {Count Count int int64 convert} " +
-			"{Item Item fastcopier_test.inItem fastcopier_test.inItem assign} {Tags Tags []string []string deep-copy} " +
-			"{Fn Fn func() chan int skip}]", "[Email]"},
+		{"every action", &inDst{}, &inSrc{}, "[{UserName Name string string " + fastcopier.ActionAssign + "} {Count Count int int64 " + fastcopier.ActionConvert +
+			"} {Item Item fastcopier_test.inItem fastcopier_test.inItem assign} {Tags Tags []string []string " + fastcopier.ActionDeepCopy +
+			"} {Fn Fn func() chan int " + fastcopier.ActionSkip + "}]", "[Email]"},
 		{"values copied whole", &inWhole{}, &inWhole{}, "[{At At time.Time time.Time assign} {Done Done chan int chan int assign}]", "[]"},
 		{"through an embedded pointer", &inPtrEmbed{}, inBase{}, "[{Value Value int int assign}]", "[]"},
 		{"slice", &[]inItem{}, &[]inItem{}, "[{[]fastcopier_test.inItem []fastcopier_test.inItem []fastcopier_test.inItem []fastcopier_test.inItem deep-copy}]", "[]"},
