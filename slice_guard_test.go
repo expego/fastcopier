@@ -258,7 +258,7 @@ func TestGuard_DetectionMatrix(t *testing.T) {
 		{"copier repoints a dst slice into src after the guard", func(t *testing.T) {
 			RegisterCopier(func(dst, src *guardRepoint) error { *dst.P = (*src.P)[1:1]; return nil })
 			t.Cleanup(func() {
-				customRegistry.Delete(customKey{reflect.TypeFor[guardRepoint](), reflect.TypeFor[guardRepoint]()})
+				customRegistry.Delete(typePair{reflect.TypeFor[guardRepoint](), reflect.TypeFor[guardRepoint]()})
 			})
 			src := guardRepointHolder{S: append(make([]int, 0, 8), 1, 2, 3)}
 			src.X.P = &src.S

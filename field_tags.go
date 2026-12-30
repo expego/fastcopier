@@ -47,7 +47,7 @@ func checkTag(dst reflect.Type, name, value string) {
 
 // fieldTagSet is the state of one WithFieldTags value, shared by every call that uses it.
 type fieldTagSet struct {
-	pairs map[customKey]map[string]string
+	pairs map[typePair]map[string]string
 	table atomic.Pointer[planTable] // plans built with these tags; written under plansMu
 }
 
@@ -55,12 +55,12 @@ type fieldTagSet struct {
 // The last one in a call wins, struct↔map copies ignore it, a listed pair bypasses its registered copier, and a zero or repeated pair panics.
 // Fields promoted from an embedded struct keep their struct tags, so a rename in it cannot take a key that only the outer src has.
 func WithFieldTags(pairs ...FieldTags) Option {
-	set := &fieldTagSet{pairs: make(map[customKey]map[string]string, len(pairs))}
+	set := &fieldTagSet{pairs: make(map[typePair]map[string]string, len(pairs))}
 	for _, p := range pairs {
 		if p.dst == nil {
 			panic("fastcopier.WithFieldTags: zero FieldTags; build each one with TagsFor")
 		}
-		key := customKey{dstType: p.dst, srcType: p.src}
+		key := typePair{dstType: p.dst, srcType: p.src}
 		if _, ok := set.pairs[key]; ok {
 			panic(fmt.Sprintf("fastcopier.WithFieldTags: pair (%v, %v) listed twice", p.dst, p.src))
 		}
@@ -74,7 +74,7 @@ func (ctx *copyCtx) virtualTags(dstType, srcType reflect.Type) map[string]string
 	if ctx.fieldTags == nil {
 		return nil
 	}
-	return ctx.fieldTags.pairs[customKey{dstType: dstType, srcType: srcType}]
+	return ctx.fieldTags.pairs[typePair{dstType: dstType, srcType: srcType}]
 }
 
 // planRef is where this call's plans are read and published.

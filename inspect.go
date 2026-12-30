@@ -93,7 +93,7 @@ type inspector struct {
 
 // walkKey is a pair and what makes one place of it list other fields than the next.
 type walkKey struct {
-	customKey
+	typePair
 	copied string // the src fields in it that the structs around it copy themselves
 	masked bool
 }
@@ -105,7 +105,7 @@ type fieldPath struct{ src, dst string }
 func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 	switch p := pl.(type) {
 	case *structPlan:
-		w.seen[walkKey{customKey: customKey{dstType: dstType, srcType: srcType}, masked: w.masked}] = true
+		w.seen[walkKey{typePair: typePair{dstType: dstType, srcType: srcType}, masked: w.masked}] = true
 		w.structFields(p, dstType, srcType, fieldPath{}, nil)
 	case assignPlan, opaquePlan, convertPlan, skipPlan,
 		*slicePlan, *mapPlan, *structToMapPlan, *mapToStructPlan, *ifaceSrcPlan, *ifaceDstPlan, *deferredPlan:
@@ -122,7 +122,7 @@ func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 
 // nested adds the fields of the struct pairs pl leads to; copied holds the src fields the structs around it copy themselves.
 func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
-	key := walkKey{customKey: customKey{dstType: dstType, srcType: srcType}, masked: w.masked}
+	key := walkKey{typePair: typePair{dstType: dstType, srcType: srcType}, masked: w.masked}
 	if w.seen[key] {
 		return
 	}

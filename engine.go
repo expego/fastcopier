@@ -229,7 +229,7 @@ func registeredPlanFor(ctx *copyCtx, dstType, srcType reflect.Type) (plan, bool)
 	if ctx.virtualTags(dstType, srcType) != nil {
 		return nil, false
 	}
-	p, ok := customRegistry.Load(customKey{dstType: dstType, srcType: srcType})
+	p, ok := customRegistry.Load(typePair{dstType: dstType, srcType: srcType})
 	if !ok {
 		return nil, false
 	}

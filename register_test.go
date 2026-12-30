@@ -7,7 +7,7 @@ import (
 )
 
 // Delete undoes a registration so tests do not affect each other.
-func (r *registry) Delete(k customKey) {
+func (r *registry) Delete(k typePair) {
 	r.m.Delete(k)
 	resetPlans()
 }
@@ -16,7 +16,7 @@ type regSrc struct{ X, Y int }
 type regDst struct{ X, Y int }
 
 func TestRegisterCopier(t *testing.T) {
-	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[regDst](), srcType: reflect.TypeFor[regSrc]()})
+	defer customRegistry.Delete(typePair{dstType: reflect.TypeFor[regDst](), srcType: reflect.TypeFor[regSrc]()})
 	refused, src, dst := errors.New("copy refused"), regSrc{X: 3, Y: 7}, regDst{}
 	RegisterCopier(func(*regDst, *regSrc) error { return refused })
 	for _, v := range []any{&src, &src, src} { // the first call builds the plan, the others find it cached
@@ -61,7 +61,7 @@ func BenchmarkRegisteredCopier(b *testing.B) {
 		dst.C = src.C
 		return nil
 	})
-	defer customRegistry.Delete(customKey{
+	defer customRegistry.Delete(typePair{
 		dstType: reflect.TypeFor[bDst](),
 		srcType: reflect.TypeFor[bSrc](),
 	})

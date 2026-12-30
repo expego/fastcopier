@@ -69,8 +69,8 @@ type ptRegDst struct {
 	S []int
 }
 
-func ptRegKey() customKey {
-	return customKey{dstType: reflect.TypeFor[ptRegDst](), srcType: reflect.TypeFor[ptRegSrc]()}
+func ptRegKey() typePair {
+	return typePair{dstType: reflect.TypeFor[ptRegDst](), srcType: reflect.TypeFor[ptRegSrc]()}
 }
 
 func ptRegCopy(t *testing.T) ptRegDst {
@@ -116,7 +116,7 @@ func TestPlanTable_RegistrationDuringCopy(t *testing.T) {
 		H hooked
 		I any
 	}
-	hookKey := customKey{dstType: reflect.TypeFor[hooked](), srcType: reflect.TypeFor[hooked]()}
+	hookKey := typePair{dstType: reflect.TypeFor[hooked](), srcType: reflect.TypeFor[hooked]()}
 	defer customRegistry.Delete(hookKey)
 	defer customRegistry.Delete(ptRegKey())
 	customRegistry.Store(hookKey, ptHookPlan{hook: sync.OnceFunc(func() {
@@ -166,7 +166,7 @@ func ptList() *ptNode { return &ptNode{V: 1, Next: &ptNode{V: 2, Next: &ptNode{V
 
 func TestPlanTable_DeferredPlanSeesRegistration(t *testing.T) {
 	// The recursive edge is the pointer pair, so that is what a registration must hit.
-	key := customKey{dstType: reflect.TypeFor[*ptNode](), srcType: reflect.TypeFor[*ptNode]()}
+	key := typePair{dstType: reflect.TypeFor[*ptNode](), srcType: reflect.TypeFor[*ptNode]()}
 	defer customRegistry.Delete(key)
 	copyList := func() ptHolder {
 		var d ptNode
@@ -316,7 +316,7 @@ func TestPlanTable_RegisterWhileCopying(t *testing.T) {
 	type flat struct{ V int }
 	type src struct{ F flat }
 	type dst struct{ F flat }
-	key := customKey{dstType: reflect.TypeFor[flat](), srcType: reflect.TypeFor[flat]()}
+	key := typePair{dstType: reflect.TypeFor[flat](), srcType: reflect.TypeFor[flat]()}
 	defer customRegistry.Delete(key)
 
 	var registered atomic.Bool

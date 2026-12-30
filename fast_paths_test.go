@@ -98,7 +98,7 @@ type cloneRegT struct {
 }
 
 func TestCloneUsesRegisteredCopier(t *testing.T) {
-	key := customKey{dstType: reflect.TypeFor[cloneRegT](), srcType: reflect.TypeFor[cloneRegT]()}
+	key := typePair{dstType: reflect.TypeFor[cloneRegT](), srcType: reflect.TypeFor[cloneRegT]()}
 	defer customRegistry.Delete(key)
 	src := cloneRegT{V: 1, S: []int{1}}
 	if got, _ := Clone(src); got.V != 1 {
