@@ -64,10 +64,10 @@ type copyCtx struct {
 	// maskUsed is set once the build has applied fieldMask to a struct pair or a struct and map pair, or skipped the pair.
 	maskUsed bool
 
-	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.
+	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath.
 	path     [maxPathDepth]pathKey
 	depth    int
-	deepPath map[pathKey]int
+	deepPath map[pathKey]bool
 
 	// memo maps each src pointee to its dst copy when preserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value

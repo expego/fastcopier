@@ -97,9 +97,9 @@ func (ctx *copyCtx) enter(key pathKey) bool {
 		return true
 	}
 	if ctx.deepPath == nil {
-		ctx.deepPath = make(map[pathKey]int, 4)
+		ctx.deepPath = make(map[pathKey]bool, 4)
 	}
-	ctx.deepPath[key] = len(ctx.deepPath)
+	ctx.deepPath[key] = true
 	return true
 }
 
@@ -109,11 +109,7 @@ func (ctx *copyCtx) onPath(key pathKey) bool {
 			return true
 		}
 	}
-	if len(ctx.deepPath) == 0 {
-		return false
-	}
-	_, ok := ctx.deepPath[key]
-	return ok
+	return len(ctx.deepPath) > 0 && ctx.deepPath[key]
 }
 
 // leave undoes enter; key is on the stack top or, past maxPathDepth, in the map.
@@ -123,19 +119,6 @@ func (ctx *copyCtx) leave(key pathKey) {
 		return
 	}
 	delete(ctx.deepPath, key)
-}
-
-// mark returns the path length, to unwind to.
-func (ctx *copyCtx) mark() int { return ctx.depth + len(ctx.deepPath) }
-
-// unwind drops the entries added since mark after an error that does not end the call.
-func (ctx *copyCtx) unwind(mark int) {
-	ctx.depth = min(mark, maxPathDepth)
-	for key, i := range ctx.deepPath {
-		if i >= mark-ctx.depth {
-			delete(ctx.deepPath, key)
-		}
-	}
 }
 
 // cycleError returns the error for the cycle that key closes, or nil if the caller's policy is to skip it.

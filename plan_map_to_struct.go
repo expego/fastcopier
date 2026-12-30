@@ -49,7 +49,7 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *copyCtx) (miss
 	if p.required > 1 && p.lacksKey(src) {
 		dst = scratch(dst)
 	}
-	mark, guard := ctx.mark(), ctx.guard
+	guard := ctx.guard
 	shared := len(p.lists.dstSlices) > 0 && guard.n > 0
 	for i := range p.fields {
 		f := &p.fields[i]
@@ -76,7 +76,6 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *copyCtx) (miss
 			return atKey(ctx, err, dst, src, f)
 		}
 		if err != nil {
-			ctx.unwind(mark)
 			ctx.forget(made)
 		}
 	}

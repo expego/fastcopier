@@ -37,7 +37,7 @@ func (w *mergeWatch) note(v reflect.Value) {
 func (ctx *copyCtx) runaway() bool {
 	w := &ctx.watch
 	w.steps++
-	if depth := ctx.mark(); w.steps >= w.maxSteps || depth >= w.maxDepth {
+	if depth := ctx.depth + len(ctx.deepPath); w.steps >= w.maxSteps || depth >= w.maxDepth {
 		w.look(depth)
 	}
 	return w.endless
