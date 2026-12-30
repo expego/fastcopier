@@ -70,7 +70,10 @@ type copyCtx struct {
 	deepPath map[pathKey]int
 
 	// memo maps each src pointee to its dst copy when preserveSharing is on (lazy-initialised).
-	memo map[memoKey]memoCopy
+	memo map[memoKey]reflect.Value
+
+	// memoKeys lists the keys of memo in the order they were added, for forget.
+	memoKeys []memoKey
 
 	// built holds the plans this copyCtx has built but not published; building is set during a build.
 	built    map[planKey]builtPlan
@@ -225,10 +228,11 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 func (ctx *copyCtx) reset() {
 	ctx.depth = 0
 	clear(ctx.deepPath)
-	if len(ctx.memo) > maxPooledMemo {
-		ctx.memo = nil // don't pin a huge table in the pool
+	if len(ctx.memo) > maxPooledMemo || cap(ctx.memoKeys) > 2*maxPooledMemo { // forget shrinks only the length
+		ctx.memo, ctx.memoKeys = nil, nil // don't pin a huge table in the pool
 	} else if len(ctx.memo) > 0 {
 		clear(ctx.memo) // drops every src/dst reference
+		ctx.memoKeys = ctx.memoKeys[:0]
 	}
 	if ctx.guard.active {
 		ctx.guard = sliceGuard{} // only left set if a copy panicked

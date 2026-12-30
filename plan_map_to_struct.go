@@ -63,7 +63,7 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *copyCtx) (miss
 			}
 			continue
 		}
-		made := len(ctx.memo)
+		made := len(ctx.memoKeys)
 		err := ctx.own(f.err) // a build error, met only now that the map has the key
 		if err == nil {
 			if shared {

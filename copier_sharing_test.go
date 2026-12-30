@@ -280,12 +280,18 @@ func TestPreserveSharing_ResetClearsMemo(t *testing.T) {
 
 func TestPreserveSharing_ResetDropsLargeMemo(t *testing.T) {
 	ctx := newContext()
-	for i := 0; i <= maxPooledMemo; i++ {
-		ctx.remember(memoKey{ptr: uintptr(i + 1)}, reflect.Value{})
-	}
-	ctx.reset()
-	if ctx.memo != nil {
-		t.Fatalf("pooled copyCtx kept a %d-entry memo", len(ctx.memo))
+	for _, tt := range []struct{ made, kept int }{{maxPooledMemo + 1, maxPooledMemo + 1}, {2*maxPooledMemo + 1, 1}} {
+		for i := range tt.made {
+			ctx.remember(memoKey{ptr: uintptr(i + 1)}, reflect.Value{})
+		}
+		ctx.forget(tt.kept)
+		if _, first := ctx.memo[memoKey{ptr: 1}]; !first || len(ctx.memo) != tt.kept || len(ctx.memoKeys) != tt.kept {
+			t.Fatalf("forget(%d) kept %d entries, %d keys", tt.kept, len(ctx.memo), len(ctx.memoKeys))
+		}
+		ctx.reset()
+		if ctx.memo != nil || ctx.memoKeys != nil {
+			t.Fatalf("pooled copyCtx kept a memo that held %d entries", tt.made)
+		}
 	}
 }
 
