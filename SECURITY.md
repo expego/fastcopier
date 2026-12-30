@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-FastCopier is pre-1.0. Security fixes go into v0.3.x and `master`. Older versions are retracted and not supported.
+FastCopier is pre-1.0. Security fixes go into v0.4.x and `master`. Older versions are not supported.
 
 ## Reporting a Vulnerability
 

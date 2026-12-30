@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
 
 - `CopyError.SrcFieldType` and `DstFieldType`: the types of the values at the end of `SrcField` and `DstField`.
@@ -35,6 +37,7 @@ Results do not change. Measured on an Apple M4:
 - With `WithNilOnZero` or `,nilonzero`, a zero scalar or an empty slice or map is no longer copied before the field becomes nil. The same struct with 3 of 4 fields empty takes 0.8 instead of 2.1 µs, and 16 instead of 31 allocations.
 - Plain scalar fields between different struct types take about 35% less time (5 fields: 110 to 73 ns), and `Merge` of them 25% less.
 - Scalars and other values without references in an `any` are shared by `src` and `dst` and no longer boxed again: cloning a nested `map[string]any` takes about 18% less time and 23 instead of 41 allocations.
+- Slower: a map copied into a struct that already holds slices takes about 20% more time (406 to 491 ns for 5 fields and a nested map), as its slices are now checked for shared arrays. `Merge` of large slices takes 1-4% more.
 
 ### Fixed
 
