@@ -313,6 +313,12 @@ func TestStructMapRules(t *testing.T) {
 			C *chan int
 			A *any
 		}{new(chan int), ptrTo[any]("x")}, &map[string]*int{}, nil, []Option{ignore}},
+		{"dropped map value", &map[string]int{"a": 5}, m{"a": make(chan int), "b": 1}, &map[string]int{"b": 1}, nil, []Option{ignore}},
+		{"dropped map value under merge", &map[string]int{"a": 5}, m{"a": make(chan int), "b": 1}, &map[string]int{"a": 5, "b": 1}, nil, []Option{ignore, merge}},
+		{"dropped map value by type", &map[string]int{"a": 5}, map[string]chan int{"a": nil}, &map[string]int{"a": 5}, nil, []Option{ignore, merge}},
+		{"dropped map value behind pointers", &map[string]*int{}, map[string]*any{"a": ptrTo[any](ptrTo("x")), "b": nil}, &map[string]*int{"b": nil}, nil, []Option{ignore}},
+		{"dropped map key", &map[int]int{0: 5}, map[any]int{"x": 1, 2: 2}, &map[int]int{0: 5, 2: 2}, nil, []Option{ignore, merge}},
+		{"dropped map key by type", &map[int]string{}, map[string]string{"x": "y"}, &map[int]string{}, nil, []Option{ignore}},
 		{"merge writes present entries", &ruleEmb{ruleBase{1, 2}, "k", u}, m{"ID": 0, "Age": nil, "nick": ""}, &ruleEmb{ruleBase{0, 2}, "", u}, nil, []Option{merge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
