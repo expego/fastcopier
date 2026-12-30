@@ -17,7 +17,7 @@ func (skipPlan) Copy(_, _ reflect.Value, _ *copyCtx) error { return nil }
 
 var defaultSkipPlan = skipPlan{}
 
-// assignPlan copies src directly to dst (identical types).
+// assignPlan sets dst to src, as one Set copies the value or, for a func or channel, shares it.
 type assignPlan struct{}
 
 func (assignPlan) Copy(dst, src reflect.Value, _ *copyCtx) error { dst.Set(src); return nil }
@@ -60,13 +60,6 @@ func (convertPlan) Copy(dst, src reflect.Value, _ *copyCtx) error {
 
 var defaultConvertPlan = convertPlan{}
 
-// chanPlan copies a channel by reference.
-type chanPlan struct{}
-
-func (chanPlan) Copy(dst, src reflect.Value, _ *copyCtx) error { dst.Set(src); return nil }
-
-var defaultChanPlan = chanPlan{}
-
 // maxPathDepth is how many in-progress values a copyCtx tracks linearly before spilling to a map.
 const maxPathDepth = 16
 
@@ -97,9 +90,9 @@ func (ctx *copyCtx) enter(key pathKey) bool {
 		return true
 	}
 	if ctx.deepPath == nil {
-		ctx.deepPath = make(map[pathKey]int, 4)
+		ctx.deepPath = make(map[pathKey]bool, 4)
 	}
-	ctx.deepPath[key] = len(ctx.deepPath)
+	ctx.deepPath[key] = true
 	return true
 }
 
@@ -109,11 +102,7 @@ func (ctx *copyCtx) onPath(key pathKey) bool {
 			return true
 		}
 	}
-	if len(ctx.deepPath) == 0 {
-		return false
-	}
-	_, ok := ctx.deepPath[key]
-	return ok
+	return len(ctx.deepPath) > 0 && ctx.deepPath[key]
 }
 
 // leave undoes enter; key is on the stack top or, past maxPathDepth, in the map.
@@ -123,19 +112,6 @@ func (ctx *copyCtx) leave(key pathKey) {
 		return
 	}
 	delete(ctx.deepPath, key)
-}
-
-// mark returns the path length, to unwind to.
-func (ctx *copyCtx) mark() int { return ctx.depth + len(ctx.deepPath) }
-
-// unwind drops the entries added since mark after an error that does not end the call.
-func (ctx *copyCtx) unwind(mark int) {
-	ctx.depth = min(mark, maxPathDepth)
-	for key, i := range ctx.deepPath {
-		if i >= mark-ctx.depth {
-			delete(ctx.deepPath, key)
-		}
-	}
 }
 
 // cycleError returns the error for the cycle that key closes, or nil if the caller's policy is to skip it.
@@ -240,7 +216,7 @@ func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 
 // copyShared records the dst pointee before recursing so a cycle closes on the in-progress copy.
 func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *copyCtx) error {
-	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+	if sameAddr(dst, src) {
 		return nil // copying a pointer onto itself; keeping it also keeps sharing with sibling fields
 	}
 	if src.IsNil() {
@@ -407,7 +383,7 @@ type ifaceDstPlan struct {
 }
 
 func (p *ifaceDstPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
-	if src.Kind() == reflect.Interface && dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+	if src.Kind() == reflect.Interface && sameAddr(dst, src) {
 		return nil // copying an interface onto itself; replacing its value would break sharing with sibling fields
 	}
 	if src = unwrapIface(src); !src.IsValid() {

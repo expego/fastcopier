@@ -127,6 +127,7 @@ func applyTagValue(m *fieldMeta, value string) (unknown string) {
 
 // structFields holds the fields of a struct that a key reaches, shallowest first and in declaration order.
 type structFields struct {
+	typ    reflect.Type
 	list   []*fieldMeta
 	byKey  map[string]*fieldMeta
 	hidden bool         // some field is reached by no key
@@ -144,7 +145,7 @@ type embeddedStruct struct {
 // With flatten, as for maps, embedded fields are no keys themselves. virtual replaces tags of typ's own fields.
 func parseStructFields(typ reflect.Type, tagName string, flatten bool, virtual map[string]string) structFields {
 	n := typ.NumField()
-	fs := structFields{list: make([]*fieldMeta, 0, n), byKey: make(map[string]*fieldMeta, n)}
+	fs := structFields{typ: typ, list: make([]*fieldMeta, 0, n), byKey: make(map[string]*fieldMeta, n)}
 	seen := map[reflect.Type]bool{}
 	for level := []embeddedStruct{{typ: typ}}; len(level) > 0; {
 		var next []embeddedStruct

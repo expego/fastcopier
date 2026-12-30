@@ -428,8 +428,8 @@ func checkGraphs(t *testing.T, data []byte) map[string]int {
 		st["cycle-error"]++
 		return st
 	}
-	want := fuzzref.Dump(wantDst, fuzzref.Opts{Graph: ref.share})
 	for range 2 {
+		want := fuzzref.Dump(wantDst, fuzzref.Opts{Graph: ref.share})
 		dump, spans := fuzzref.Dump(got, fuzzref.Opts{Graph: ref.share}), oSpans(reflect.ValueOf(got), nil)
 		if dump != want {
 			t.Fatalf("%+v: dst != reference\nwant %s\ngot  %s\ninput %v", c, want, dump, data)
@@ -445,6 +445,7 @@ func checkGraphs(t *testing.T, data []byte) map[string]int {
 		if got, err = c.subject(src, got); err != nil {
 			t.Fatalf("%+v: second copy: %v\ninput %v", c, err, data)
 		}
+		c.reference(wantSrc, wantDst) // a second Merge can differ, as the first can end sharing inside dst
 	}
 	c.count(st, ref)
 	return st

@@ -15,7 +15,7 @@ type mapPlan struct {
 }
 
 func (p *mapPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
-	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() {
+	if dst.CanAddr() && src.CanAddr() && dst.UnsafeAddr() == src.UnsafeAddr() { // sameAddr, which is too big to inline
 		return nil // copying a map onto itself; the fresh dst map would empty src too
 	}
 	if src.IsNil() {

@@ -346,7 +346,7 @@ func TestPreserveSharing_BypassesRegisteredCopier(t *testing.T) {
 		dst.A, dst.B = &shLeaf{V: src.A.V}, &shLeaf{V: src.B.V}
 		return nil
 	})
-	defer customRegistry.Delete(customKey{dstType: reflect.TypeFor[shPair](), srcType: reflect.TypeFor[shPair]()})
+	defer customRegistry.Delete(typePair{dstType: reflect.TypeFor[shPair](), srcType: reflect.TypeFor[shPair]()})
 
 	p := buildShPair()
 	src := shRegHolder{Name: "h", P: *p, Q: p}

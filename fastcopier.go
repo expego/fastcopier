@@ -64,10 +64,10 @@ type copyCtx struct {
 	// maskUsed is set once the build has applied fieldMask to a struct pair or a struct and map pair, or skipped the pair.
 	maskUsed bool
 
-	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.
+	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath.
 	path     [maxPathDepth]pathKey
 	depth    int
-	deepPath map[pathKey]int
+	deepPath map[pathKey]bool
 
 	// memo maps each src pointee to its dst copy when preserveSharing is on (lazy-initialised).
 	memo map[memoKey]reflect.Value
@@ -224,7 +224,7 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 	return
 }
 
-// reset restores option defaults and drops per-call references so the copyCtx can be pooled.
+// reset restores option defaults and drops per-call references so the copyCtx can be pooled. After a panic it is not pooled.
 func (ctx *copyCtx) reset() {
 	ctx.depth = 0
 	clear(ctx.deepPath)
@@ -233,9 +233,6 @@ func (ctx *copyCtx) reset() {
 	} else if len(ctx.memo) > 0 {
 		clear(ctx.memo) // drops every src/dst reference
 		ctx.memoKeys = ctx.memoKeys[:0]
-	}
-	if ctx.guard.active {
-		ctx.guard = sliceGuard{} // only left set if a copy panicked
 	}
 	if ctx.skipZeroFields {
 		ctx.watch.src = reflect.Value{}
@@ -259,7 +256,6 @@ func (ctx *copyCtx) reset() {
 	ctx.copierRan = false
 	ctx.pathErr = nil
 	ctx.defTag = ""
-	ctx.building = false // only left set if a build panicked
 	if len(ctx.built) > 0 {
 		clear(ctx.built)
 	}
@@ -270,10 +266,7 @@ func (ctx *copyCtx) effectiveTagName() string {
 	if ctx.tagName != "" {
 		return ctx.tagName
 	}
-	if ctx.defTag != "" {
-		return ctx.defTag
-	}
-	return plans.Load().tag
+	return ctx.defTag
 }
 
 // WithCircularReferencePolicy sets the behaviour when a pointer cycle is detected.

@@ -49,14 +49,14 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *copyCtx) (miss
 	if p.required > 1 && p.lacksKey(src) {
 		dst = scratch(dst)
 	}
-	mark, guard := ctx.mark(), ctx.guard
+	guard := ctx.guard
 	shared := len(p.lists.dstSlices) > 0 && guard.n > 0
 	for i := range p.fields {
 		f := &p.fields[i]
 		val := src.MapIndex(f.key)
 		if !val.IsValid() {
 			if f.required && missing == nil {
-				missing = newRequiredFieldError(dst.Type(), f.dstKey)
+				missing = newRequiredFieldError(dst.Type(), f.key.String())
 				if i == 0 {
 					dst = scratch(dst) // nothing is written yet
 				}
@@ -76,7 +76,6 @@ func (p *mapToStructPlan) copyFields(dst, src reflect.Value, ctx *copyCtx) (miss
 			return atKey(ctx, err, dst, src, f)
 		}
 		if err != nil {
-			ctx.unwind(mark)
 			ctx.forget(made)
 		}
 	}
@@ -102,7 +101,7 @@ func atKey(ctx *copyCtx, err error, dst, src reflect.Value, f *mapField) error {
 		return err
 	}
 	dstType := dst.Type()
-	return ctx.own(fieldError(err, src.Type(), dstType, f.dstKey, dstType.FieldByIndex(f.dstIndex).Name))
+	return ctx.own(fieldError(err, src.Type(), dstType, f.key.String(), dstType.FieldByIndex(f.dstIndex).Name))
 }
 
 // skippable reports whether err says that a value does not fit its field; other errors come from cycles and registered copiers.
@@ -149,7 +148,7 @@ func (p *mapToStructPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) erro
 // addField plans the copy of the map entry that fills dm's field.
 func (p *mapToStructPlan) addField(ctx *copyCtx, dstType, srcType reflect.Type, dm *fieldMeta) {
 	f := mapField{required: dm.required, key: reflect.ValueOf(dm.key).Convert(srcType.Key())}
-	f.fieldPlan = fieldPlan{dstIndex: dm.index, dstKey: dm.key}
+	f.fieldPlan = fieldPlan{dstIndex: dm.index}
 	f.isArray = dm.field.Type.Kind() == reflect.Array
 	f.byValue = f.isArray || dm.field.Type.Kind() == reflect.Struct
 	f.dstNilOnZero, f.dstKeepStructs = ctx.nilsOnZero(dm)

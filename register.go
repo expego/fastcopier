@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 )
 
-// customKey identifies a registered copier by its (dst, src) type pair.
-type customKey struct {
+// typePair is a (dst, src) type pair, the key for registered copiers, field tags and Inspect.
+type typePair struct {
 	dstType reflect.Type
 	srcType reflect.Type
 }
@@ -18,9 +18,9 @@ type registry struct {
 	flat atomic.Bool // some pair of one flat type was registered, so flat types need a look inside
 }
 
-func (r *registry) Load(k customKey) (any, bool) { return r.m.Load(k) }
+func (r *registry) Load(k typePair) (any, bool) { return r.m.Load(k) }
 
-func (r *registry) Store(k customKey, v any) {
+func (r *registry) Store(k typePair, v any) {
 	r.m.Store(k, v)
 	if k.dstType == k.srcType && isFlatType(k.srcType) {
 		r.flat.Store(true)
@@ -36,7 +36,7 @@ func RegisterCopier[Dst, Src any](fn func(dst *Dst, src *Src) error) {
 	if fn == nil {
 		panic("fastcopier: registering a nil copy function")
 	}
-	key := customKey{dstType: reflect.TypeFor[Dst](), srcType: reflect.TypeFor[Src]()}
+	key := typePair{dstType: reflect.TypeFor[Dst](), srcType: reflect.TypeFor[Src]()}
 	customRegistry.Store(key, &registeredFuncPlan[Dst, Src]{fn: fn})
 }
 
