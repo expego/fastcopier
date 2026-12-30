@@ -46,6 +46,7 @@ Results do not change. Measured on an Apple M4:
 - With `WithPreserveSharing`, a map to struct copy that skips a value no longer leaves other fields pointing at its half-built copy through a cycle.
 - A nested struct that is skipped because its map lacks a `required` key is no longer left partly written. A root struct with a missing `required` key is left unwritten too.
 - A nil map now fails a `,required` field like an empty map does.
+- With `WithIgnoreNonCopyableTypes`, a `,required` field whose pointer pair is skipped (`*chan int` to `*int`) returns `ErrFieldRequireCopying`, as other skipped pairs do.
 - A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry, also when the value is behind a pointer.
 - The same holds from map to map: a value or key that `WithIgnoreNonCopyableTypes` drops writes no entry. Before, `Merge` replaced the entry in `dst` with zero, and a dropped key became the entry for `0` or `""`.
 - With `WithIgnoreNonCopyableTypes`, a pointer to a non-copyable type (`*chan int` to `*int` or `int`) leaves a `dst` field alone; before, it became a pointer to zero, or zero if `src` was nil. `Inspect` lists it as `skip`. A pointer to an `any` (`*any` to `*int`) that holds such a value leaves `dst` alone too.

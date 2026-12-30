@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -107,4 +108,25 @@ func TestInterfaceSharesOnlyPlainValues(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, build(1)) || !reflect.DeepEqual(src, build(2)) {
 		t.Errorf("got %#v, %v", got, err)
 	}
+}
+
+// A value taken from a struct into an interface must not keep that whole struct in memory.
+func TestCopy_InterfaceDoesNotRetainSrc(t *testing.T) {
+	type big struct {
+		T   time.Time
+		Buf [1 << 20]byte
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	kept := make([]struct{ T any }, 20)
+	for i := range kept {
+		mustCopy(t, &kept[i], big{T: time.Now()})
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if grown := int64(after.HeapAlloc) - int64(before.HeapAlloc); grown > 5<<20 {
+		t.Errorf("20 copies of a time keep %d bytes", grown)
+	}
+	runtime.KeepAlive(kept)
 }
