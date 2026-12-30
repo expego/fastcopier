@@ -220,7 +220,8 @@ func TestInspect_Nested(t *testing.T) {
 		{"map and array", &mapsDTO{}, &maps{}, nil, "[M>M M.ID>M.ID A>A] [M.Note]"},
 		{"same-type pair with a skip tag and a key used twice", &sameDTO{}, &same{}, nil, "[In>In] [In.A]"},
 		{"structs that embed each other", &pong{}, &ping{}, nil, "[NsPing>NsPong NsPing.NsPong>NsPong.NsPing " +
-			"NsPing.NsPong.NsPing>NsPong.NsPing.NsPong NsPing.NsPong.X>NsPong.NsPing.X NsPing.Y>NsPong.Y X>X Y>Y] []"},
+			"NsPing.NsPong.NsPing>NsPong.NsPing.NsPong NsPing.NsPong.NsPing.NsPong>NsPong.NsPing.NsPong.NsPing " +
+			"NsPing.NsPong.NsPing.Y>NsPong.NsPing.NsPong.Y NsPing.NsPong.X>NsPong.NsPing.X NsPing.Y>NsPong.Y X>X Y>Y] []"},
 		{"registered copier", &regDTO{}, &reg{}, nil, "[R>R] []"},
 		{"field tags", &nsItemDTO{}, &nsItem{}, []fastcopier.Option{tags}, "[Leaf>Leaf Leaf.Note>Leaf.ID] [Leaf.ID]"},
 		{"mask", &twiceDTO{}, &twice{}, []fastcopier.Option{fastcopier.WithFields("B")},
@@ -231,6 +232,38 @@ func TestInspect_Nested(t *testing.T) {
 				t.Errorf("got %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// Two pointers to embed per level give 2^levels paths, but the plan must grow by the same number of entries per level.
+func TestInspect_EmbeddedGrowth(t *testing.T) {
+	pair := func(levels int, embed bool) any {
+		field := func(name string, i int, typ reflect.Type) reflect.StructField {
+			tag := reflect.StructTag(fmt.Sprintf(`fastcopier:"%s%d"`, name, i))
+			return reflect.StructField{Name: fmt.Sprint(name, i), Type: typ, Tag: tag, Anonymous: embed && typ.Kind() == reflect.Pointer}
+		}
+		num, below := reflect.TypeFor[int](), []reflect.StructField(nil)
+		for i := levels; ; i-- {
+			a := reflect.StructOf(append(slices.Clone(below), field("Fa", i, num)))
+			b := reflect.StructOf(append(slices.Clone(below), field("Fb", i, num)))
+			if i == 0 {
+				return reflect.New(a).Interface()
+			}
+			if below = []reflect.StructField{field("A", i, reflect.PointerTo(a)), field("B", i, reflect.PointerTo(b))}; !embed {
+				below = append(below, field("Fa", i, num), field("Fb", i, num))
+			}
+		}
+	}
+	var sizes [2]int
+	for i, levels := range []int{5, 10} {
+		plan, err := fastcopier.Inspect(pair(levels, false), pair(levels, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes[i] = len(plan.Fields)
+	}
+	if sizes[1] > 3*sizes[0] {
+		t.Errorf("5 levels give %d entries, 10 levels %d", sizes[0], sizes[1])
 	}
 }
 

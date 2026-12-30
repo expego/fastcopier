@@ -61,7 +61,7 @@ func (p *InspectPlan) String() string {
 // Inspect returns the copy plan for (dst, src) without copying; it uses the plan cache like Copy and is safe for concurrent use.
 //
 // A struct pair of two different types is expanded once, at its first place; a later or recursive place is one entry.
-// An embedded pair whose promoted fields are also copied elsewhere does not count as that place.
+// An embedded pair whose promoted fields are also copied elsewhere counts as a pair of its own.
 // Same-type pairs, registered copiers, struct↔map pairs and interfaces, whose contents are unknown before a copy, are one entry too.
 // Skipped still names what a same-type pair leaves out.
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
@@ -95,10 +95,10 @@ type inspector struct {
 	quiet  bool             // inside a same-type pair, which adds no entries to Fields
 }
 
-// walkKey is a pair of which the parent struct copies some fields itself (partial) or none.
+// walkKey is a pair and the src fields in it that the structs around it copy themselves, as these are not skipped there.
 type walkKey struct {
 	customKey
-	partial bool
+	copied string
 }
 
 // fieldPath locates a struct pair below the root, as prefixes like "Items.Leaf.".
@@ -123,17 +123,16 @@ func (w *inspector) root(pl plan, dstType, srcType reflect.Type) {
 	}
 }
 
-// nested adds the fields of the struct pairs pl leads to; copied holds the src fields the parent struct copies itself.
+// nested adds the fields of the struct pairs pl leads to; copied holds the src fields the structs around it copy themselves.
 func (w *inspector) nested(pl plan, dstType, srcType reflect.Type, at fieldPath, copied [][]int) {
 	key := walkKey{customKey: customKey{dstType: dstType, srcType: srcType}}
 	if w.seen[key] {
 		return
 	}
-	if key.partial = len(copied) > 0; key.partial {
-		if w.seen[key] {
+	if len(copied) > 0 {
+		if key.copied = fmt.Sprint(copied); w.seen[key] {
 			return
 		}
-		defer delete(w.seen, key) // what the parent copies holds for this place only
 	}
 	w.seen[key] = true
 	outer := w.quiet
@@ -198,14 +197,15 @@ func (w *inspector) structFields(sp *structPlan, dstType, srcType reflect.Type, 
 	}
 }
 
-// below returns the rest of each index path that leads through parent.
+// below returns the rest of each index path that leads through parent, sorted so that equal sets are equal in a walkKey.
 func below(paths [][]int, parent []int) (rest [][]int) {
 	for _, p := range paths {
 		if len(p) > len(parent) && slices.Equal(p[:len(parent)], parent) {
 			rest = append(rest, p[len(parent):])
 		}
 	}
-	return rest
+	slices.SortFunc(rest, slices.Compare)
+	return slices.CompactFunc(rest, slices.Equal)
 }
 
 // selectorPath names the field at index as a Go selector does: bare if promoted, dotted if ambiguous or shadowed.
