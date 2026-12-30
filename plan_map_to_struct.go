@@ -112,7 +112,7 @@ func skippable(err error) bool {
 
 func (p *mapToStructPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	if srcType.Key().Kind() != reflect.String {
-		if ctx.ignoreNonCopyableTypes {
+		if ctx.skipsPair() {
 			return nil
 		}
 		return fmt.Errorf("%w: copying from 'map[%v]%v' to struct '%v' requires string key",

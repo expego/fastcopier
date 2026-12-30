@@ -115,7 +115,7 @@ func atEntry(ctx *copyCtx, err error, dst, src reflect.Value, e *mapEntry) error
 func (p *structToMapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	keyType, valType := dstType.Key(), dstType.Elem()
 	if !strType.ConvertibleTo(keyType) {
-		if ctx.ignoreNonCopyableTypes {
+		if ctx.skipsPair() {
 			return nil
 		}
 		return fmt.Errorf("%w: copying struct '%v' to 'map[%v]%v' requires string key",

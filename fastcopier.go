@@ -61,7 +61,7 @@ type copyCtx struct {
 	// fieldMask, when non-nil, names the keys (after tag resolution) copied in the outermost struct.
 	fieldMask map[string]struct{}
 
-	// maskUsed is set once the build has applied fieldMask to a struct pair or a struct and map pair.
+	// maskUsed is set once the build has applied fieldMask to a struct pair or a struct and map pair, or skipped the pair.
 	maskUsed bool
 
 	// path holds the values being copied, to find cycles: the first maxPathDepth in order, deeper ones in deepPath with their position.

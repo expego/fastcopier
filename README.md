@@ -166,7 +166,7 @@ func main() {
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value, also when the other side is a map; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
 
-`WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. In fields it selects, values behind an `any` or in a map are copied whole.
+`WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. It does not fail if `WithIgnoreNonCopyableTypes` skips that pair, as then no field is copied. In fields it selects, values behind an `any` or in a map are copied whole.
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 

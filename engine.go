@@ -116,6 +116,12 @@ func (ctx *copyCtx) suspendMask() (mask map[string]struct{}, restore func()) {
 	return mask, func() { ctx.fieldMask, ctx.flags = mask, flags }
 }
 
+// skipsPair reports whether a non-copyable pair is skipped, which also does what a field mask on it asks: nothing else is copied.
+func (ctx *copyCtx) skipsPair() bool {
+	ctx.maskUsed = ctx.maskUsed || ctx.ignoreNonCopyableTypes && ctx.fieldMask != nil
+	return ctx.ignoreNonCopyableTypes
+}
+
 // selected reports whether mask lets the field with key be copied.
 func selected(mask map[string]struct{}, key string) bool {
 	_, ok := mask[key]
@@ -363,7 +369,7 @@ func newStructPlan(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
 }
 
 func nonCopyable(ctx *copyCtx, dstType, srcType reflect.Type) (plan, error) {
-	if ctx.ignoreNonCopyableTypes {
+	if ctx.skipsPair() {
 		return defaultSkipPlan, nil
 	}
 	return nil, newCopyError(ErrTypeNonCopyable, srcType, dstType)
