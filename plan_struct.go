@@ -8,7 +8,6 @@ import (
 )
 
 // structPlan copies one struct to another field by field, or whole with its reference fields fixed up.
-// The parsed fields stay for Inspect; they are read-only after init.
 type structPlan struct {
 	tagName     string
 	fields      []*fieldPlan
@@ -27,7 +26,6 @@ type structPlan struct {
 	pure        bool // every by-value field plan overwrites its dst fully, so stale dst content cannot leak
 	dynFresh    bool // freshOK, and dst may be judged fresh at run time from its slice capacities
 	finished    bool // finish has run
-	src, dst    structFields
 }
 
 func (p *structPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
@@ -120,10 +118,10 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *copyCtx) error {
 
 func (p *structPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	p.tagName = ctx.effectiveTagName()
-	p.dst = parseStructFields(dstType, p.tagName, false, ctx.virtualTags(dstType, srcType))
-	p.src = parseStructFields(srcType, p.tagName, false, nil)
+	dst := parseStructFields(dstType, p.tagName, false, ctx.virtualTags(dstType, srcType))
+	src := parseStructFields(srcType, p.tagName, false, nil)
 
-	p.fields = make([]*fieldPlan, 0, len(p.dst.list))
+	p.fields = make([]*fieldPlan, 0, len(dst.list))
 	whole := canAssignWholeStruct(ctx, dstType, srcType, p.tagName)
 	p.initSlices(dstType, srcType, whole)
 	p.assignWhole = whole && (len(p.dstSlices) == 0 || hasUnexported(dstType))
@@ -135,28 +133,28 @@ func (p *structPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	mask, restore := ctx.suspendMask()
 	defer restore()
 	if mask != nil {
-		if err := checkMask(mask, dstType, srcType, p.src, p.dst); err != nil {
+		if err := checkMask(mask, dstType, srcType, src, dst); err != nil {
 			return err
 		}
 	}
-	for _, sm := range p.src.list {
-		if err := p.initField(ctx, dstType, srcType, sm.key, mask); err != nil {
+	for _, sm := range src.list {
+		if err := p.initField(ctx, &dst, &src, sm.key, mask); err != nil {
 			return err
 		}
 	}
 
-	if whole && p.dst.hidden {
+	if whole && dst.hidden {
 		if err := p.addHiddenFields(ctx, dstType, nil); err != nil {
 			return err
 		}
 	}
 
-	for _, dm := range p.dst.list {
+	for _, dm := range dst.list {
 		if dm.required && !dm.isCopied() {
 			return newRequiredFieldError(dstType, dm.field.Name)
 		}
 	}
-	for _, dm := range p.dst.lost {
+	for _, dm := range dst.lost {
 		if !whole && !dm.isCopied() {
 			return newRequiredFieldError(dstType, dm.field.Name)
 		}
@@ -183,29 +181,29 @@ func (p *structPlan) initSlices(dstType, srcType reflect.Type, whole bool) {
 }
 
 // initField plans the copy of one src field key, skipping masked, unexported or already planned pairs.
-func (p *structPlan) initField(ctx *copyCtx, dstType, srcType reflect.Type, key string, mask map[string]struct{}) error {
+func (p *structPlan) initField(ctx *copyCtx, dst, src *structFields, key string, mask map[string]struct{}) error {
 	if !selected(mask, key) {
 		return nil
 	}
 
-	sm, dm := p.src.byKey[key], p.dst.byKey[key]
+	sm, dm := src.byKey[key], dst.byKey[key]
 	if sm == nil || !sm.field.IsExported() {
 		return nil
 	}
 	if dm != nil && dm.parent != nil {
 		// Copied whole, the embedded struct would overwrite its promoted fields, so it goes first.
-		if err := p.initField(ctx, dstType, srcType, dm.parent.key, mask); err != nil {
+		if err := p.initField(ctx, dst, src, dm.parent.key, mask); err != nil {
 			return err
 		}
 	}
 	if dm == nil || dm.isMatched() || !dm.field.IsExported() {
 		if sm.required && !sm.isCopied() {
-			return newRequiredFieldError(srcType, sm.field.Name)
+			return newRequiredFieldError(src.typ, sm.field.Name)
 		}
 		return nil
 	}
 
-	fp, err := p.buildFieldPlan(ctx, dstType, srcType, dm, sm)
+	fp, err := p.buildFieldPlan(ctx, dst.typ, src.typ, dm, sm)
 	if err != nil {
 		return err
 	}
@@ -413,8 +411,6 @@ func (ctx *copyCtx) makeFieldPlan(dm, sm *fieldMeta, cp plan) *fieldPlan {
 		dstNilOnZero:   nils,
 		dstKeepStructs: keepStructs,
 		srcIndex:       sm.index,
-		srcKey:         sm.key,
-		dstKey:         dm.key,
 	}
 }
 
@@ -444,7 +440,6 @@ type fieldPlan struct {
 	dstKeepStructs bool
 	byValue        bool // dst is a struct or array field
 	srcIndex       []int
-	srcKey, dstKey string // tag-resolved keys, for Inspect
 }
 
 func (p *fieldPlan) Copy(dst, src reflect.Value, ctx *copyCtx) (err error) {

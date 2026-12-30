@@ -270,10 +270,7 @@ func (ctx *copyCtx) effectiveTagName() string {
 	if ctx.tagName != "" {
 		return ctx.tagName
 	}
-	if ctx.defTag != "" {
-		return ctx.defTag
-	}
-	return plans.Load().tag
+	return ctx.defTag
 }
 
 // WithCircularReferencePolicy sets the behaviour when a pointer cycle is detected.
