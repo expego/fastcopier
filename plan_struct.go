@@ -496,7 +496,7 @@ func (p *fieldPlan) store(dst, src reflect.Value, ctx *copyCtx) error {
 			return err
 		}
 	} else {
-		dst.Set(src)
+		setPlain(dst, src)
 	}
 
 	if p.dstNilOnZero {

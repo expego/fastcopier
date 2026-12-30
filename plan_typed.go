@@ -122,3 +122,21 @@ func keepsKind(elem plan, dstType, srcType reflect.Type) bool {
 	}
 	return false
 }
+
+// setPlain is dst.Set(src) for two values of one type, without its type check and typed move for common scalars.
+func setPlain(dst, src reflect.Value) {
+	switch src.Kind() { //nolint:exhaustive
+	case reflect.String:
+		dst.SetString(src.String())
+	case reflect.Bool:
+		dst.SetBool(src.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		dst.SetInt(src.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		dst.SetUint(src.Uint())
+	case reflect.Float64: // SetFloat changes a signaling NaN in a float32
+		dst.SetFloat(src.Float())
+	default:
+		dst.Set(src)
+	}
+}
