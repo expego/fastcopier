@@ -97,7 +97,16 @@ func TestCopy_ErrorContract(t *testing.T) {
 		}, ErrFieldRequireCopying},
 		{"required src without a dst field", func() error { return Copy(&struct{}{}, &ReqSrc{}) }, ErrFieldRequireCopying},
 		{"Merge honours options", func() error { return Merge(&ChanDst{}, &FnSrc{func() {}}, WithIgnoreNonCopyableTypes(true)) }, nil},
-		{"MustPrepare checks only the WithFields fields", func() error { MustPrepare(&ChanDst{}, &FnSrc{}, WithFields("Y")); return nil }, nil},
+		{"MustPrepare checks only the WithFields fields", func() error {
+			MustPrepare(&struct {
+				X chan int
+				Y int
+			}{}, &struct {
+				X func()
+				Y int
+			}{}, WithFields("Y"))
+			return nil
+		}, nil},
 		{"cycle through interface", func() error {
 			return Copy(&struct{ V any }{}, &struct{ V any }{cycle})
 		}, ErrCircularReference},
@@ -171,6 +180,9 @@ func TestCopyError_Message(t *testing.T) {
 			`type is not copyable: struct { In fastcopier.Src } -> struct { In fastcopier.Dst } (field "In.V": chan int -> func())`, ErrTypeNonCopyable},
 		{Copy(&struct{ V []*string }{}, &struct{ V []any }{[]any{1}}),
 			`type is not copyable: struct { V []interface {} } -> struct { V []*string } (field "V": int -> string)`, ErrTypeNonCopyable},
+		{Copy(&Dst{}, &Src{}, WithFields("Z", "V", "Nmae")),
+			`invalid value: WithFields: fastcopier.Src and fastcopier.Dst have no field "Nmae", "Z"`, ErrValueInvalid},
+		{Copy(&Req{}, &Req{}, WithFields("v")), `invalid value: WithFields: fastcopier.Req has no field "v"`, ErrValueInvalid},
 		{&CopyError{Err: ErrTypeNonCopyable, SrcType: "A", DstType: "B", DstField: "F"}, `type is not copyable: A -> B (field "F")`, ErrTypeNonCopyable},
 		{Copy(&Req{}, &struct{}{}), "field requires copying: struct field 'fastcopier.Req[V]' requires copying", ErrFieldRequireCopying},
 		{Copy(&SelfNode{}, ring), "circular reference detected: pointer cycle", ErrCircularReference},

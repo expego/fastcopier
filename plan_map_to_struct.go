@@ -124,6 +124,11 @@ func (p *mapToStructPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) erro
 	dst := parseStructFields(dstType, ctx.effectiveTagName(), true, nil)
 	mask, restore := ctx.suspendMask()
 	defer restore()
+	if mask != nil {
+		if err := checkMask(mask, dstType, srcType, dst); err != nil {
+			return err
+		}
+	}
 	for _, dm := range dst.list {
 		switch {
 		case !dm.field.IsExported():

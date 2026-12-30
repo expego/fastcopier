@@ -168,6 +168,8 @@ func main() {
 
 `WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. It does not fail if `WithIgnoreNonCopyableTypes` skips that pair, as then no field is copied. In fields it selects, values behind an `any` or in a map are copied whole.
 
+`WithFields` also fails with `ErrValueInvalid` on a name that neither struct of the outermost pair has, and writes nothing (`invalid value: WithFields: main.User and main.UserDTO have no field "Nmae"`). Names are keys after tag resolution, promoted and embedded ones included; unexported and `-` fields have none. Between a struct and a map only the struct's keys count, and an embedded struct is not one there. A name that only one side has is allowed. `WithFields()` with no names does nothing, so all fields are copied: check a list you build at run time for being empty.
+
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
 `WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type. A struct field, map value or map key that it drops writes no map entry: `Merge` keeps the entry `dst` has, and `Copy`, which always makes a new map, leaves the key out.
@@ -384,6 +386,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - `Context` is no longer exported: replace a custom option that sets one of its fields with the matching `With...` function.
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
 - `WithFields` now returns `ErrValueInvalid` where it finds no struct to select from, such as an `any`, `[]any` or a map copied to a map; before, it copied every field, also those you left out. Pass the struct itself, or drop the option to copy everything.
+- `WithFields` now returns `ErrValueInvalid` (and `MustPrepare` panics) on a name that no outermost struct has, such as a typo, a Go field name that a tag renames or a removed field; before, it was ignored. Fix or drop the name.
 - A nil map no longer passes a `,required` field: it fails like an empty map.
 - With `WithIgnoreNonCopyableTypes`, a dropped struct field, map value or map key no longer writes a zero map entry; read a missing key as dropped.
 

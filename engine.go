@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -126,6 +129,29 @@ func (ctx *copyCtx) skipsPair() bool {
 func selected(mask map[string]struct{}, key string) bool {
 	_, ok := mask[key]
 	return ok || mask == nil
+}
+
+// checkMask fails if a name in mask is the key of no exported field on any side, as it would silently copy nothing.
+func checkMask(mask map[string]struct{}, dstType, srcType reflect.Type, sides ...structFields) error {
+	var unknown []string
+	for name := range mask {
+		has := func(s structFields) bool { m := s.byKey[name]; return m != nil && m.field.IsExported() }
+		if !slices.ContainsFunc(sides, has) {
+			unknown = append(unknown, strconv.Quote(name))
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	who := fmt.Sprintf("%v has", srcType)
+	switch {
+	case len(sides) > 1 && srcType != dstType:
+		who = fmt.Sprintf("%v and %v have", srcType, dstType)
+	case srcType.Kind() == reflect.Map:
+		who = fmt.Sprintf("%v has", dstType)
+	}
+	return fmt.Errorf("%w: WithFields: %s no field %s", ErrValueInvalid, who, strings.Join(unknown, ", "))
 }
 
 // resolveRoot is resolvePlan for the root pair; it fails if WithFields met no struct, as everything would be copied.

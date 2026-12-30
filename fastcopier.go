@@ -292,7 +292,7 @@ func WithTagName(tag string) Option {
 }
 
 // WithFields restricts the outermost struct to the named keys and rebuilds its plan on every call, so keep it out of hot loops.
-// It fails with ErrValueInvalid if the types lead to no struct, as from an interface or a map to a map.
+// It fails with ErrValueInvalid on a name no outermost struct has, or if there is no such struct; with no names it has no effect.
 func WithFields(fields ...string) Option {
 	return func(ctx *copyCtx) {
 		if len(fields) == 0 {

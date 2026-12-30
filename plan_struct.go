@@ -134,6 +134,11 @@ func (p *structPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	// The mask selects this struct's fields only, so their plans are built without it.
 	mask, restore := ctx.suspendMask()
 	defer restore()
+	if mask != nil {
+		if err := checkMask(mask, dstType, srcType, p.src, p.dst); err != nil {
+			return err
+		}
+	}
 	for _, sm := range p.src.list {
 		if err := p.initField(ctx, dstType, srcType, sm.key, mask); err != nil {
 			return err

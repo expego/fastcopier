@@ -104,6 +104,7 @@ func TestMustPrepare_Panics(t *testing.T) {
 		"dst not a pointer": func() { fastcopier.MustPrepare(inBase{}, &inBase{}) },
 		"nil copier":        func() { fastcopier.RegisterCopier[inBase, inBase](nil) },
 		"nil dst":           func() { fastcopier.MustPrepare(nil, &inBase{}, fastcopier.WithFields()) },
+		"unknown name":      func() { fastcopier.MustPrepare(&inBase{}, &inBase{}, fastcopier.WithFields("Nope")) },
 		"nested field":      func() { fastcopier.MustPrepare(&nestedDst{}, &nestedSrc{}, fastcopier.WithFields("In")) },
 	} {
 		func() {
