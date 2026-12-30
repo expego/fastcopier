@@ -8,6 +8,7 @@ type mapPlan struct {
 	valEntry *mapEntryPlan
 	track    bool // values can lead back to this map without a pointer
 	checkKey bool // a copied key can hold an unhashable value in an interface
+	mayDrop  bool // WithIgnoreNonCopyableTypes can skip a key or value, which leaves its entry out
 	// keyBuf/valBuf are set when MapIter.Key/Value would allocate per entry, so one reused buffer is cheaper.
 	keyBuf, valBuf reflect.Type
 	typed          typedMapFn // native copier for common flat map types
@@ -57,6 +58,9 @@ func (p *mapPlan) copyEntries(dst, src reflect.Value, ctx *copyCtx) (err error) 
 	iter := src.MapRange()
 	for iter.Next() {
 		k, v := iterEntry(iter, kBuf, vBuf)
+		if p.mayDrop && (p.keyEntry.drops(k, ctx) || p.valEntry.drops(v, ctx)) {
+			continue
+		}
 		if p.keyEntry != nil {
 			if k, err = p.keyEntry.copy(k, ctx); err != nil {
 				return err
@@ -140,9 +144,11 @@ func (p *mapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) 
 	if !pointerShaped(srcVal) {
 		p.valBuf = srcVal
 	}
-	if p.keyEntry, err = newMapEntryPlan(ctx, dstType.Key(), srcKey); err == nil {
-		p.valEntry, err = newMapEntryPlan(ctx, dstType.Elem(), srcVal)
+	if p.keyEntry, err = newMapEntryPlan(ctx, dstType.Key(), srcKey); err != nil {
+		return err
 	}
+	p.valEntry, err = newMapEntryPlan(ctx, dstType.Elem(), srcVal)
+	p.mayDrop = p.keyEntry != nil && p.keyEntry.mayDrop || p.valEntry != nil && p.valEntry.mayDrop
 	return err
 }
 
@@ -150,6 +156,7 @@ func (p *mapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) 
 type mapEntryPlan struct {
 	dstType reflect.Type
 	elem    plan
+	mayDrop bool
 }
 
 // newMapEntryPlan returns nil when src can go into the map as it is.
@@ -158,7 +165,12 @@ func newMapEntryPlan(ctx *copyCtx, dstType, srcType reflect.Type) (*mapEntryPlan
 	if err != nil || cp == plan(defaultAssignPlan) {
 		return nil, err
 	}
-	return &mapEntryPlan{dstType: dstType, elem: cp}, nil
+	return &mapEntryPlan{dstType: dstType, elem: cp, mayDrop: mayDrop(ctx, cp)}, nil
+}
+
+// drops reports whether src would be skipped, so that it must get no map entry.
+func (e *mapEntryPlan) drops(src reflect.Value, ctx *copyCtx) bool {
+	return e != nil && e.mayDrop && drops(ctx, e.elem, e.dstType, src)
 }
 
 func (e *mapEntryPlan) copy(src reflect.Value, ctx *copyCtx) (reflect.Value, error) {

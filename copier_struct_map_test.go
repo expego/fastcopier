@@ -296,6 +296,10 @@ func TestStructMapRules(t *testing.T) {
 		{"mask keeps nested whole to map", &m{}, &emb, &m{"In": u}, nil, []Option{WithFields("In")}},
 		{"mask finds no struct", &map[string]m{}, map[string]ruleUser{"k": u}, nil, ErrValueInvalid, []Option{name}},
 		{"mask without required", &ruleReq{}, m{"V": 1, "Req": 2}, &ruleReq{}, ErrFieldRequireCopying, []Option{WithFields("V")}},
+		{"mask on a skipped pair to struct", &ruleUser{"a", "b"}, map[int]string{1: "x"}, &ruleUser{"a", "b"}, nil, []Option{name, ignore}},
+		{"mask on skipped pairs in a slice", &[]map[int]any{}, []ruleUser{u}, &[]map[int]any{{}}, nil, []Option{name, ignore}},
+		{"mask on a skipped scalar", ptrTo("a"), 1, ptrTo("a"), nil, []Option{name, ignore}},
+		{"mask on a map of skipped pairs", &map[string]string{}, map[string]ruleUser{"k": u}, &map[string]string{}, ErrValueInvalid, []Option{name, ignore}},
 		{"missing key skips", kept(), m{"In": m{"V": 5}, "Opt": m{"V": 5}, "Two": m{"V": 5, "A": 5}}, kept(), nil, nil},
 		{"missing key skips merge", kept(), m{"In": m{"V": 5}, "Opt": m{"V": 5}}, kept(), nil, []Option{merge}},
 		{"required misfit skips", kept(), m{"In": m{"V": 5, "Req": "x"}}, kept(), nil, nil},
@@ -313,6 +317,12 @@ func TestStructMapRules(t *testing.T) {
 			C *chan int
 			A *any
 		}{new(chan int), ptrTo[any]("x")}, &map[string]*int{}, nil, []Option{ignore}},
+		{"dropped map value", &map[string]int{"a": 5}, m{"a": make(chan int), "b": 1}, &map[string]int{"b": 1}, nil, []Option{ignore}},
+		{"dropped map value under merge", &map[string]int{"a": 5}, m{"a": make(chan int), "b": 1}, &map[string]int{"a": 5, "b": 1}, nil, []Option{ignore, merge}},
+		{"dropped map value by type", &map[string]int{"a": 5}, map[string]chan int{"a": nil}, &map[string]int{"a": 5}, nil, []Option{ignore, merge}},
+		{"dropped map value behind pointers", &map[string]*int{}, map[string]*any{"a": ptrTo[any](ptrTo("x")), "b": nil}, &map[string]*int{"b": nil}, nil, []Option{ignore}},
+		{"dropped map key", &map[int]int{0: 5}, map[any]int{"x": 1, 2: 2}, &map[int]int{0: 5, 2: 2}, nil, []Option{ignore, merge}},
+		{"dropped map key by type", &map[int]string{}, map[string]string{"x": "y"}, &map[int]string{}, nil, []Option{ignore}},
 		{"merge writes present entries", &ruleEmb{ruleBase{1, 2}, "k", u}, m{"ID": 0, "Age": nil, "nick": ""}, &ruleEmb{ruleBase{0, 2}, "", u}, nil, []Option{merge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

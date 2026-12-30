@@ -46,7 +46,7 @@ Flags hold `copyBetweenPtrAndValue`, `ignoreNonCopyableTypes`, `skipZeroFields`,
 A tag name is not in the key, so `WithTagName` makes the call private: it neither reads nor publishes the table.
 `WithFields` selects fields of the outermost struct reached from the root through pointers, slices and arrays, also when the other side is a map. The plans down to it carry the mask bit and are never published.
 The bit and the mask are dropped for that struct's fields, for map → map values, and after the root plan is resolved (interfaces), so everything deeper uses the shared plans.
-A build that applied the mask nowhere (`maskUsed`) is an error in `resolveRoot`, as the copy would take every field.
+A build that applied the mask nowhere (`maskUsed`) is an error in `resolveRoot`, as the copy would take every field. A pair that is skipped as non-copyable counts as applied (`skipsPair`).
 
 ```
 resolvePlan(key)
@@ -80,6 +80,7 @@ Virtual tags reach only the dst fields of a listed struct pair. `TagsFor` requir
 `newPlan` picks by kind, first match wins: a registered copier, scalar or func, channel, interface, pointer, struct, map, slice or array.
 
 - Leaf: `skipPlan` (non-copyable with `WithIgnoreNonCopyableTypes`), `assignPlan`, `opaquePlan` (struct with no settable field, such as `time.Time`), `convertPlan`, `chanPlan`.
+  Maps ask `drops` before a copy if a value ends in a `skipPlan`, so that it gets no entry, and `ptrPlan` does so for the value of an interface, so that dst keeps its pointer; `mayDrop` rules that out at plan build.
 - Pointer: `ptrPlan` (pointer to pointer), `derefPlan`, `addrPlan`. `deferredPlan` stands in for a plan under construction.
 - Interface: `ifaceSrcPlan` picks the plan for the concrete type at run time. `ifaceDstPlan` clones the concrete value first.
 - Composite: `structPlan` with a `fieldPlan` per field, `slicePlan`, `mapPlan`, `structToMapPlan`, `mapToStructPlan`.
@@ -95,7 +96,7 @@ A plan is shared by all goroutines and must not hold per-call state. Per-call st
 - On a cycle, `cut` returns `ErrCircularReference`, or zeroes dst under `CircularRefSkip`.
 - `WithPreserveSharing` sets a flag bit, so these plans are cached apart. `ptrPlan.share` then uses `ctx.memo` (src address, src type, dst type) and not the path.
   It stores the new pointee before filling it, so a cycle closes on the copy in progress. `copyRoot` seeds the memo with the root.
-  When a map to struct copy skips a value, `forget` drops every copy made for it.
+  When a map to struct copy skips a value, `forget` drops every copy made for it: the tail of `ctx.memoKeys`, which lists the memo in insertion order.
   Merge wins over sharing, and registered copiers are skipped. Maps and slices are not memoised.
 
 ## A Merge that adds to its own src

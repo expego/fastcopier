@@ -32,7 +32,7 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 		if err != nil || ctx.skipZeroFields && val.IsZero() {
 			continue // err: the field is behind a nil embedded pointer
 		}
-		if ctx.ignoreNonCopyableTypes && e.val != nil && drops(ctx, e.val.elem, e.val.dstType, val) {
+		if e.val.drops(val, ctx) {
 			continue
 		}
 		if e.val != nil {
@@ -46,7 +46,29 @@ func (p *structToMapPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
 	return nil
 }
 
-// drops reports whether el would leave a dst of dstType untouched, so that the field gets no entry.
+// mayDrop reports at plan build whether drops can be true for some value; a plan that is not built yet counts as one that can.
+func mayDrop(ctx *copyCtx, el plan) bool {
+	if !ctx.ignoreNonCopyableTypes {
+		return false
+	}
+	for range maxPtrChain {
+		switch p := realPlan(el).(type) {
+		case nil, skipPlan, *ifaceSrcPlan:
+			return true
+		case *ifaceDstPlan:
+			return p.check
+		case *derefPlan:
+			el = p.elem
+		case *ptrPlan:
+			el = p.elem
+		default:
+			return false
+		}
+	}
+	return false // a loop never drops
+}
+
+// drops reports whether el would leave a dst of dstType untouched, so that the value gets no map entry.
 func drops(ctx *copyCtx, el plan, dstType reflect.Type, src reflect.Value) bool {
 	for range maxPtrChain {
 		switch p := realPlan(el).(type) {
@@ -93,7 +115,7 @@ func atEntry(ctx *copyCtx, err error, dst, src reflect.Value, e *mapEntry) error
 func (p *structToMapPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) error {
 	keyType, valType := dstType.Key(), dstType.Elem()
 	if !strType.ConvertibleTo(keyType) {
-		if ctx.ignoreNonCopyableTypes {
+		if ctx.skipsPair() {
 			return nil
 		}
 		return fmt.Errorf("%w: copying struct '%v' to 'map[%v]%v' requires string key",

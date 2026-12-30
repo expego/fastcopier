@@ -166,11 +166,11 @@ func main() {
 | `WithFields("Name", "Email")` | Copy only these fields of the outermost struct (of each element, for a slice), each with its whole value, also when the other side is a map; rebuilds its plan on every call |
 | `WithTagName("json")` | Use another tag key for this call; rebuilds the plan on every call |
 
-`WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. In fields it selects, values behind an `any` or in a map are copied whole.
+`WithFields` fails with `ErrValueInvalid` if the types of `dst` and `src` lead to no struct to select from, instead of copying every field: from or to an `any` (also `[]any` to `[]User`), from map to map, and for scalars and structs without settable fields such as `time.Time`. Pass the struct itself. It does not fail if `WithIgnoreNonCopyableTypes` skips that pair, as then no field is copied. In fields it selects, values behind an `any` or in a map are copied whole.
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
-`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type, or a pointer to a zero value if `src` is a pointer to the `any`. A struct field that it drops writes no map entry.
+`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type. A struct field, map value or map key that it drops writes no map entry: `Merge` keeps the entry `dst` has, and `Copy`, which always makes a new map, leaves the key out.
 
 ### Struct tags
 
@@ -269,7 +269,7 @@ Copy main.Order → main.OrderDTO
 ```
 
 - `Skipped` holds the exported `src` fields that have no effect on `dst`, including those a `WithFields` mask leaves out. A field tagged `fastcopier:"-"` in `src` is not listed. A field that `WithIgnoreNonCopyableTypes` drops is in `Fields` with the action `skip`; for elements that cannot be copied (`[]S` to `[]int`), only the slice is listed, not the fields of `S`.
-- A struct pair is expanded only at its first place, so a later or recursive one is a single entry. An embedded pair does not count as that place if its promoted fields are also copied elsewhere.
+- A struct pair is expanded only at its first place, so a later or recursive one is a single entry. The pair that `WithFields` applies to does not count as that place. An embedded pair counts as a pair of its own if its promoted fields are also copied elsewhere.
 - Nested pairs of one type are single entries, but `Skipped` lists what they leave out. Struct↔map pairs and registered copiers are single entries too. So are interfaces, whose contents are unknown before the copy: nothing inside them is checked.
 - A registered copier for the root pair lists no fields.
 
@@ -385,7 +385,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full comparison and safety 
 - Check `WithFields` calls that copy between a struct and a map: the names now apply there too, so list every field you want, including `,required` ones of a `dst` struct.
 - `WithFields` now returns `ErrValueInvalid` where it finds no struct to select from, such as an `any`, `[]any` or a map copied to a map; before, it copied every field, also those you left out. Pass the struct itself, or drop the option to copy everything.
 - A nil map no longer passes a `,required` field: it fails like an empty map.
-- With `WithIgnoreNonCopyableTypes`, a dropped struct field no longer writes a zero map entry; read a missing key as dropped.
+- With `WithIgnoreNonCopyableTypes`, a dropped struct field, map value or map key no longer writes a zero map entry; read a missing key as dropped.
 
 ### From v0.2
 

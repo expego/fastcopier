@@ -2,7 +2,6 @@ package fastcopier
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
 )
 
@@ -168,38 +167,41 @@ type memoKey struct {
 	dstType reflect.Type
 }
 
-// memoCopy is a pointer to the dst copy of a pointee and how many copies the memo held before it.
-type memoCopy struct {
-	ptr reflect.Value
-	n   int
-}
-
-// remember records the dst copy of a src pointee for the rest of this call.
+// remember records the pointer to the dst copy of a src pointee for the rest of this call; key must be new.
 func (ctx *copyCtx) remember(key memoKey, dst reflect.Value) {
 	if ctx.memo == nil {
-		ctx.memo = make(map[memoKey]memoCopy, 8)
+		ctx.memo = make(map[memoKey]reflect.Value, 8)
 	}
-	ctx.memo[key] = memoCopy{dst, len(ctx.memo)}
+	ctx.memo[key] = dst
+	ctx.memoKeys = append(ctx.memoKeys, key)
 }
 
 // forget drops all but the first n copies after an error that does not end the call, as the later ones can lead to a half-built one.
 func (ctx *copyCtx) forget(n int) {
-	if len(ctx.memo) > n {
-		maps.DeleteFunc(ctx.memo, func(_ memoKey, c memoCopy) bool { return c.n >= n })
+	for _, key := range ctx.memoKeys[n:] {
+		delete(ctx.memo, key)
 	}
+	ctx.memoKeys = ctx.memoKeys[:n]
 }
 
 // ptrPlan copies *T → *T with a fresh pointee; only Merge writes through an existing dst pointer.
 type ptrPlan struct {
-	elem  plan
-	fresh freshCopier // elem, when it can exploit the zero pointee allocated here
-	share bool        // reuse one dst copy per src pointee instead of cycle checks
-	track bool        // the pointee can lead back to this pointer
+	elem    plan
+	fresh   freshCopier // elem, when it can exploit the zero pointee allocated here
+	special bool        // share or mayDrop, so that a plain copy tests one flag
+	share   bool        // reuse one dst copy per src pointee instead of cycle checks
+	mayDrop bool        // the pointee can be a skipped value, which must not leave a pointer to nothing
+	track   bool        // the pointee can lead back to this pointer
 }
 
 func (p *ptrPlan) Copy(dst, src reflect.Value, ctx *copyCtx) error {
-	if p.share {
-		return p.copyShared(dst, src, ctx)
+	if p.special {
+		if p.mayDrop && drops(ctx, p, dst.Type(), src) {
+			return nil
+		}
+		if p.share {
+			return p.copyShared(dst, src, ctx)
+		}
 	}
 	if src.IsNil() {
 		dst.SetZero()
@@ -246,8 +248,8 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *copyCtx) error {
 		return nil
 	}
 	key := memoKey{ptr: src.Pointer(), srcType: src.Type().Elem(), dstType: dst.Type().Elem()}
-	if c, ok := ctx.memo[key]; ok {
-		dst.Set(c.ptr)
+	if ptr, ok := ctx.memo[key]; ok {
+		dst.Set(ptr)
 		return nil
 	}
 	v := reflect.New(key.dstType)
@@ -262,9 +264,13 @@ func (p *ptrPlan) copyShared(dst, src reflect.Value, ctx *copyCtx) error {
 func (p *ptrPlan) init(ctx *copyCtx, dstType, srcType reflect.Type) (err error) {
 	p.share = ctx.sharing()
 	p.track = !isFlatType(srcType.Elem())
-	p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem())
+	if p.elem, err = resolvePlan(ctx, dstType.Elem(), srcType.Elem()); err != nil {
+		return err
+	}
 	p.fresh, _ = p.elem.(freshCopier)
-	return
+	p.mayDrop = mayDrop(ctx, p.elem)
+	p.special = p.share || p.mayDrop
+	return nil
 }
 
 // derefPlan copies *T → V (dereferences src pointer).
