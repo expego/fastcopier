@@ -137,6 +137,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 
 A pointer to a common scalar is made with `new` instead of `reflect.New` (`typedPtrs`), if src has the same kind and the inner plan is not a registered copier. `Merge` has none, as it writes through old pointers.
 For a field that a zero makes nil, the native copier checks src before it allocates. Other fields do so (`nilFirst`) only where an empty src can neither fail nor reach a copier or the sharing memo.
+`structPlan.copy` makes the simplest copies itself (`fieldOp`): a plain scalar with `setPlain`, which sets by kind, and a scalar to pointer. Every other field, a promoted one and all fields under `Merge` go through `fieldPlan.Copy`.
 
 ## Registered copiers
 

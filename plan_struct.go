@@ -109,6 +109,14 @@ func (p *structPlan) copy(dst, src reflect.Value, ctx *copyCtx) error {
 	}
 
 	for _, fp := range p.fields {
+		switch fp.op {
+		case opSet:
+			setPlain(dst.Field(fp.dstIndex[0]), src.Field(fp.srcIndex[0]))
+			continue
+		case opTyped:
+			fp.typed(dst.Field(fp.dstIndex[0]), src.Field(fp.srcIndex[0]), fp.dstNilOnZero)
+			continue
+		}
 		if err := fp.Copy(dst, src, ctx); err != nil {
 			return ctx.atField(err, dst, src, fp)
 		}
@@ -207,6 +215,7 @@ func (p *structPlan) initField(ctx *copyCtx, dst, src *structFields, key string,
 	if err != nil {
 		return err
 	}
+	fp.op = directOp(ctx, fp)
 	p.fields = append(p.fields, fp)
 	if p.freshOK && fp.elem != nil {
 		p.deepFields = append(p.deepFields, fp)
@@ -436,8 +445,31 @@ func (ctx *copyCtx) nilsOnZero(dm *fieldMeta) (nils, keepStructs bool) {
 // hasSettableFields reports whether t is a struct that is more than one opaque value.
 func hasSettableFields(t reflect.Type) bool { return t.Kind() == reflect.Struct && hasSettableField(t) }
 
+// fieldOp names the simple copies that structPlan.copy makes itself, without a call to fieldPlan.Copy.
+type fieldOp uint8
+
+const (
+	opPlan  fieldOp = iota // fieldPlan.Copy
+	opSet                  // setPlain
+	opTyped                // fieldPlan.typed
+)
+
+// directOp returns the op for fp; Merge must look at src first, and a promoted field can lie behind a nil pointer.
+func directOp(ctx *copyCtx, fp *fieldPlan) fieldOp {
+	switch {
+	case ctx.skipZeroFields || len(fp.dstIndex) > 1 || len(fp.srcIndex) > 1:
+		return opPlan
+	case fp.typed != nil:
+		return opTyped
+	case fp.elem == nil && !fp.dstNilOnZero:
+		return opSet
+	}
+	return opPlan
+}
+
 // fieldPlan copies a single src field to a dst field within their parent structs.
 type fieldPlan struct {
+	op             fieldOp
 	elem           plan
 	nested         *structPlan // by-value struct field a whole Set already copied; only its references need fixing
 	dstIndex       []int
