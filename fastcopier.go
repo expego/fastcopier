@@ -224,7 +224,7 @@ func validateAndDeref(dst, src any) (dstVal, srcVal reflect.Value, dstType refle
 	return
 }
 
-// reset restores option defaults and drops per-call references so the copyCtx can be pooled.
+// reset restores option defaults and drops per-call references so the copyCtx can be pooled. After a panic it is not pooled.
 func (ctx *copyCtx) reset() {
 	ctx.depth = 0
 	clear(ctx.deepPath)
@@ -233,9 +233,6 @@ func (ctx *copyCtx) reset() {
 	} else if len(ctx.memo) > 0 {
 		clear(ctx.memo) // drops every src/dst reference
 		ctx.memoKeys = ctx.memoKeys[:0]
-	}
-	if ctx.guard.active {
-		ctx.guard = sliceGuard{} // only left set if a copy panicked
 	}
 	if ctx.skipZeroFields {
 		ctx.watch.src = reflect.Value{}
@@ -259,7 +256,6 @@ func (ctx *copyCtx) reset() {
 	ctx.copierRan = false
 	ctx.pathErr = nil
 	ctx.defTag = ""
-	ctx.building = false // only left set if a build panicked
 	if len(ctx.built) > 0 {
 		clear(ctx.built)
 	}

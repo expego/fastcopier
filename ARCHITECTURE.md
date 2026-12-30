@@ -13,7 +13,8 @@ The engine builds a tree of plans once per type pair, stores it in a table, and 
    `prepare` computes the plan flags and notes the table generation.
 4. With no plan yet, `resolvePlan` finds or builds one (see below).
 5. `plan.Copy(dst, src, ctx)` does the work. `Clone` and `Map` call `copyRoot` with `fresh` set, because their dst is new; it runs `copyDetached`.
-6. `ctx.release` runs `reset`, which clears every field, and returns the copyCtx to the pool.
+6. `ctx.release` runs `reset` and returns the copyCtx to the pool; after a panic neither happens. `reset` clears the options and every reference to the call's values.
+   It keeps scratch memory (`bufs`, `spans`), what `prepare` sets anew (`private`, `planGen`) and what the call itself puts back (`guard`, `building`).
 
 `Clone` has two more shortcuts: a flat tag-free type returns its argument, and a registered T-to-T copier is called directly.
 `Merge` is `Copy` with `WithSkipZeroFields(true)`.
@@ -146,7 +147,7 @@ Under `Merge`, and above the outermost struct of a `WithFields` call, values tha
 - While `ctx.borrowed` is set, no dst array is written: `reusable` says no.
 - Dst is linked only after it is filled, because src may reach dst. See `ptrPlan`, `mapPlan`, `copyThenLink`. An old pointee is never detached memory, even if a new element points to it (`mergeInto`).
 - Every plan of a build is complete before the first is published, and a stale generation publishes nothing.
-- A new option that changes a plan gets a flag bit in `copyCtx.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new copyCtx field is cleared in `reset`.
+- A new option that changes a plan gets a flag bit in `copyCtx.flags`, its own plan table (`WithFieldTags`) or makes the call private. A new copyCtx field is cleared in `reset`, unless `prepare` sets it or the code that sets it always puts it back.
 - Plans are immutable once published and hold no per-call state.
 - The root module has no dependencies.
 

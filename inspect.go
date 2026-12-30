@@ -35,7 +35,7 @@ type InspectPlan struct {
 	SrcType string
 	// DstType is the fully-qualified type name of the destination.
 	DstType string
-	// Fields lists the planned fields, each followed by the fields of a struct pair inside it; see Inspect.
+	// Fields lists the planned fields, each followed by the fields of a struct pair inside it, as Inspect describes.
 	Fields []FieldMapping
 	// Skipped lists the paths of exported src fields, at any depth, that have no effect on dst; fields tagged "-" in src are left out.
 	Skipped []string
@@ -59,12 +59,7 @@ func (p *InspectPlan) String() string {
 }
 
 // Inspect returns the copy plan for (dst, src) without copying; it uses the plan cache like Copy and is safe for concurrent use.
-//
-// A struct pair of two different types is expanded once, at its first place; a later or recursive place is one entry.
-// The struct pair WithFields applies to does not count as that place.
-// An embedded pair whose promoted fields are also copied elsewhere counts as a pair of its own.
-// Same-type pairs, registered copiers, struct↔map pairs and interfaces, whose contents are unknown before a copy, are one entry too.
-// Skipped still names what a same-type pair leaves out.
+// Nested struct pairs are expanded once each, and those of one type not at all; the README has the details and exceptions.
 func Inspect(dst, src any, options ...Option) (*InspectPlan, error) {
 	_, srcVal, dstType, err := validateAndDeref(dst, src)
 	if err != nil {
