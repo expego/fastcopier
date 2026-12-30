@@ -80,7 +80,7 @@ Virtual tags reach only the dst fields of a listed struct pair. `TagsFor` requir
 `newPlan` picks by kind, first match wins: a registered copier, scalar or func, channel, interface, pointer, struct, map, slice or array.
 
 - Leaf: `skipPlan` (non-copyable with `WithIgnoreNonCopyableTypes`), `assignPlan`, `opaquePlan` (struct with no settable field, such as `time.Time`), `convertPlan`, `chanPlan`.
-  Maps ask `drops` before a copy if a value ends in a `skipPlan`, so that it gets no entry; `mayDrop` rules that out at plan build.
+  Maps ask `drops` before a copy if a value ends in a `skipPlan`, so that it gets no entry, and `ptrPlan` does so for the value of an interface, so that dst keeps its pointer; `mayDrop` rules that out at plan build.
 - Pointer: `ptrPlan` (pointer to pointer), `derefPlan`, `addrPlan`. `deferredPlan` stands in for a plan under construction.
 - Interface: `ifaceSrcPlan` picks the plan for the concrete type at run time. `ifaceDstPlan` clones the concrete value first.
 - Composite: `structPlan` with a `fieldPlan` per field, `slicePlan`, `mapPlan`, `structToMapPlan`, `mapToStructPlan`.

@@ -33,7 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A nil map now fails a `,required` field like an empty map does.
 - A field dropped by `WithIgnoreNonCopyableTypes` no longer writes a zero map entry, also when the value is behind a pointer.
 - The same holds from map to map: a value or key that `WithIgnoreNonCopyableTypes` drops writes no entry. Before, `Merge` replaced the entry in `dst` with zero, and a dropped key became the entry for `0` or `""`.
-- With `WithIgnoreNonCopyableTypes`, a pointer to a non-copyable type (`*chan int` to `*int` or `int`) leaves a `dst` field alone; before, it became a pointer to zero, or zero if `src` was nil. `Inspect` lists it as `skip`.
+- With `WithIgnoreNonCopyableTypes`, a pointer to a non-copyable type (`*chan int` to `*int` or `int`) leaves a `dst` field alone; before, it became a pointer to zero, or zero if `src` was nil. `Inspect` lists it as `skip`. A pointer to an `any` (`*any` to `*int`) that holds such a value leaves `dst` alone too.
 - Copying `map[*K]V` to `map[K]V` no longer panics when an interface in the key holds an empty array of an unhashable type: it returns `ErrTypeNonCopyable`, or skips the entry with `WithIgnoreNonCopyableTypes`. An unhashable key made by a registered copier is treated the same.
 
 ## [0.3.0] - 2026-12-28

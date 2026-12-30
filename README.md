@@ -170,7 +170,7 @@ func main() {
 
 With `WithFields` and `WithPreserveSharing` together, a pointer reached both as an outermost element and deeper gets one copy, masked or full depending on which comes first.
 
-`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type, or a pointer to a zero value if `src` is a pointer to the `any`. A struct field, map value or map key that it drops writes no map entry: `Merge` keeps the entry `dst` has, and `Copy`, which always makes a new map, leaves the key out.
+`WithIgnoreNonCopyableTypes` can zero a value instead of leaving `dst` alone: a map with non-string keys copied to or from a struct can leave an empty map or a zero struct, and a non-copyable value in an `any` becomes a nil of its type. A struct field, map value or map key that it drops writes no map entry: `Merge` keeps the entry `dst` has, and `Copy`, which always makes a new map, leaves the key out.
 
 ### Struct tags
 

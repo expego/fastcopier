@@ -554,6 +554,14 @@ func TestCopy_IgnoreNonCopyableSkipsField(t *testing.T) {
 			t.Errorf("a dropped pointer changed dst: %v, %v", toPtr, toVal)
 		}
 	}
+	inAny := struct{ P *any }{ptrTo[any](ch)}
+	for _, opt := range []Option{WithPreserveSharing(false), WithPreserveSharing(true), WithSkipZeroFields(true)} {
+		mustCopy(t, &toPtr, inAny, WithIgnoreNonCopyableTypes(true), opt)
+		mustCopy(t, &toPtr, map[string]any{"P": inAny.P}, WithIgnoreNonCopyableTypes(true), opt)
+		if toPtr.P != &n || n != 7 {
+			t.Errorf("a pointer to a dropped value changed dst: %v, %d", toPtr, n)
+		}
+	}
 	if ip, err := Inspect(&toPtr, ptr{}, WithIgnoreNonCopyableTypes(true)); err != nil || ip.Fields[0].Action != "skip" {
 		t.Errorf("Inspect: %v, %v", ip, err)
 	}
